@@ -344,14 +344,20 @@ func TestStandardsCoverageLinkedDerivedFrom(t *testing.T) {
 // unmapped clause, when the linked realm isn't a Standard Realm.
 func TestStandardsCoverageLinkedNotStandardRealm(t *testing.T) {
 	dir := setupLinkedCoverageProject(t, entity.RelationImplements)
-	writeJSONFile(t, filepath.Join(dir, "std", "realm.json"), &entity.RealmFile{Realm: entity.RealmMeta{
+	// A valid manifest of a realm that isn't a Standard Realm: the report
+	// validates it first (SEC-006), and must then still treat it as no link.
+	writeJSONFile(t, filepath.Join(dir, "std", "realm.json"), &entity.RealmFile{Schema: "./_schema/realm.v1.schema.json", Realm: entity.RealmMeta{
 		ID: linkedStdRealm, Title: "ASVS", Version: "1.0.0",
 	}})
-	report := coverageJSON(t, dir)
+	report := coverageJSON(t, dir) // exits 0: a schema refusal fails here
 	if len(report.Figures) != 0 {
 		t.Errorf("figures = %+v, want none", report.Figures)
 	}
-	for k, v := range clauseStatuses(&report) {
+	statuses := clauseStatuses(&report)
+	if len(statuses) == 0 {
+		t.Fatal("no clause reported: the mapped clauses must still be listed")
+	}
+	for k, v := range statuses {
 		if v == "unmapped" || v == "excluded" {
 			t.Errorf("%s = %q, want only the mapped clauses", k, v)
 		}
