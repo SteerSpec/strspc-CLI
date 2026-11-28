@@ -8,6 +8,7 @@ import (
 
 	"github.com/SteerSpec/strspc-CLI/src/internal/testutil"
 	"github.com/SteerSpec/strspc-manager/src/entity"
+	"github.com/SteerSpec/strspc-manager/src/result"
 	"github.com/SteerSpec/strspc-manager/src/rulelint"
 	"github.com/SteerSpec/strspc-manager/src/schema"
 )
@@ -193,5 +194,40 @@ func TestCollectSubRealmLintersReuse(t *testing.T) {
 	}
 	if len(built) != 2 {
 		t.Errorf("built %d linter(s), kinds %q; want 2: the other pin and the Standard Realm", len(built), built)
+	}
+}
+
+// TestRealmValidateStandardRuleWithoutProfiles: realm validate reports RL045
+// for a live rule of a Standard Realm that declares profiles when the rule
+// declares none (STDRLM-018), and not once the rule is Retired.
+func TestRealmValidateStandardRuleWithoutProfiles(t *testing.T) {
+	codes := func(t *testing.T, state string) []result.Severity {
+		t.Helper()
+		dir := t.TempDir()
+		setupStandardRealm(t, dir)
+		r := makeRule("V01-001", state, verbatimBody, "github:alice")
+		r.Clause = "V1.1.1"
+		setupEntityFile(t, dir, "V01", r)
+		out, _ := testutil.ExecuteCommand(NewRootCmd(), "realm", "validate", dir, "--json")
+		var diags []struct {
+			Code     string
+			Severity result.Severity
+		}
+		if err := json.Unmarshal([]byte(out), &diags); err != nil {
+			t.Fatalf("realm validate --json: %v\n%s", err, out)
+		}
+		var got []result.Severity
+		for _, d := range diags {
+			if d.Code == "RL045" {
+				got = append(got, d.Severity)
+			}
+		}
+		return got
+	}
+	if got := codes(t, entity.StatePublished); len(got) != 1 || got[0] != result.Error {
+		t.Errorf("Published rule without profiles: RL045 = %v, want one error", got)
+	}
+	if got := codes(t, entity.StateRetired); len(got) != 0 {
+		t.Errorf("Retired rule without profiles: RL045 = %v, want none", got)
 	}
 }
