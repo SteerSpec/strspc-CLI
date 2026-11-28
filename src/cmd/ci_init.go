@@ -23,18 +23,24 @@ const ciWorkflowRef = "v1"
 // ciKinds lists the repository kinds `strspc ci init --kind` accepts.
 var ciKinds = []string{"auto", "realm", "consumer"}
 
-// realmWorkflowTemplate validates a Realm and its lifecycle transitions. The
-// slots are the workflow ref, the realm path, the branch and the optional
-// cli-version input.
-const realmWorkflowTemplate = `name: strspc lint
-
-# This check runs on pull_request, from the pull request's own head: the pull
+// prHeadNotice opens each generated workflow that gates pull requests: it runs
+// on pull_request, so the pull request's own head supplies the file, and the
+// pull request it gates can change or delete it (#416). It holds no format
+// verb, so the templates it is joined to stay fmt-safe.
+const prHeadNotice = `# This check runs on pull_request, from the pull request's own head: the pull
 # request it gates can change or delete this file. To make it a gate a pull
 # request can't forge, protect .github/workflows/** with one of:
 #   - protected-paths in SteerSpec/strspc-pr-review
 #   - code-owner review of .github/
 #   - a required workflow in an organization ruleset
+`
 
+// realmWorkflowTemplate validates a Realm and its lifecycle transitions. The
+// slots are the workflow ref, the realm path, the branch and the optional
+// cli-version input.
+const realmWorkflowTemplate = `name: strspc lint
+
+` + prHeadNotice + `
 on:
   push:
     branches: [%[3]s]
@@ -94,6 +100,7 @@ jobs:
 // strspc-check.yml declares.
 const consumerWorkflowTemplate = `name: strspc check
 
+` + prHeadNotice + `
 on:
   push:
     branches: [%[2]s]

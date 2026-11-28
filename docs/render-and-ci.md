@@ -80,12 +80,13 @@ strspc ci init --dry-run  # print the files instead of writing them
 ```
 
 - **Realm repo** (has `rules/realm.json`): `.github/workflows/strspc-lint.yml` validates the realm,
-  lints entities and checks lifecycle transitions on pull requests, in strict mode. Its header says that
-  it runs from the pull request's own head, so the pull request it gates can change or delete it, and
-  how to protect it: `protected-paths` in SteerSpec/strspc-pr-review, code-owner review of `.github/`, or
-  a required workflow in an organization ruleset.
+  lints entities and checks lifecycle transitions on pull requests, in strict mode.
 - **Consumer repo**: `.strspc/config.yaml` plus `.github/workflows/strspc-check.yml`. Without an
   `ANTHROPIC_API_KEY` secret the job runs structural checks only.
+- Both workflows run on `pull_request`, from the pull request's own head, so the pull request they gate
+  can change or delete them. Their header says so, and how to protect them: `protected-paths` in
+  SteerSpec/strspc-pr-review, code-owner review of `.github/`, or a required workflow in an
+  organization ruleset.
 - When the repository already runs SteerSpec/strspc-pr-review, `ci init` prints a hint after writing
   to add `.github/workflows/**` to its `protected-paths`: the workflows run from the pull request's head.
 - Workflows run for the repository's default branch (from `origin/HEAD`, else `main`); pass `--branch`
