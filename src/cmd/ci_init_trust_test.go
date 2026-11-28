@@ -33,28 +33,47 @@ func writeWorkflow(t *testing.T, dir, name, content string) {
 	}
 }
 
-// The generated lint workflow says that the pull request it gates controls
-// it, and how to make it trustworthy. The comment keeps the file valid YAML.
-func TestCIInitLintWorkflowSaysThePRControlsIt(t *testing.T) {
+// The generated workflows that gate pull requests, lint for a realm and check
+// for a consumer, say that the pull request they gate controls them, and how
+// to make them trustworthy. The comment keeps each file a valid workflow.
+func TestCIInitWorkflowsSayThePRControlsThem(t *testing.T) {
+	for kind, file := range map[string]string{"realm": "strspc-lint.yml", "consumer": "strspc-check.yml"} {
+		t.Run(kind, func(t *testing.T) {
+			dir := t.TempDir()
+			if kind == "realm" {
+				writeRealmRepo(t, dir)
+			}
+			if _, err := testutil.ExecuteCommand(NewRootCmd(), "ci", "init", dir); err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			wf := readFile(t, filepath.Join(dir, ".github", "workflows", file))
+			for _, want := range []string{
+				"# This check runs on pull_request, from the pull request's own head",
+				"can change or delete this file",
+				"protected-paths in SteerSpec/strspc-pr-review",
+				"code-owner review of .github/",
+				"a required workflow in an organization ruleset",
+			} {
+				testutil.AssertContains(t, wf, want)
+			}
+			var doc map[string]any
+			if err := yaml.Unmarshal([]byte(wf), &doc); err != nil || doc["jobs"] == nil || doc["on"] == nil {
+				t.Fatalf("not a workflow: %v\n%s", err, wf)
+			}
+		})
+	}
+}
+
+// The strspc-pr-review hint is given for a consumer repository too.
+func TestCIInitHintsForConsumer(t *testing.T) {
 	dir := t.TempDir()
-	writeRealmRepo(t, dir)
-	if _, err := testutil.ExecuteCommand(NewRootCmd(), "ci", "init", dir); err != nil {
+	writeWorkflow(t, dir, "auto-approve.yml", "jobs:\n  a:\n    steps:\n      - uses: SteerSpec/strspc-pr-review@v1\n")
+	out, err := testutil.ExecuteCommand(NewRootCmd(), "ci", "init", dir)
+	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	wf := readFile(t, filepath.Join(dir, ".github", "workflows", "strspc-lint.yml"))
-	for _, want := range []string{
-		"# This check runs on pull_request, from the pull request's own head",
-		"can change or delete this file",
-		"protected-paths in SteerSpec/strspc-pr-review",
-		"code-owner review of .github/",
-		"a required workflow in an organization ruleset",
-	} {
-		testutil.AssertContains(t, wf, want)
-	}
-	var doc map[string]any
-	if err := yaml.Unmarshal([]byte(wf), &doc); err != nil || doc["jobs"] == nil {
-		t.Fatalf("not a workflow: %v\n%s", err, wf)
-	}
+	testutil.AssertContains(t, out, ".github/workflows/** to its protected-paths")
+	testutil.AssertContains(t, out, "strspc-check.yml")
 }
 
 // After writing, ci init hints at protecting the workflows when the
