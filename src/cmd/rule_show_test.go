@@ -153,7 +153,7 @@ func TestRuleShowConfigurationErrors(t *testing.T) {
 func TestRuleShowNotesAndSubEntities(t *testing.T) {
 	dir := setupRefsProject(t)
 	rules := filepath.Join(dir, "rules")
-	sub := `[{"entity": {"id": "SUB", "parent": "WEB", "title": "t", "description": "d"},
+	sub := `[{"$schema": "./_schema/entity.v1.schema.json", "entity": {"id": "SUB", "parent": "WEB", "title": "t", "description": "d"},
 	  "rule_set": {"version": "0.1.0", "timestamp": "2026-01-01T00:00:00Z", "hash": null},
 	  "rules": [{"id": "SUB-001", "revision": 0, "state": "I", "body": "Sub rule.\nSecond line.", "added_by": "github:t", "added_at": "2026-01-01", "supersedes": null}],
 	  "notes": [{"id": "SUB-001/01", "rule_ref": "SUB-001", "type": "rationale", "content": "Because.", "added_by": "github:t", "added_at": "2026-01-01", "revision": 0}],

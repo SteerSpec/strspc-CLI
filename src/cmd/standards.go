@@ -204,6 +204,11 @@ func runStandardsCoverage(ctx context.Context, out, errOut io.Writer, cwd string
 	if err := r.resolveRules(); err != nil {
 		return r.fail(exitConfig, err)
 	}
+	// SEC-006: the rule files are checked against their schemas before the
+	// coverage report reads them, as check does.
+	if err := r.validateRuleSchemas(); err != nil {
+		return r.fail(exitConfig, err)
+	}
 
 	report := r.coverageReport(evaluator)
 	if gate.enabled() {

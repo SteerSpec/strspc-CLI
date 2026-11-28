@@ -213,6 +213,11 @@ func loadRefsProject(ctx context.Context, errOut io.Writer, cwd string, coverage
 		return nil, err
 	}
 	writeRefsNotices(errOut, r.notices)
+	// SEC-006: the rule files are checked against their schemas before refs
+	// or rule show reads anything from them, as check does.
+	if err := r.validateRuleSchemas(); err != nil {
+		return nil, err
+	}
 
 	byOrigin := make(map[string][]*entity.File)
 	for _, rf := range r.resolved {

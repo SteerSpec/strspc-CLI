@@ -143,7 +143,8 @@ realm of that name declared by itself, which is compared only with its own versi
 different versions. A file with a key twice in one object, in any case, is
 refused as well, as the schema and the parser would read it differently.
 
-`strspc rule verify`, and so `strspc rule promote` to Implemented, run the same validation. Each realm
+`strspc rule verify`, and so `strspc rule promote` to Implemented, run the same validation, and so do
+`strspc refs`, `strspc rule show` and `strspc standards coverage` before they read the sources. Each realm
 is checked against the schemas of the core release it pins, and core against its own release. A
 sub-realm that pins none takes those of the realm that lists it, and a pin that isn't a release
 selects the latest schemas. A file that doesn't match exits 2, naming the file and the first violations;

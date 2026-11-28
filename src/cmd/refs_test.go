@@ -323,7 +323,7 @@ func TestRefsManifestStandards(t *testing.T) {
 				if where == tt.manifest {
 					body = strings.Replace(body, `"version": "1.0.0"}`, `"version": "1.0.0", `+standards+`}`, 1)
 				}
-				writeRefsFile(t, dir, where+"/realm.json", "{"+body+"}")
+				writeRefsFile(t, dir, where+"/realm.json", `{"$schema": "./_schema/realm.v1.schema.json", `+body+"}")
 			}
 			writeRefsFile(t, dir, "a.md", "nist.sp-800-53:ABC-002 and mitre.cwe:CWE-787\n")
 			out, err := runRefsCmd(t)

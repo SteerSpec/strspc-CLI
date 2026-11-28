@@ -21,22 +21,27 @@ const linkedStdRealm = "dev.test.std"
 // across two rules), V4 (L1) and V5 (L1). Profile L1 lists V1, V3, V4 and V5.
 func writeLinkedStandardRealm(t *testing.T, dir string) {
 	t.Helper()
-	writeJSONFile(t, filepath.Join(dir, "realm.json"), &entity.RealmFile{Realm: entity.RealmMeta{
+	writeJSONFile(t, filepath.Join(dir, "realm.json"), &entity.RealmFile{Schema: "./_schema/realm.v1.schema.json", Realm: entity.RealmMeta{
 		ID: linkedStdRealm, Title: "ASVS", Version: "1.0.0", Kind: entity.KindStandard, Edition: "5.0.0", Profiles: []string{"L1", "L2"},
 	}})
 	clause := func(id, c string, profiles ...string) entity.Rule {
 		return entity.Rule{ID: id, State: entity.StatePublished, Body: "MUST " + id + ".", AddedBy: "github:a", AddedAt: "2026-01-01", Clause: c, Profiles: profiles}
 	}
-	writeJSONFile(t, filepath.Join(dir, "V.json"), &entity.File{
-		Entity: entity.Entity{ID: "V", Title: "V"},
+	// Valid against the entity schema: the coverage report reads it only once
+	// it is validated (SEC-006).
+	writeJSONFile(t, filepath.Join(dir, "VER.json"), &entity.File{
+		Schema:  "./_schema/entity.v1.schema.json",
+		Entity:  entity.Entity{ID: "VER", Title: "V"},
+		RuleSet: entity.RuleSet{Version: "0.1.0", Timestamp: "2026-01-01T00:00:00Z"},
 		Rules: []entity.Rule{
-			clause("V-001", "V1", "L1", "L2"),
-			clause("V-002", "V2", "L2"),
-			clause("V-003", "V3", "L1"),
-			clause("V-004", "V3", "L1"),
-			clause("V-005", "V4", "L1"),
-			clause("V-006", "V5", "L1"),
+			clause("VER-001", "V1", "L1", "L2"),
+			clause("VER-002", "V2", "L2"),
+			clause("VER-003", "V3", "L1"),
+			clause("VER-004", "V3", "L1"),
+			clause("VER-005", "V4", "L1"),
+			clause("VER-006", "V5", "L1"),
 		},
+		Notes: []entity.Note{},
 	})
 }
 
@@ -63,13 +68,17 @@ func setupLinkedCoverageProject(t *testing.T, relation string, notes ...entity.R
 	dir := t.TempDir()
 	writeLinkedStandardRealm(t, filepath.Join(dir, "std"))
 	rules := filepath.Join(dir, "rules")
-	notesJSON, err := json.Marshal(notes)
-	if err != nil {
-		t.Fatal(err)
+	notesJSON := ""
+	if len(notes) > 0 { // the realm schema wants notes left out, or listed
+		data, err := json.Marshal(notes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		notesJSON = `, "notes": ` + string(data)
 	}
 	writeEntityFile(t, rules, "realm.json", fmt.Sprintf(`{"$schema": "./_schema/realm.v1.schema.json", "realm": {"id": "dev.app", "title": "t", "version": "1.0.0",
   "standards": [{"id": "owasp.asvs", "relation": %q, "version": "5.0.0", "realm": %q, "profile": "L1"}]},
-  "dependencies": [{"realm_id": %q, "version": "1.0.0", "source": "../std/"}], "notes": %s}`,
+  "dependencies": [{"realm_id": %q, "version": "1.0.0", "source": "../std/"}]%s}`,
 		relation, linkedStdRealm, linkedStdRealm, notesJSON))
 	writeInheritFile(t, rules, "AUTH", withStandardNotes(inheritEntityJSON("AUTH", "", "",
 		inheritRule{id: "AUTH-001", state: "I"},
