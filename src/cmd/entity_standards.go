@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
 	"slices"
 
@@ -130,7 +131,7 @@ Example:
 			if err != nil {
 				return err
 			}
-			containing, err := containingStandards(target)
+			containing, err := containingStandards(cmd.Context(), target)
 			if err != nil {
 				return err
 			}
@@ -178,9 +179,9 @@ func newEntityStandardsListCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			f, err := entity.Load(target.path)
+			f, err := loadValidatedEntity(cmd.Context(), target.path)
 			if err != nil {
-				return fmt.Errorf("loading entity file: %w", err)
+				return err
 			}
 			if target.subID != "" {
 				if f = findSubEntity(f, target.subID); f == nil {
@@ -232,13 +233,13 @@ func writeEntityStandardChange(cmd *cobra.Command, jsonOut bool, verb string, c 
 
 // containingStandards returns the references of the entities around the
 // target, nearest first. A top-level target has none.
-func containingStandards(t entityTarget) ([][]entity.StandardRef, error) {
+func containingStandards(ctx context.Context, t entityTarget) ([][]entity.StandardRef, error) {
 	if t.subID == "" {
 		return nil, nil
 	}
-	f, err := entity.Load(t.path)
+	f, err := loadValidatedEntity(ctx, t.path)
 	if err != nil {
-		return nil, fmt.Errorf("loading entity file: %w", err)
+		return nil, err
 	}
 	chain := findSubEntityChain(f, t.subID)
 	if chain == nil {

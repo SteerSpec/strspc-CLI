@@ -64,7 +64,7 @@ Examples:
 
 			var target entityTarget
 			if subEntity != "" {
-				target, err = resolveSubEntityOf(dir, entityID, subEntity)
+				target, err = resolveSubEntityOf(cmd.Context(), dir, entityID, subEntity)
 			} else {
 				target, err = resolveEntityTarget(dir, entityID)
 			}

@@ -130,12 +130,12 @@ func TestResolveTargetSubEntities(t *testing.T) {
 
 func TestResolveSubEntityOfErrors(t *testing.T) {
 	dir := t.TempDir()
-	if _, err := resolveSubEntityOf(dir, "NOPE", "SUB"); err == nil || !strings.Contains(err.Error(), "not found") {
+	if _, err := resolveSubEntityOf(context.Background(), dir, "NOPE", "SUB"); err == nil || !strings.Contains(err.Error(), "not found") {
 		t.Errorf("unknown parent: got %v", err)
 	}
 
 	writeFile(t, dir, "BAD.json", "{")
-	if _, err := resolveSubEntityOf(dir, "BAD", "SUB"); err == nil || !strings.Contains(err.Error(), "parsing") {
+	if _, err := resolveSubEntityOf(context.Background(), dir, "BAD", "SUB"); err == nil || !strings.Contains(err.Error(), "not valid JSON") {
 		t.Errorf("unparsable parent: got %v", err)
 	}
 }
