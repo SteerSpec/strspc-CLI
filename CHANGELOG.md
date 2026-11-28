@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.47.2](https://github.com/SteerSpec/strspc-CLI/compare/v1.47.1...v1.47.2) (2026-11-28)
+
+
+### Bug Fixes
+
+* **refs:** validate rule files against their schemas before refs and rule show read them ([#413](https://github.com/SteerSpec/strspc-CLI/issues/413)) ([9d76679](https://github.com/SteerSpec/strspc-CLI/commit/9d766793ee6de3c509b886d95f7bb0dff88eb157))
+* **rule:** validate entity files against their schema before reading their rules ([#409](https://github.com/SteerSpec/strspc-CLI/issues/409)) ([cd6bac8](https://github.com/SteerSpec/strspc-CLI/commit/cd6bac8b4a9386076c724d24077ed849c67f2e10))
+
 ## [1.47.1](https://github.com/SteerSpec/strspc-CLI/compare/v1.47.0...v1.47.1) (2026-11-28)
 
 
