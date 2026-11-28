@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"path/filepath"
 
@@ -12,8 +13,10 @@ import (
 // baseEntityFile returns the entity file at path as it is at ref, read as
 // diff reads it (listBase), or nil when ref has no file there. An unknown
 // ref, a path outside a repository, a link or submodule on the way, or a
-// base file that doesn't parse is an error, never an absent file.
-func baseEntityFile(ref, path string) (*entity.File, error) {
+// base file that doesn't parse is an error, never an absent file. The base
+// copy is validated against the entity schema of the realm holding path
+// before its rules are compared (SEC-006).
+func baseEntityFile(ctx context.Context, ref, path string) (*entity.File, error) {
 	path = filepath.Clean(path)
 	repoDir, err := gitRoot(path)
 	if err != nil {
@@ -40,9 +43,9 @@ func baseEntityFile(ref, path string) (*entity.File, error) {
 	if err != nil {
 		return nil, fmt.Errorf("reading %s at %s: %w", rel, ref, err)
 	}
-	f, err := entity.Parse(data)
+	f, err := parseValidatedEntity(ctx, path, data)
 	if err != nil {
-		return nil, fmt.Errorf("parsing %s at %s: %w", rel, ref, err)
+		return nil, fmt.Errorf("%s at %s: %w", rel, ref, err)
 	}
 	return f, nil
 }

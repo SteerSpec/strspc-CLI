@@ -253,6 +253,40 @@ func (v *schemaValidator) validateEntityFile(path string, data []byte) error {
 	return nil
 }
 
+// loadValidatedEntity reads the entity file at path and returns it parsed from
+// the bytes it validated against the entity schema of the realm holding it
+// (SEC-006). Every command that reads an entity file to use its rules goes
+// through here or through parseValidatedEntity, so nothing is used unvalidated.
+// A schema that isn't cached and can't be fetched, or a file that doesn't
+// match, is an error.
+func loadValidatedEntity(ctx context.Context, path string) (*entity.File, error) {
+	// A Realm tree holds no links, and the target of one may lie outside it.
+	if link, err := isLinkPath(path); err != nil {
+		return nil, fmt.Errorf("reading entity file: %w", err)
+	} else if link {
+		return nil, linkedEntityError(path)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("reading entity file: %w", err)
+	}
+	return parseValidatedEntity(ctx, path, data)
+}
+
+// parseValidatedEntity validates data, the content of the entity file at
+// path, and returns it parsed.
+func parseValidatedEntity(ctx context.Context, path string, data []byte) (*entity.File, error) {
+	v := newSchemaValidator(ctx)
+	if err := v.validateEntityFile(path, data); err != nil {
+		return nil, err
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil, fmt.Errorf("can't validate %s: %w", path, err)
+	}
+	return v.parsed[abs], nil
+}
+
 // sameBytes reports an error when path, validated as seen, is given again as
 // data: the caller would use bytes that were never validated.
 func sameBytes(path string, seen, data []byte) error {
