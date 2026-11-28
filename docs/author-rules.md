@@ -349,8 +349,9 @@ an entity declare the same profiles (STDRLM-009), so a clause written as several
 rules with one clause and one set of profiles. Outside a Standard Realm both flags are refused
 (RUL-017). Each refusal cites the rule it enforces.
 
-`rule supersede` keeps the clause and profiles of the rule it supersedes (STDRLM-012), and `rule show`
-prints both. A Standard Realm's rules are Published once the transcription is checked, and never
+In a Standard Realm, `rule supersede` keeps the clause and profiles of the rule it supersedes
+(STDRLM-012). Elsewhere the new rule has neither (RUL-017), so superseding a code Realm's rule that
+carries them drops them from the new rule. `rule show` prints both. A Standard Realm's rules are Published once the transcription is checked, and never
 Implemented (STDRLM-010). The clause and profiles of an existing Draft rule can't be changed: abandon
 it and add another.
 
