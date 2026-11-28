@@ -113,13 +113,10 @@ func loadModifySaveEntity(ctx context.Context, entityPath string, mutate func(*e
 	if err != nil {
 		return fmt.Errorf("loading entity file: %w", err)
 	}
-	// SEC-004: the file is checked against its schema before it is changed.
-	if err := newSchemaValidator(ctx).validateEntityFile(entityPath, data); err != nil {
-		return fmt.Errorf("validating before writing: %w", err)
-	}
-	f, err := entity.Parse(data)
+	// SEC-006: the file is checked against its schema before it is changed.
+	f, err := parseValidatedEntity(ctx, entityPath, data)
 	if err != nil {
-		return fmt.Errorf("loading entity file %s: %w", entityPath, err)
+		return fmt.Errorf("validating before writing: %w", err)
 	}
 
 	if err := mutate(f); err != nil {
@@ -326,18 +323,14 @@ func resolveTarget(dir, euid string, followLinks bool) (entityTarget, error) {
 
 // resolveSubEntityOf locates sub-entity subID declared under parentID, which
 // may itself be a top-level entity or a nested sub-entity anywhere under dir.
-func resolveSubEntityOf(dir, parentID, subID string) (entityTarget, error) {
+func resolveSubEntityOf(ctx context.Context, dir, parentID, subID string) (entityTarget, error) {
 	parent, err := resolveEntityTarget(dir, parentID)
 	if err != nil {
 		return entityTarget{}, err
 	}
-	data, err := os.ReadFile(parent.path)
+	ef, err := loadValidatedEntity(ctx, parent.path)
 	if err != nil {
-		return entityTarget{}, fmt.Errorf("reading entity file: %w", err)
-	}
-	ef, err := entity.Parse(data)
-	if err != nil {
-		return entityTarget{}, fmt.Errorf("parsing %s: %w", parent.path, err)
+		return entityTarget{}, err
 	}
 	scope := ef
 	if parent.subID != "" {

@@ -9,7 +9,10 @@ and leaves it untouched when it doesn't match. That covers `rule`, `note`, `enti
 `realm note`, `realm standards`, `realm contributor`, `entity rehash`, `realm rehash` and
 `realm rewrite-added-by`, and `realm add-subrealm` for the parent it writes from. `realm dep upgrade` does so before it looks up any release;
 with `--check` it only reports, and doesn't validate `realm.json`; it still validates
-`.strspc/config.yaml` before reading its pins (see [Realms and dependencies](#realms-and-dependencies)). Fix a file that doesn't match by hand, and `strspc lint` shows each
+`.strspc/config.yaml` before reading its pins (see [Realms and dependencies](#realms-and-dependencies)). The
+entity files these commands only read are validated the same way before their rules are used: the
+one `entity standards list` shows, the one `rule promote` reads the rule from, the parent of
+`rule add --sub-entity`, and the `--base` copy of `rule update` and `note update`. Fix a file that doesn't match by hand, and `strspc lint` shows each
 violation. The schemas come from the [schema cache](reference.md#schema-cache); when one isn't cached
 and can't be fetched, the command fails until you run `strspc schema fetch` online.
 

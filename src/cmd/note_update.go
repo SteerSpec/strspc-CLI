@@ -77,7 +77,7 @@ Examples:
 			}
 			var baseFile *entity.File
 			if baseRef != "" {
-				if baseFile, err = baseEntityFile(baseRef, target.path); err != nil {
+				if baseFile, err = baseEntityFile(cmd.Context(), baseRef, target.path); err != nil {
 					return err
 				}
 			}

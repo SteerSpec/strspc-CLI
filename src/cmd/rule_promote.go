@@ -114,7 +114,7 @@ func runRulePromote(ctx context.Context, out, errOut io.Writer, ruleID string, o
 	}
 
 	res := promoteOutput{RuleID: ruleID}
-	rule, version, err := ruleOf(target, ruleID)
+	rule, version, err := ruleOf(ctx, target, ruleID)
 	if err != nil {
 		return err
 	}
@@ -218,10 +218,10 @@ const stateCodePublished = "P"
 
 // ruleOf reads ruleID, nil when the entity has no such rule, and the version
 // of its entity, without changing the file.
-func ruleOf(t entityTarget, ruleID string) (rule *entity.Rule, version string, err error) {
-	f, err := entity.Load(t.path)
+func ruleOf(ctx context.Context, t entityTarget, ruleID string) (rule *entity.Rule, version string, err error) {
+	f, err := loadValidatedEntity(ctx, t.path)
 	if err != nil {
-		return nil, "", fmt.Errorf("loading entity file: %w", err)
+		return nil, "", err
 	}
 	if t.subID != "" {
 		if f = findSubEntity(f, t.subID); f == nil {
