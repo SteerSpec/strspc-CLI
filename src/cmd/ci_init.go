@@ -3,6 +3,8 @@ package cmd
 import (
 	"encoding/json"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"gopkg.in/yaml.v3"
 )
 
 // ciWorkflowRef is the ref of SteerSpec/.github the generated workflows call.
@@ -24,6 +27,13 @@ var ciKinds = []string{"auto", "realm", "consumer"}
 // slots are the workflow ref, the realm path, the branch and the optional
 // cli-version input.
 const realmWorkflowTemplate = `name: strspc lint
+
+# This check runs on pull_request, from the pull request's own head: the pull
+# request it gates can change or delete this file. To make it a gate a pull
+# request can't forge, protect .github/workflows/** with one of:
+#   - protected-paths in SteerSpec/strspc-pr-review
+#   - code-owner review of .github/
+#   - a required workflow in an organization ruleset
 
 on:
   push:
@@ -225,6 +235,10 @@ Examples:
 				writeln(w, brandStyle.Render("Wrote "+dest))
 			}
 
+			if !dryRun && hasPRReviewCaller(targetDir) {
+				writeln(w)
+				writeln(w, descStyle.Render(prReviewHint))
+			}
 			if !dryRun && depsBump {
 				writeln(w)
 				writeln(w, descStyle.Render("Add a STRSPC_GITHUB_TOKEN repository secret (contents and pull-requests write) so dependency bump pull requests trigger checks."))
@@ -248,6 +262,89 @@ Examples:
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "print the files instead of writing them")
 
 	return cmd
+}
+
+// prReviewHint is printed after writing when the repository runs
+// strspc-pr-review: the workflows it just wrote run from the pull request's
+// head, so the pull request can change them unless they are protected.
+const prReviewHint = "This repository runs SteerSpec/strspc-pr-review: add .github/workflows/** to its protected-paths, so a pull request can't change the checks that gate it."
+
+// prReviewRepo is the repository whose action or reusable workflow a
+// strspc-pr-review caller uses.
+const prReviewRepo = "steerspec/strspc-pr-review"
+
+// maxWorkflowFile bounds the workflow files hasPRReviewCaller reads.
+const maxWorkflowFile = 1 << 20
+
+// hasPRReviewCaller reports whether a workflow under dir/.github/workflows
+// uses SteerSpec/strspc-pr-review, as a job's reusable workflow or a step's
+// action. The files are parsed, so a comment or a string that merely names
+// the repository doesn't count. A file that can't be read or parsed is
+// skipped: the result only decides whether a hint is printed.
+func hasPRReviewCaller(dir string) bool {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = root.Close() }()
+	entries, err := fs.ReadDir(root.FS(), ".github/workflows")
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if !e.Type().IsRegular() || (!strings.HasSuffix(name, ".yml") && !strings.HasSuffix(name, ".yaml")) {
+			continue
+		}
+		if workflowUsesPRReview(root, ".github/workflows/"+name) {
+			return true
+		}
+	}
+	return false
+}
+
+// workflowUsesPRReview reports whether the workflow at path in root uses
+// strspc-pr-review in a job or a step.
+func workflowUsesPRReview(root *os.Root, path string) bool {
+	f, err := root.Open(path)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }()
+	data, err := io.ReadAll(io.LimitReader(f, maxWorkflowFile+1))
+	if err != nil || len(data) > maxWorkflowFile {
+		return false
+	}
+	var wf struct {
+		Jobs map[string]struct {
+			Uses  string `yaml:"uses"`
+			Steps []struct {
+				Uses string `yaml:"uses"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if yaml.Unmarshal(data, &wf) != nil {
+		return false
+	}
+	for _, job := range wf.Jobs {
+		if usesPRReview(job.Uses) {
+			return true
+		}
+		for _, step := range job.Steps {
+			if usesPRReview(step.Uses) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// usesPRReview reports whether a uses: value names strspc-pr-review, at any
+// ref and path: owner/repo[/path]@ref, compared without case as GitHub does.
+func usesPRReview(uses string) bool {
+	ref, _, _ := strings.Cut(strings.TrimSpace(uses), "@")
+	parts := strings.SplitN(ref, "/", 3)
+	return len(parts) >= 2 && strings.EqualFold(parts[0]+"/"+parts[1], prReviewRepo)
 }
 
 // branchOrMain returns b, or main when b is empty (validated before detection).
