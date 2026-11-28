@@ -416,8 +416,9 @@ func (r *checkRun) resolveSources() error {
 }
 
 // validateRuleSchemas checks what the evaluation reads against its schemas
-// before any of it is used (SEC-004). check and rule verify call it after
-// resolving; the reporting commands that share resolveSources don't. It
+// before any of it is used (SEC-006). Every command that resolves the
+// configured sources calls it right after: check, rule verify, refs, rule
+// show and standards coverage. It
 // validates every resolved entity file and the manifest governing it, the
 // manifests of each source realm and its sub-realms, and the tree of each
 // realm they depend on, directly or through an inherited or extended rule.

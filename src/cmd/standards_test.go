@@ -303,16 +303,17 @@ func TestStandardsCoverageEscapesSourceInWarning(t *testing.T) {
 func TestStandardsCoverageEscapesRepositoryText(t *testing.T) {
 	tests := []struct {
 		name, from, to string
+		refused        bool // the entity schema refuses the file before it is read (SEC-006)
 	}{
-		{"clause", "owasp.asvs:2.1.1", "owasp.asvs:::error::pwned"},
-		{"runner command in a clause", "owasp.asvs:2.1.2", "owasp.asvs:##[error]pwned"},
-		{"url", "https://owasp.org/asvs", "::error::pwned"},
-		{"url with a leading space", "https://owasp.org/asvs", " ::error::pwned"},
-		{"version", `"version": "4.0.3"`, `"version": "4.0.3\u202e##vso[x]"`},
-		{"entity", `"id": "AUTH", "title"`, `"id": "AU\u001b[31m\n::error::pwned", "title"`},
-		{"format character in an entity", `"id": "AUTH", "title"`, `"id": "AU\u202e##[error]x", "title"`},
-		{"rule and note", "AUTH-004", `AUTH-004\u202e##[error]x`},
-		{"provider", "provider: null", `provider: "##[error]x"`},
+		{"clause", "owasp.asvs:2.1.1", "owasp.asvs:::error::pwned", false},
+		{"runner command in a clause", "owasp.asvs:2.1.2", "owasp.asvs:##[error]pwned", false},
+		{"url", "https://owasp.org/asvs", "::error::pwned", false},
+		{"url with a leading space", "https://owasp.org/asvs", " ::error::pwned", false},
+		{"version", `"version": "4.0.3"`, `"version": "4.0.3\u202e##vso[x]"`, false},
+		{"entity", `"id": "AUTH", "title"`, `"id": "AU\u001b[31m\n::error::pwned", "title"`, true},
+		{"format character in an entity", `"id": "AUTH", "title"`, `"id": "AU\u202e##[error]x", "title"`, true},
+		{"rule and note", "AUTH-004", `AUTH-004\u202e##[error]x`, true},
+		{"provider", "provider: null", `provider: "##[error]x"`, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -329,6 +330,14 @@ func TestStandardsCoverageEscapesRepositoryText(t *testing.T) {
 			}
 
 			output, err := runCoverage(t, dir)
+			if tt.refused {
+				assertExit(t, err, exitConfig)
+				testutil.AssertContains(t, err.Error(), "does not match the entity/v1.json schema")
+				if strings.ContainsAny(output+err.Error(), "\x1b\u202e\n") || runnerCommandRe.MatchString(output) {
+					t.Errorf("unsafe output: %q, %q", output, err)
+				}
+				return
+			}
 			assertExit(t, err, exitOK)
 			if strings.ContainsAny(output, "\x1b\u202e") || runnerCommandRe.MatchString(output) {
 				t.Errorf("unsafe output: %q", output)
