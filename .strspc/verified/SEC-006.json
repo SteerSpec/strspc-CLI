@@ -1,0 +1,74 @@
+{
+  "rule_id": "SEC-006",
+  "revision": 0,
+  "body_hash": "blake3:351bd57fea4ba4bfe16e3c060af7fd9f0065a4292ce04a5360441f5dad31b276",
+  "promoted_at": "2026-11-28T13:55:04Z",
+  "entity_version": "0.12.0",
+  "scope": "all tracked files",
+  "files": 263,
+  "files_hash": "de4d50c9f2f0440bca95470019e3d3a1abf15d382ae66ff48e0fba15774ca934",
+  "provider": "claude",
+  "model": "claude-haiku-5-5",
+  "audit_prompt": "audit-a3+v9/effort=medium/split=100000,40,2/1,plan=2",
+  "min_confidence": 0.8,
+  "verdict": "compliant",
+  "confidence": 0.8,
+  "explanation": "The codebase consistently validates config.yaml, rule files and realm manifests against their schemas before using their content, with fail-closed behaviour when the schema is unavailable. Some read paths (e.g. LoadRealm in lint, local_paths, refs, status) show no visible schema check and doctor skips config validation when no schema is cached, so confidence is moderate rather than high.",
+  "evidence": [
+    {
+      "file": "docs/check.md",
+      "line": 98,
+      "excerpt": "Before it uses anything in `.strspc/config.yaml`, the check validates the file",
+      "line_confirmed": true
+    },
+    {
+      "file": "src/cmd/config.go",
+      "line": 64,
+      "excerpt": "func parseStrspcConfig(data []byte) (*strspcConfig, error) {",
+      "line_confirmed": true
+    },
+    {
+      "file": "src/cmd/entity_rehash.go",
+      "line": 60,
+      "excerpt": "if err := v.validateEntityFile(path, data); err != nil {",
+      "line_confirmed": true
+    },
+    {
+      "file": "src/cmd/realm_dep.go",
+      "line": 79,
+      "excerpt": "if err := newSchemaValidator(ctx).validateRealmManifest(realmPath, data); err != nil {",
+      "line_confirmed": true
+    },
+    {
+      "file": "src/cmd/render.go",
+      "line": 127,
+      "excerpt": "if err := schema.ValidateFileSchema(ef, schemaVersion); err != nil {",
+      "line_confirmed": true
+    },
+    {
+      "file": "src/cmd/rule_verify.go",
+      "line": 207,
+      "excerpt": "if err := r.validateRuleSchemas(); err != nil {",
+      "line_confirmed": true
+    },
+    {
+      "file": "src/cmd/schema_consumed.go",
+      "line": 147,
+      "excerpt": "func (r *checkRun) validateRuleSchemas() error",
+      "line_confirmed": false
+    },
+    {
+      "file": "src/cmd/doctor_checks.go",
+      "line": 205,
+      "excerpt": "err := validateConfig(env.ctx, fetcher, cacheDir, raw)",
+      "line_confirmed": true
+    },
+    {
+      "file": "src/cmd/realm_dep_upgrade.go",
+      "line": 237,
+      "excerpt": "// SEC-004: before anything is planned or looked up from it. --check",
+      "line_confirmed": true,
+      "reported_line": 238
+    }
+  ]
+}
