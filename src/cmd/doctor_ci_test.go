@@ -74,7 +74,7 @@ func TestDoctorCINoWorkflow(t *testing.T) {
 	if c.Remedy != "strspc ci init" {
 		t.Errorf("remedy = %q", c.Remedy)
 	}
-	for _, id := range []string{"ci.pin", "ci.ref", "ci.notice", "ci.path", "ci.secret"} {
+	for _, id := range []string{"ci.ref", "ci.notice", "ci.path", "ci.secret"} {
 		assertDoctorStatus(t, report, id, "", doctorSkip)
 	}
 	c = assertDoctorStatus(t, report, "project.ci", "", doctorInfo)
@@ -314,7 +314,7 @@ func TestDoctorCIHandWrittenWorkflow(t *testing.T) {
 			report, _ := runDoctorJSON(t, dir)
 			assertDoctorStatus(t, report, "project.ci", "", doctorPass)
 			assertDoctorStatus(t, report, "ci.workflow", "", doctorInfo)
-			for _, id := range []string{"ci.pin", "ci.ref", "ci.notice", "ci.path", "ci.secret"} {
+			for _, id := range []string{"ci.ref", "ci.notice", "ci.path", "ci.secret"} {
 				assertDoctorStatus(t, report, id, "", doctorSkip)
 			}
 		})
@@ -385,5 +385,82 @@ func TestHasRealmManifestStaysInRepository(t *testing.T) {
 	}
 	if hasRealmManifest(dir, "link/") {
 		t.Error("a link leaving the repository holds no realm.json")
+	}
+}
+
+// The pin is checked in hand-written workflows too: ci.pin warns about an
+// old cli-version a job passes to SteerSpec/.github's strspc workflows, or an
+// old version a setup-strspc step installs, and names the edit that fixes
+// it. A current pin, latest and an expression are not flagged, and no other
+// ci check reads the file.
+func TestDoctorCIPinHandWritten(t *testing.T) {
+	fakeDoctorHost(t)
+	const ci = ".github/workflows/ci.yml"
+	for _, tc := range []struct {
+		name, body, input string
+		warn              bool
+	}{
+		{"old reusable pin", "jobs:\n  rules:\n    uses: SteerSpec/.github/.github/workflows/strspc-lint.yml@main\n    with:\n      cli-version: 1.0.0\n", "cli-version", true},
+		{"old check pin, .yaml", "jobs:\n  c:\n    uses: steerspec/.github/.github/workflows/strspc-check.yaml@v1\n    with:\n      cli-version: \"1.1.0\"\n", "cli-version", true},
+		{"old action pin", "jobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: SteerSpec/strspc-CLI/.github/actions/setup-strspc@v1.36.0\n        with:\n          version: \"1.0.0\"\n", "version", true},
+		{"old action pin with v", "jobs:\n  a:\n    steps:\n      - uses: SteerSpec/strspc-CLI/.github/actions/setup-strspc@v1\n        with:\n          version: v1.0.0\n", "version", true},
+		{"current pin", "jobs:\n  rules:\n    uses: SteerSpec/.github/.github/workflows/strspc-lint.yml@main\n    with:\n      cli-version: 1.2.3\n", "", false},
+		{"latest", "jobs:\n  a:\n    steps:\n      - uses: SteerSpec/strspc-CLI/.github/actions/setup-strspc@v1\n        with:\n          version: latest\n", "", false},
+		{"an expression", "jobs:\n  rules:\n    uses: SteerSpec/.github/.github/workflows/strspc-lint.yml@main\n    with:\n      cli-version: ${{ vars.STRSPC }}\n", "", false},
+		{"another workflow", "jobs:\n  rules:\n    uses: SteerSpec/.github/.github/workflows/other.yml@main\n    with:\n      cli-version: 1.0.0\n", "", false},
+		{"another action", "jobs:\n  a:\n    steps:\n      - uses: someone/setup-strspc@v1\n        with:\n          version: 1.0.0\n", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeRealmRepo(t, dir)
+			writeWorkflow(t, dir, "ci.yml", tc.body)
+			report, _ := runDoctorJSON(t, dir)
+			if !tc.warn {
+				assertDoctorStatus(t, report, "ci.pin", "", doctorPass)
+				return
+			}
+			c := assertDoctorStatus(t, report, "ci.pin", ci, doctorWarn)
+			testutil.AssertContains(t, c.Message, ci+": "+tc.input+" ")
+			testutil.AssertContains(t, c.Message, "is older than this strspc, 1.2.3")
+			if want := "set " + tc.input + " to 1.2.3 in " + ci; c.Remedy != want {
+				t.Errorf("remedy = %q, want %q", c.Remedy, want)
+			}
+			for _, id := range []string{"ci.ref", "ci.notice", "ci.path", "ci.secret"} {
+				assertDoctorStatus(t, report, id, "", doctorSkip)
+			}
+		})
+	}
+}
+
+// A pin in a file ci init wrote keeps the ci update remedy, even beside a
+// hand-written workflow with its own old pin.
+func TestDoctorCIPinGeneratedAndHandWritten(t *testing.T) {
+	fakeDoctorHost(t)
+	dir := ciInitRepo(t, true, "--cli-version", "1.0.0")
+	writeWorkflow(t, dir, "ci.yml", "jobs:\n  a:\n    steps:\n      - uses: SteerSpec/strspc-CLI/.github/actions/setup-strspc@v1\n        with:\n          version: 1.1.0\n")
+	report, _ := runDoctorJSON(t, dir)
+	if c := assertDoctorStatus(t, report, "ci.pin", lintWF, doctorWarn); c.Remedy != "strspc ci update --cli-version 1.2.3" {
+		t.Errorf("generated remedy = %q", c.Remedy)
+	}
+	if c := assertDoctorStatus(t, report, "ci.pin", ".github/workflows/ci.yml", doctorWarn); c.Remedy != "set version to 1.2.3 in .github/workflows/ci.yml" {
+		t.Errorf("hand-written remedy = %q", c.Remedy)
+	}
+}
+
+// A pin is printed safely: a control character in it can't reach the terminal.
+func TestDoctorCIPinPrintable(t *testing.T) {
+	fakeDoctorHost(t)
+	dir := t.TempDir()
+	writeWorkflow(t, dir, "ci.yml", "jobs:\n  a:\n    steps:\n      - uses: SteerSpec/strspc-CLI/.github/actions/setup-strspc@v1\n        with:\n          version: \"1.0.0\"\n")
+	pins := cliPins(dir)
+	if len(pins) != 1 || pins[0].Version != "1.0.0" || pins[0].Input != "version" {
+		t.Fatalf("pins = %+v", pins)
+	}
+	if got := printableText("1.0.0\x1b[31m"); strings.ContainsRune(got, 0x1b) {
+		t.Errorf("printableText kept the escape: %q", got)
+	}
+	writeWorkflow(t, dir, "broken.yml", "jobs: [\n")
+	if n := len(cliPins(dir)); n != 1 {
+		t.Errorf("%d pins, want the broken file left out", n)
 	}
 }
