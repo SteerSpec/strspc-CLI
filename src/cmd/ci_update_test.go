@@ -291,3 +291,11 @@ func TestReadManagedWorkflows(t *testing.T) {
 		t.Errorf("read %d files, want the link left out", len(got))
 	}
 }
+
+// A file of many lines isn't diffed: the table would be too large.
+func TestDiffLinesTooLarge(t *testing.T) {
+	var b bytes.Buffer
+	big := strings.Repeat("x\n", 20000)
+	writeUnifiedDiff(&b, "f", big, "a\nb\nc\n"+strings.Repeat("y\n", 100))
+	testutil.AssertContains(t, b.String(), "(not shown: 20000 lines against 103, too many to compare)")
+}

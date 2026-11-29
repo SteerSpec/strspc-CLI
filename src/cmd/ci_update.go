@@ -414,9 +414,15 @@ func yamlComments(text string) []string {
 func writeUnifiedDiff(w io.Writer, path, have, want string) {
 	a := strings.Split(strings.TrimSuffix(strings.ReplaceAll(have, "\r\n", "\n"), "\n"), "\n")
 	b := strings.Split(strings.TrimSuffix(want, "\n"), "\n")
-	ops := diffLines(a, b)
 	writeln(w, "--- "+path)
 	writeln(w, "+++ "+path+" (ci init)")
+	// The diff takes len(a) x len(b) cells; a file a pull request controls
+	// may hold many lines, so a large one isn't diffed.
+	if len(a)*len(b) > maxDiffCells {
+		writeln(w, fmt.Sprintf("(not shown: %d lines against %d, too many to compare)", len(a), len(b)))
+		return
+	}
+	ops := diffLines(a, b)
 	const context = 2
 	for i, op := range ops {
 		if op.kind != ' ' {
@@ -435,6 +441,10 @@ func writeUnifiedDiff(w io.Writer, path, have, want string) {
 		}
 	}
 }
+
+// maxDiffCells bounds the table diffLines builds: a generated workflow is
+// under a hundred lines, so this leaves room for any hand edit.
+const maxDiffCells = 1 << 20
 
 type diffOp struct {
 	kind byte // ' ', '-' or '+'
