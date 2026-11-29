@@ -74,6 +74,8 @@ func TestDoctorCINoWorkflow(t *testing.T) {
 	if c.Remedy != "strspc ci init" {
 		t.Errorf("remedy = %q", c.Remedy)
 	}
+	// The pin is read in every workflow, so with none it passes.
+	assertDoctorStatus(t, report, "ci.pin", "", doctorPass)
 	for _, id := range []string{"ci.ref", "ci.notice", "ci.path", "ci.secret"} {
 		assertDoctorStatus(t, report, id, "", doctorSkip)
 	}
@@ -314,6 +316,8 @@ func TestDoctorCIHandWrittenWorkflow(t *testing.T) {
 			report, _ := runDoctorJSON(t, dir)
 			assertDoctorStatus(t, report, "project.ci", "", doctorPass)
 			assertDoctorStatus(t, report, "ci.workflow", "", doctorInfo)
+			// The pin check reads this file too, and finds no pin.
+			assertDoctorStatus(t, report, "ci.pin", "", doctorPass)
 			for _, id := range []string{"ci.ref", "ci.notice", "ci.path", "ci.secret"} {
 				assertDoctorStatus(t, report, id, "", doctorSkip)
 			}
@@ -402,6 +406,8 @@ func TestDoctorCIPinHandWritten(t *testing.T) {
 	}{
 		{"old reusable pin", "jobs:\n  rules:\n    uses: SteerSpec/.github/.github/workflows/strspc-lint.yml@main\n    with:\n      cli-version: 1.0.0\n", "cli-version", true},
 		{"old check pin, .yaml", "jobs:\n  c:\n    uses: steerspec/.github/.github/workflows/strspc-check.yaml@v1\n    with:\n      cli-version: \"1.1.0\"\n", "cli-version", true},
+		{"old pin, upper-case file", "jobs:\n  c:\n    uses: SteerSpec/.github/.github/workflows/STRSPC-CHECK.YAML@v1\n    with:\n      cli-version: 1.1.0\n", "cli-version", true},
+		{"cli-version with v", "jobs:\n  rules:\n    uses: SteerSpec/.github/.github/workflows/strspc-lint.yml@main\n    with:\n      cli-version: v1.0.0\n", "", false},
 		{"old action pin", "jobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: SteerSpec/strspc-CLI/.github/actions/setup-strspc@v1.36.0\n        with:\n          version: \"1.0.0\"\n", "version", true},
 		{"old action pin with v", "jobs:\n  a:\n    steps:\n      - uses: SteerSpec/strspc-CLI/.github/actions/setup-strspc@v1\n        with:\n          version: v1.0.0\n", "version", true},
 		{"current pin", "jobs:\n  rules:\n    uses: SteerSpec/.github/.github/workflows/strspc-lint.yml@main\n    with:\n      cli-version: 1.2.3\n", "", false},

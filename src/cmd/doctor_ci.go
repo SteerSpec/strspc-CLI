@@ -149,7 +149,13 @@ func doctorCIPinChecks(env *doctorEnv, wfs []*ciWorkflow) []doctorResult {
 	}
 	var out []doctorResult
 	for _, p := range cliPins(env.cwd) {
-		pin, err := semver.StrictNewVersion(strings.TrimPrefix(p.Version, "v"))
+		// The setup action takes vX.Y.Z too; a cli-version input is a bare
+		// X.Y.Z, as ci init writes it (ciCLIVersion).
+		v := p.Version
+		if p.Input == "version" {
+			v = strings.TrimPrefix(v, "v")
+		}
+		pin, err := semver.StrictNewVersion(v)
 		if err != nil || !pin.LessThan(current) {
 			continue // latest, an expression, or not older
 		}

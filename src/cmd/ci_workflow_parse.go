@@ -108,9 +108,9 @@ var reusableKind = map[string]string{
 }
 
 // reusableUses matches a job's uses: of one of SteerSpec/.github's reusable
-// workflows, capturing its file name and ref. GitHub matches owner and
-// repository names in any case.
-var reusableUses = regexp.MustCompile(`^\s*(?i:steerspec/\.github)/\.github/workflows/(strspc-[A-Za-z0-9-]+\.ya?ml)@(\S+)\s*$`)
+// workflows, capturing its file name and ref. Owner, repository and file
+// name are matched in any case, so STRSPC-CHECK.YAML is the same file.
+var reusableUses = regexp.MustCompile(`^\s*(?i:steerspec/\.github)/\.github/workflows/((?i:strspc-[a-z0-9-]+\.ya?ml))@(\S+)\s*$`)
 
 // ciWorkflow is a workflow that calls one of the reusable workflows ci init
 // writes callers for, read back into ci init's inputs.
