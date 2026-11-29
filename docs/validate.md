@@ -55,7 +55,10 @@ resolver warning an error. `lint` checks each file alone, so it reports none of 
 `_schema/` directories, whatever their name. It reads the base at the path as given and refuses a
 link on the way to it, a linked entity file or directory in the tree, on either side, and a submodule.
 In directory mode it also compares the Realms of the two trees: their kinds, Realm Notes and
-dependency sources (RD028 to RD031). Deleting a file that holds no entity isn't RD005. Adding,
+dependency sources (RD028 to RD031). It also lists, as RD034 (an Info that never fails the diff, also
+under `--strict`), each note, Realm Note or rule body the change left as it was that cites a rule it
+moved: a rule whose body changed, that a rule now supersedes, or that became Retired or Terminated,
+in the same Realm tree. Check that such text still reads right. Deleting a file that holds no entity isn't RD005. Adding,
 changing or removing `inherits` on an entity that declares no `visibility` is RD020, an Info, as its
 visibility follows the inherited entity.
 
