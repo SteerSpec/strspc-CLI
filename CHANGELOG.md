@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.49.0](https://github.com/SteerSpec/strspc-CLI/compare/v1.48.0...v1.49.0) (2026-11-29)
+
+
+### Features
+
+* **ci:** add strspc ci update ([#430](https://github.com/SteerSpec/strspc-CLI/issues/430)) ([dd333d4](https://github.com/SteerSpec/strspc-CLI/commit/dd333d4b7ad9b3780ebcbda14448334b0e47600a))
+* **doctor:** find misconfigured SteerSpec CI workflows ([#428](https://github.com/SteerSpec/strspc-CLI/issues/428)) ([0f3b813](https://github.com/SteerSpec/strspc-CLI/commit/0f3b8135d0e9d5c4f1810f8610faa0c4616ef1e0))
+* **rule:** promote by the Realm's kind (STDRLM-010, STDRLM-013); manager v1.64.0 ([#432](https://github.com/SteerSpec/strspc-CLI/issues/432)) ([70068fe](https://github.com/SteerSpec/strspc-CLI/commit/70068fe0cedf8433e049907e464865e346ac8408))
+
+
+### Bug Fixes
+
+* **ci:** escape control characters in ci update's diff and refusal reasons ([#433](https://github.com/SteerSpec/strspc-CLI/issues/433)) ([e768c0c](https://github.com/SteerSpec/strspc-CLI/commit/e768c0c2ddbfdca874a84d73b2e6de746ddfd21d))
+* **doctor:** check the strspc pin of hand-written workflows too ([#435](https://github.com/SteerSpec/strspc-CLI/issues/435)) ([00e0bde](https://github.com/SteerSpec/strspc-CLI/commit/00e0bdeae60e818a6988495a80d4ccf8b943ae2f))
+
+
+### Documentation
+
+* **readme:** give install steps for Linux and Windows, not only Homebrew ([#431](https://github.com/SteerSpec/strspc-CLI/issues/431)) ([7a74532](https://github.com/SteerSpec/strspc-CLI/commit/7a745321dacc3e991ee3db9c2d2be1fe52b57c6d))
+
 ## [1.48.0](https://github.com/SteerSpec/strspc-CLI/compare/v1.47.2...v1.48.0) (2026-11-29)
 
 
