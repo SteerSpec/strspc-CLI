@@ -148,6 +148,12 @@ func TestCIUpdateRefusesHandEdits(t *testing.T) {
 		},
 		"a comment":    func(s string) string { return strings.Replace(s, "jobs:\n", "# ours\njobs:\n", 1) },
 		"two branches": func(s string) string { return strings.Replace(s, "branches: [main]", "branches: [main, next]", 1) },
+		"a deleted comment": func(s string) string {
+			return strings.Replace(s, "#   - code-owner review of .github/\n", "", 1)
+		},
+		"a repeated comment": func(s string) string {
+			return strings.Replace(s, "#   - code-owner review of .github/\n", "#   - code-owner review of .github/\n#   - code-owner review of .github/\n", 1)
+		},
 	}
 	for name, edit := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -264,3 +270,24 @@ func TestDiffLines(t *testing.T) {
 
 // secretRef is the expression a workflow passes a repository secret with.
 func secretRef(name string) string { return "${{ " + "secrets." + name + " }}" }
+
+// Only the three files ci init writes are opened: another workflow, even one
+// calling the same reusable workflow, isn't read, and a link at a managed
+// path is left out.
+func TestReadManagedWorkflows(t *testing.T) {
+	dir := ciInitRepo(t, true)
+	writeWorkflowFile(t, dir, ".github/workflows/ci.yml", "name: strspc lint\n")
+	got := readManagedWorkflows(dir)
+	if len(got) != 1 || got[0].path != lintWF {
+		t.Fatalf("read %v, want only %s", got, lintWF)
+	}
+	if readManagedWorkflows(filepath.Join(dir, "missing")) != nil {
+		t.Error("a missing directory holds none")
+	}
+	if err := os.Symlink(filepath.Join(dir, lintWF), filepath.Join(dir, checkWF)); err != nil {
+		t.Skipf("cannot create a symlink here: %v", err)
+	}
+	if got := readManagedWorkflows(dir); len(got) != 1 {
+		t.Errorf("read %d files, want the link left out", len(got))
+	}
+}

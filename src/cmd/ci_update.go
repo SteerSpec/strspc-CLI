@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	pathpkg "path"
 	"reflect"
 	"slices"
 	"strings"
@@ -91,10 +90,8 @@ type ciUpdateResult struct {
 
 func runCIUpdate(w io.Writer, dir string, o ciUpdateOptions, check bool) error {
 	var results []ciUpdateResult
-	for _, f := range readWorkflowFiles(dir) {
-		if _, ok := reusableKind[pathpkg.Base(f.path)]; ok {
-			results = append(results, planCIUpdate(dir, f, o))
-		}
+	for _, f := range readManagedWorkflows(dir) {
+		results = append(results, planCIUpdate(dir, f, o))
 	}
 	if len(results) == 0 {
 		writeln(w, descStyle.Render("No workflow strspc ci init wrote under .github/workflows: run strspc ci init"))
@@ -142,11 +139,35 @@ func runCIUpdate(w io.Writer, dir string, o ciUpdateOptions, check bool) error {
 	return nil
 }
 
+// readManagedWorkflows returns the workflows under dir that bear the names ci
+// init gives its files, in name order. Only those three paths are opened, so
+// no other workflow is ever read. Reads go through an os.Root, and a path that
+// isn't a regular file, such as a link, is left out, as readWorkflowFiles
+// does.
+func readManagedWorkflows(dir string) []workflowFile {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = root.Close() }()
+	var out []workflowFile
+	for _, name := range sortedKeys(reusableKind) {
+		p := workflowsDir + "/" + name
+		if fi, err := root.Lstat(p); err != nil || !fi.Mode().IsRegular() {
+			continue
+		}
+		if data, ok := readWorkflow(root, p); ok {
+			out = append(out, workflowFile{path: p, data: data})
+		}
+	}
+	return out
+}
+
 // planCIUpdate decides what to do with f, a workflow named as ci init names
 // the files it writes.
 func planCIUpdate(dir string, f workflowFile, o ciUpdateOptions) ciUpdateResult {
 	res := ciUpdateResult{path: f.path, have: string(f.data)}
-	reusable := pathpkg.Base(f.path)
+	reusable := strings.TrimPrefix(f.path, workflowsDir+"/")
 	wf, err := parseCIWorkflow(f.path, f.data)
 	if err != nil || wf == nil {
 		res.want = renderCIWorkflow(reusable, &ciInputs{
@@ -288,10 +309,50 @@ func ciHandEdit(have []byte, want string) string {
 	if !reflect.DeepEqual(h, w) {
 		return "it holds settings ci init doesn't write"
 	}
-	known := yamlComments(want)
-	for _, c := range yamlComments(string(have)) {
-		if !slices.Contains(known, c) {
+	if why := ciCommentEdit(yamlComments(string(have)), yamlComments(want)); why != "" {
+		return why
+	}
+	return ""
+}
+
+// ciHistoricComments are the comment blocks of the current templates that an
+// earlier ci init didn't write: the pull request notice (#418), and the note
+// on STRSPC_GITHUB_TOKEN, added with that secret.
+var ciHistoricComments = [][]string{
+	yamlComments(prHeadNotice),
+	{"# Optional: token for github:// rule sources in private repositories;", "# the workflow token is used when unset."},
+}
+
+// ciCommentEdit returns why the comments of a file, have, aren't those of a
+// template, want, or "" when they are. They must be the same comments, each
+// as many times, except that any block of ciHistoricComments may be missing
+// whole. A comment added, removed or repeated by hand is an edit.
+func ciCommentEdit(have, want []string) string {
+	count := func(cs []string) map[string]int {
+		m := map[string]int{}
+		for _, c := range cs {
+			m[c]++
+		}
+		return m
+	}
+	h, w := count(have), count(want)
+	for _, block := range ciHistoricComments {
+		if !slices.ContainsFunc(block, func(c string) bool { return h[c] > 0 }) {
+			for _, c := range block {
+				if w[c] > 0 {
+					w[c]--
+				}
+			}
+		}
+	}
+	for _, c := range sortedKeys(h) {
+		if h[c] > w[c] {
 			return "it holds a comment ci init doesn't write: " + c
+		}
+	}
+	for _, c := range sortedKeys(w) {
+		if w[c] > h[c] {
+			return "it lacks a comment ci init writes: " + c
 		}
 	}
 	return ""
