@@ -323,26 +323,19 @@ func realmHasDependencies(dir, rulesPath string) bool {
 // ciFiles returns the files to write for a repository kind. An empty
 // cliVersion leaves the input out, so the workflow's own default applies.
 func ciFiles(kind, rulesPath, rulesSource, workflowRef, branch, cliVersion string, depsBump bool) []ciFile {
-	var versionInput string
-	if cliVersion != "" {
-		versionInput = fmt.Sprintf("      cli-version: %s\n", cliVersion)
-	}
+	in := ciInputs{Ref: workflowRef, RealmPath: rulesPath, Branch: branch, CLIVersion: cliVersion, KeyEnv: ciKeySecret()}
 	if kind == "realm" {
 		files := []ciFile{{
-			path:    filepath.Join(".github", "workflows", "strspc-lint.yml"),
-			content: fmt.Sprintf(realmWorkflowTemplate, workflowRef, rulesPath, branch, versionInput),
+			path:    filepath.Join(".github", "workflows", reusableLint),
+			content: renderCIWorkflow(reusableLint, &in),
 		}}
 		if depsBump {
 			files = append(files, ciFile{
-				path:    filepath.Join(".github", "workflows", "strspc-deps-bump.yml"),
-				content: fmt.Sprintf(realmDepsBumpTemplate, workflowRef, rulesPath, versionInput),
+				path:    filepath.Join(".github", "workflows", reusableDepsBump),
+				content: renderCIWorkflow(reusableDepsBump, &in),
 			})
 		}
 		return files
-	}
-	var withBlock string
-	if versionInput != "" {
-		withBlock = "    with:\n" + versionInput
 	}
 	return []ciFile{
 		{
@@ -354,10 +347,37 @@ func ciFiles(kind, rulesPath, rulesSource, workflowRef, branch, cliVersion strin
 			content: strspcGitignore,
 		},
 		{
-			path:    filepath.Join(".github", "workflows", "strspc-check.yml"),
-			content: fmt.Sprintf(consumerWorkflowTemplate, workflowRef, branch, withBlock, ciKeySecret()),
+			path:    filepath.Join(".github", "workflows", reusableCheck),
+			content: renderCIWorkflow(reusableCheck, &in),
 		},
 	}
+}
+
+// ciInputs are the values ci init writes into a workflow: the ones its flags
+// set, and the API key secret a check workflow passes.
+type ciInputs struct {
+	Ref, RealmPath, Branch, CLIVersion, KeyEnv string
+}
+
+// renderCIWorkflow returns the workflow ci init writes to call reusable, one
+// of the strspc-*.yml workflows of SteerSpec/.github, with in. An empty
+// CLIVersion leaves the input out, so the workflow's own default applies.
+func renderCIWorkflow(reusable string, in *ciInputs) string {
+	var versionInput string
+	if in.CLIVersion != "" {
+		versionInput = fmt.Sprintf("      cli-version: %s\n", in.CLIVersion)
+	}
+	switch reusable {
+	case reusableLint:
+		return fmt.Sprintf(realmWorkflowTemplate, in.Ref, in.RealmPath, in.Branch, versionInput)
+	case reusableDepsBump:
+		return fmt.Sprintf(realmDepsBumpTemplate, in.Ref, in.RealmPath, versionInput)
+	}
+	var withBlock string
+	if versionInput != "" {
+		withBlock = "    with:\n" + versionInput
+	}
+	return fmt.Sprintf(consumerWorkflowTemplate, in.Ref, in.Branch, withBlock, in.KeyEnv)
 }
 
 func newCICmd() *cobra.Command {
@@ -366,7 +386,7 @@ func newCICmd() *cobra.Command {
 		Short: "Manage SteerSpec CI integration",
 		Long:  "Commands that wire SteerSpec rule checks into a repository's CI.",
 	}
-	cmd.AddCommand(newCIInitCmd())
+	cmd.AddCommand(newCIInitCmd(), newCIUpdateCmd())
 	return cmd
 }
 

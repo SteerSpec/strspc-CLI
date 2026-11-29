@@ -123,16 +123,15 @@ counts it as CI. The `protected-paths` check reads every strspc-pr-review caller
 | Check | Warns when | Fix |
 | ----- | ---------- | --- |
 | `ci.workflow` | The repository has the other kind's workflow: `strspc-check.yml` in a realm repository, or `strspc-lint.yml` in a consumer. Having none is info | `strspc ci init --kind <kind>`, or `strspc ci init` |
-| `ci.pin` | A `cli-version` pin is older than the running strspc, so CI lacks the checks added since. A pin can be deliberate, so this never fails | `strspc ci init --force --cli-version <this version>` |
-| `ci.ref` | The `uses: SteerSpec/.github/...@<ref>` differs from the ref `ci init` writes | `strspc ci update` |
+| `ci.pin` | A `cli-version` pin is older than the running strspc, so CI lacks the checks added since. A pin can be deliberate, so this never fails | `strspc ci update --cli-version <this version>` |
+| `ci.ref` | The `uses: SteerSpec/.github/...@<ref>` differs from the ref `ci init` writes | `strspc ci update --workflow-ref <that ref>` |
 | `ci.notice` | A workflow that gates pull requests lacks the notice that the pull request can change or delete it | `strspc ci update` |
-| `ci.path` | A realm workflow's `path` holds no `realm.json` | `strspc ci update` |
-| `ci.secret` | The check workflow doesn't pass the API key secret of the provider `.strspc/config.yaml` sets | `strspc ci update` |
+| `ci.path` | A realm workflow's `path` holds no `realm.json` | `strspc ci update --rules-path <the realm directory>` |
+| `ci.secret` | The check workflow doesn't pass the API key secret of the provider `.strspc/config.yaml` sets | `strspc ci init --force`, as `ci update` keeps the secrets a workflow passes |
 | `ci.protected-paths` | A SteerSpec/strspc-pr-review caller has no `protected-paths`, or one that doesn't cover `.github/workflows/**`. A value set by an expression such as `${{ vars.X }}` can't be read offline and is info | Add `.github/workflows/**` to its `protected-paths` |
 
-`strspc ci update`, which regenerates a workflow from the inputs it holds, is not released yet. Until
-it is, run `strspc ci init --force` with the flags the workflow was written with. For a consumer, that
-also rewrites `.strspc/config.yaml`.
+`strspc ci update` rewrites a workflow `ci init` wrote from the current template and the inputs it
+holds; see [continuous integration](render-and-ci.md#continuous-integration).
 
 Like `status`, doctor only reads: without `--online` it makes no network call, and it never fills a
 cache, so what was never fetched (a schema, a source, a realm dependency) is skipped or reported as not cached. Check IDs such as

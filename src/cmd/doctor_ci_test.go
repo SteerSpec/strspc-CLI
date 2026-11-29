@@ -105,7 +105,7 @@ func TestDoctorCIPin(t *testing.T) {
 	assertExit(t, err, exitOK) // a warning, not a failure
 	c := assertDoctorStatus(t, report, "ci.pin", lintWF, doctorWarn)
 	testutil.AssertContains(t, c.Message, "cli-version 1.0.0 is older than this strspc, 1.2.3")
-	if c.Remedy != "strspc ci init --force --cli-version 1.2.3" {
+	if c.Remedy != "strspc ci update --cli-version 1.2.3" {
 		t.Errorf("remedy = %q", c.Remedy)
 	}
 	for _, v := range []string{"1.2.3", "latest"} {
@@ -125,14 +125,14 @@ func TestDoctorCIPin(t *testing.T) {
 func TestDoctorCIStaleWorkflow(t *testing.T) {
 	fakeDoctorHost(t)
 	cases := []struct {
-		id, file, old, repl, want string
-		realm                     bool
+		id, file, old, repl, want, remedy string
+		realm                             bool
 	}{
-		{"ci.ref", lintWF, "strspc-lint.yml@" + ciWorkflowRef, "strspc-lint.yml@main", "calls strspc-lint.yml@main", true},
-		{"ci.notice", lintWF, prHeadNotice, "", "has no notice", true},
-		{"ci.notice", checkWF, prHeadNotice, "", "has no notice", false},
-		{"ci.path", lintWF, "path: rules/", "path: other/", "passes path other/, which holds no realm.json", true},
-		{"ci.secret", checkWF, ciKeySecret() + ": ${{ secrets." + ciKeySecret() + " }}", "OTHER_KEY: ${{ secrets.OTHER_KEY }}", "passes OTHER_KEY, STRSPC_GITHUB_TOKEN, not " + ciKeySecret(), false},
+		{"ci.ref", lintWF, "strspc-lint.yml@" + ciWorkflowRef, "strspc-lint.yml@main", "calls strspc-lint.yml@main", ciUpdateRemedy + " --workflow-ref " + ciWorkflowRef, true},
+		{"ci.notice", lintWF, prHeadNotice, "", "has no notice", ciUpdateRemedy, true},
+		{"ci.notice", checkWF, prHeadNotice, "", "has no notice", ciUpdateRemedy, false},
+		{"ci.path", lintWF, "path: rules/", "path: other/", "passes path other/, which holds no realm.json", ciUpdateRemedy + " --rules-path rules/", true},
+		{"ci.secret", checkWF, ciKeySecret() + ": ${{ secrets." + ciKeySecret() + " }}", "OTHER_KEY: ${{ secrets.OTHER_KEY }}", "passes OTHER_KEY, STRSPC_GITHUB_TOKEN, not " + ciKeySecret(), "strspc ci init --force (ci update keeps the secrets a workflow passes)", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.id+" "+tc.file, func(t *testing.T) {
@@ -141,8 +141,8 @@ func TestDoctorCIStaleWorkflow(t *testing.T) {
 			report, _ := runDoctorJSON(t, dir)
 			c := assertDoctorStatus(t, report, tc.id, tc.file, doctorWarn)
 			testutil.AssertContains(t, c.Message, tc.want)
-			if c.Remedy != ciUpdateRemedy {
-				t.Errorf("remedy = %q, want %q", c.Remedy, ciUpdateRemedy)
+			if c.Remedy != tc.remedy {
+				t.Errorf("remedy = %q, want %q", c.Remedy, tc.remedy)
 			}
 		})
 	}
