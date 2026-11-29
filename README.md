@@ -44,18 +44,20 @@ Homebrew can refuse to load a cask from a third-party tap until you trust it. If
 `brew trust --cask SteerSpec/tap/strspc` (or `brew trust SteerSpec/tap`) and retry.
 
 The macOS binaries are signed and notarized when the release has its five `MACOS_*` signing secrets
-configured. The `.tar.gz` archives in the release also work on macOS, with the Linux steps below.
+configured.
 
-**Linux**
+**Linux, or macOS without Homebrew**
 
 ```bash
 VERSION=1.48.0
+OS=linux     # or darwin for macOS
 ARCH=amd64   # or arm64
+ARCHIVE="strspc-CLI_${VERSION}_${OS}_${ARCH}.tar.gz"
 BASE=https://github.com/SteerSpec/strspc-CLI/releases/download/v$VERSION
-curl -fsSLO "$BASE/strspc-CLI_${VERSION}_linux_${ARCH}.tar.gz"
+curl -fsSLO "$BASE/$ARCHIVE"
 curl -fsSLO "$BASE/strspc-CLI_${VERSION}_checksums.txt"
-sha256sum --check --ignore-missing "strspc-CLI_${VERSION}_checksums.txt"
-tar -xzf "strspc-CLI_${VERSION}_linux_${ARCH}.tar.gz" strspc
+sha256sum --check --ignore-missing "strspc-CLI_${VERSION}_checksums.txt"   # macOS: shasum -a 256 --check --ignore-missing …
+tar -xzf "$ARCHIVE" strspc
 sudo install strspc /usr/local/bin/strspc
 ```
 
