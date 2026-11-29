@@ -29,7 +29,12 @@ hosted service is planned and not available.
 
 ## Installation
 
-**Homebrew (macOS)**
+Each [release](https://github.com/SteerSpec/strspc-CLI/releases) has builds for macOS, Linux and
+Windows, each for amd64 and arm64, and a `strspc-CLI_<version>_checksums.txt` file with their SHA-256
+sums. The commands below install 1.48.0; replace it with the [latest
+release](https://github.com/SteerSpec/strspc-CLI/releases/latest).
+
+**macOS: Homebrew**
 
 ```bash
 brew install --cask SteerSpec/tap/strspc
@@ -38,13 +43,43 @@ brew install --cask SteerSpec/tap/strspc
 Homebrew can refuse to load a cask from a third-party tap until you trust it. If brew refuses, run
 `brew trust --cask SteerSpec/tap/strspc` (or `brew trust SteerSpec/tap`) and retry.
 
-**GitHub Releases**
+The macOS binaries are signed and notarized when the release has its five `MACOS_*` signing secrets
+configured.
 
-Download an archive from [Releases](https://github.com/SteerSpec/strspc-CLI/releases). Linux and
-macOS builds (amd64, arm64) are `.tar.gz` files. Windows builds (amd64, arm64) are `.zip` files with
-`strspc.exe`, which you can put in any directory on your `PATH`. The macOS binaries are
-signed and notarized when the release has its five `MACOS_*` signing secrets configured. The Linux and Windows binaries are not code-signed, so SmartScreen may warn on the first
-run of the Windows build.
+**Linux, or macOS without Homebrew**
+
+```bash
+VERSION=1.48.0
+OS=linux     # or darwin for macOS
+ARCH=amd64   # or arm64
+ARCHIVE="strspc-CLI_${VERSION}_${OS}_${ARCH}.tar.gz"
+BASE=https://github.com/SteerSpec/strspc-CLI/releases/download/v$VERSION
+curl -fsSLO "$BASE/$ARCHIVE"
+curl -fsSLO "$BASE/strspc-CLI_${VERSION}_checksums.txt"
+sha256sum --check --ignore-missing "strspc-CLI_${VERSION}_checksums.txt"   # macOS: shasum -a 256 --check --ignore-missing …
+tar -xzf "$ARCHIVE" strspc
+sudo install strspc /usr/local/bin/strspc
+```
+
+**Windows** (PowerShell)
+
+```powershell
+$Version = "1.48.0"
+$Arch = "amd64"   # or arm64
+$Base = "https://github.com/SteerSpec/strspc-CLI/releases/download/v$Version"
+$Zip = "strspc-CLI_${Version}_windows_${Arch}.zip"
+Invoke-WebRequest "$Base/$Zip" -OutFile $Zip
+Invoke-WebRequest "$Base/strspc-CLI_${Version}_checksums.txt" -OutFile checksums.txt
+$Want = (Select-String -Path checksums.txt -SimpleMatch $Zip).Line.Split(" ")[0]
+if ((Get-FileHash $Zip -Algorithm SHA256).Hash -ne $Want) { throw "checksum mismatch" }
+$Dir = "$env:LOCALAPPDATA\Programs\strspc"
+Expand-Archive $Zip -DestinationPath $Dir -Force
+$UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
+[Environment]::SetEnvironmentVariable("Path", "$UserPath;$Dir", "User")
+```
+
+Open a new terminal so that `strspc` is on your `PATH`. The Linux and Windows binaries are not
+code-signed, so SmartScreen may warn on the first run of the Windows build.
 
 **GitHub Actions**
 

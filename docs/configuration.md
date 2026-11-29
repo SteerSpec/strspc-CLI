@@ -111,7 +111,28 @@ credentials
 | `credentials` | `ANTHROPIC_API_KEY` is set when the provider is `claude`, and a GitHub token is sent to the owner of each `github://` source. Values are never printed |
 | `sources` | Each source exists, or is cached and not stale |
 | `realm` | Each local realm passes `realm validate`, and its core pin accepts the standards it declares |
-| `project` | `.strspc/cache/` and `.strspc/cache.db` are git-ignored, and a workflow runs `strspc check` |
+| `project` | `.strspc/cache/` and `.strspc/cache.db` are git-ignored, and a workflow runs `strspc check` or calls the reusable lint or check workflow |
+| `ci` | The workflows `strspc ci init` writes still match what this strspc would write for the repository: see below |
+
+The `ci` checks read the workflows `ci init` wrote back into the inputs it was given, offline. A
+workflow counts as one `ci init` wrote when its file and `name:` are the ones `ci init` gives it, such as
+`.github/workflows/strspc-lint.yml` named `strspc lint`. A hand-written workflow, even one that calls the
+same reusable workflows, is the repository's own: these checks leave it alone, and `project.ci` still
+counts it as CI. Two checks read every workflow: `ci.pin`, since an old pin keeps CI on an old strspc
+whoever wrote the file, and `ci.protected-paths`, which reads every strspc-pr-review caller.
+
+| Check | Warns when | Fix |
+| ----- | ---------- | --- |
+| `ci.workflow` | The repository has the other kind's workflow: `strspc-check.yml` in a realm repository, or `strspc-lint.yml` in a consumer. Having none is info | `strspc ci init --kind <kind>`, or `strspc ci init` |
+| `ci.pin` | In any workflow, the `cli-version` a job passes to SteerSpec/.github's strspc workflows, or the `version` a `setup-strspc` step installs, is older than the running strspc, so CI lacks the checks added since. `latest` and expressions aren't compared. A pin can be deliberate, so this never fails | In a file `ci init` wrote, `strspc ci update --cli-version <this version>`; in any other, edit the pin in that file |
+| `ci.ref` | The `uses: SteerSpec/.github/...@<ref>` differs from the ref `ci init` writes | `strspc ci update --workflow-ref <that ref>` |
+| `ci.notice` | A workflow that gates pull requests lacks the notice that the pull request can change or delete it | `strspc ci update` |
+| `ci.path` | A realm workflow's `path` holds no `realm.json` | `strspc ci update --rules-path <the realm directory>` |
+| `ci.secret` | The check workflow doesn't pass the API key secret of the provider `.strspc/config.yaml` sets | `strspc ci init --force`, as `ci update` keeps the secrets a workflow passes |
+| `ci.protected-paths` | A SteerSpec/strspc-pr-review caller has no `protected-paths`, or one that doesn't cover `.github/workflows/**`. A value set by an expression such as `${{ vars.X }}` can't be read offline and is info | Add `.github/workflows/**` to its `protected-paths` |
+
+`strspc ci update` rewrites a workflow `ci init` wrote from the current template and the inputs it
+holds; see [continuous integration](render-and-ci.md#continuous-integration).
 
 Like `status`, doctor only reads: without `--online` it makes no network call, and it never fills a
 cache, so what was never fetched (a schema, a source, a realm dependency) is skipped or reported as not cached. Check IDs such as

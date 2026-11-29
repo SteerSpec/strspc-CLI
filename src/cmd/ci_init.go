@@ -3,8 +3,6 @@ package cmd
 import (
 	"encoding/json"
 	"fmt"
-	"io"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
-	"gopkg.in/yaml.v3"
 )
 
 // ciWorkflowRef is the ref of SteerSpec/.github the generated workflows call.
@@ -280,80 +277,6 @@ const prReviewHint = "This repository runs SteerSpec/strspc-pr-review: add .gith
 // strspc-pr-review caller uses.
 const prReviewRepo = "steerspec/strspc-pr-review"
 
-// maxWorkflowFile bounds the workflow files hasPRReviewCaller reads.
-const maxWorkflowFile = 1 << 20
-
-// hasPRReviewCaller reports whether a workflow under dir/.github/workflows
-// uses SteerSpec/strspc-pr-review, as a job's reusable workflow or a step's
-// action. The files are parsed, so a comment or a string that merely names
-// the repository doesn't count. A file that can't be read or parsed is
-// skipped: the result only decides whether a hint is printed.
-func hasPRReviewCaller(dir string) bool {
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return false
-	}
-	defer func() { _ = root.Close() }()
-	entries, err := fs.ReadDir(root.FS(), ".github/workflows")
-	if err != nil {
-		return false
-	}
-	for _, e := range entries {
-		name := e.Name()
-		if !e.Type().IsRegular() || (!strings.HasSuffix(name, ".yml") && !strings.HasSuffix(name, ".yaml")) {
-			continue
-		}
-		if workflowUsesPRReview(root, ".github/workflows/"+name) {
-			return true
-		}
-	}
-	return false
-}
-
-// workflowUsesPRReview reports whether the workflow at path in root uses
-// strspc-pr-review in a job or a step.
-func workflowUsesPRReview(root *os.Root, path string) bool {
-	f, err := root.Open(path)
-	if err != nil {
-		return false
-	}
-	defer func() { _ = f.Close() }()
-	data, err := io.ReadAll(io.LimitReader(f, maxWorkflowFile+1))
-	if err != nil || len(data) > maxWorkflowFile {
-		return false
-	}
-	var wf struct {
-		Jobs map[string]struct {
-			Uses  string `yaml:"uses"`
-			Steps []struct {
-				Uses string `yaml:"uses"`
-			} `yaml:"steps"`
-		} `yaml:"jobs"`
-	}
-	if yaml.Unmarshal(data, &wf) != nil {
-		return false
-	}
-	for _, job := range wf.Jobs {
-		if usesPRReview(job.Uses) {
-			return true
-		}
-		for _, step := range job.Steps {
-			if usesPRReview(step.Uses) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// usesPRReview reports whether a uses: value names strspc-pr-review, at any
-// ref and path: owner/repo[/path]@ref, compared without case as GitHub does.
-func usesPRReview(uses string) bool {
-	ref, _, _ := strings.Cut(strings.TrimSpace(uses), "@")
-	parts := strings.SplitN(ref, "/", 3)
-	return len(parts) >= 2 && strings.EqualFold(parts[0]+"/"+parts[1], prReviewRepo)
-}
-
 // branchOrMain returns b, or main when b is empty (validated before detection).
 func branchOrMain(b string) string {
 	if b == "" {
@@ -400,26 +323,19 @@ func realmHasDependencies(dir, rulesPath string) bool {
 // ciFiles returns the files to write for a repository kind. An empty
 // cliVersion leaves the input out, so the workflow's own default applies.
 func ciFiles(kind, rulesPath, rulesSource, workflowRef, branch, cliVersion string, depsBump bool) []ciFile {
-	var versionInput string
-	if cliVersion != "" {
-		versionInput = fmt.Sprintf("      cli-version: %s\n", cliVersion)
-	}
+	in := ciInputs{Ref: workflowRef, RealmPath: rulesPath, Branch: branch, CLIVersion: cliVersion, KeyEnv: ciKeySecret()}
 	if kind == "realm" {
 		files := []ciFile{{
-			path:    filepath.Join(".github", "workflows", "strspc-lint.yml"),
-			content: fmt.Sprintf(realmWorkflowTemplate, workflowRef, rulesPath, branch, versionInput),
+			path:    filepath.Join(".github", "workflows", reusableLint),
+			content: renderCIWorkflow(reusableLint, &in),
 		}}
 		if depsBump {
 			files = append(files, ciFile{
-				path:    filepath.Join(".github", "workflows", "strspc-deps-bump.yml"),
-				content: fmt.Sprintf(realmDepsBumpTemplate, workflowRef, rulesPath, versionInput),
+				path:    filepath.Join(".github", "workflows", reusableDepsBump),
+				content: renderCIWorkflow(reusableDepsBump, &in),
 			})
 		}
 		return files
-	}
-	var withBlock string
-	if versionInput != "" {
-		withBlock = "    with:\n" + versionInput
 	}
 	return []ciFile{
 		{
@@ -431,10 +347,37 @@ func ciFiles(kind, rulesPath, rulesSource, workflowRef, branch, cliVersion strin
 			content: strspcGitignore,
 		},
 		{
-			path:    filepath.Join(".github", "workflows", "strspc-check.yml"),
-			content: fmt.Sprintf(consumerWorkflowTemplate, workflowRef, branch, withBlock, ciKeySecret()),
+			path:    filepath.Join(".github", "workflows", reusableCheck),
+			content: renderCIWorkflow(reusableCheck, &in),
 		},
 	}
+}
+
+// ciInputs are the values ci init writes into a workflow: the ones its flags
+// set, and the API key secret a check workflow passes.
+type ciInputs struct {
+	Ref, RealmPath, Branch, CLIVersion, KeyEnv string
+}
+
+// renderCIWorkflow returns the workflow ci init writes to call reusable, one
+// of the strspc-*.yml workflows of SteerSpec/.github, with in. An empty
+// CLIVersion leaves the input out, so the workflow's own default applies.
+func renderCIWorkflow(reusable string, in *ciInputs) string {
+	var versionInput string
+	if in.CLIVersion != "" {
+		versionInput = fmt.Sprintf("      cli-version: %s\n", in.CLIVersion)
+	}
+	switch reusable {
+	case reusableLint:
+		return fmt.Sprintf(realmWorkflowTemplate, in.Ref, in.RealmPath, in.Branch, versionInput)
+	case reusableDepsBump:
+		return fmt.Sprintf(realmDepsBumpTemplate, in.Ref, in.RealmPath, versionInput)
+	}
+	var withBlock string
+	if versionInput != "" {
+		withBlock = "    with:\n" + versionInput
+	}
+	return fmt.Sprintf(consumerWorkflowTemplate, in.Ref, in.Branch, withBlock, in.KeyEnv)
 }
 
 func newCICmd() *cobra.Command {
@@ -443,7 +386,7 @@ func newCICmd() *cobra.Command {
 		Short: "Manage SteerSpec CI integration",
 		Long:  "Commands that wire SteerSpec rule checks into a repository's CI.",
 	}
-	cmd.AddCommand(newCIInitCmd())
+	cmd.AddCommand(newCIInitCmd(), newCIUpdateCmd())
 	return cmd
 }
 
