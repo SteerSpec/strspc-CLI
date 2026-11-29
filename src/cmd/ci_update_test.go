@@ -76,23 +76,45 @@ func TestCIUpdateOlderTemplate(t *testing.T) {
 	testutil.AssertContains(t, out, "The workflows are current")
 }
 
-// The first check template lacked STRSPC_GITHUB_TOKEN: ci update adds it and
-// the notice, and keeps the rest.
-func TestCIUpdateOldestCheckTemplate(t *testing.T) {
-	dir := t.TempDir()
-	writeWorkflowFile(t, dir, checkWF, oldCheck)
-	writeRawCheckConfig(t, dir, "rules:\n  - source: ./x/\n    scope: local\n")
-	before := readFile(t, filepath.Join(dir, ".strspc", "config.yaml"))
+// The first check template lacked STRSPC_GITHUB_TOKEN, which the current one
+// passes. ci update never adds a secret, also at a branch ref the repository
+// chose: it refuses the file and names ci init --force, and touches neither
+// it nor .strspc/config.yaml.
+func TestCIUpdateNeverAddsSecrets(t *testing.T) {
+	for _, ref := range []string{"v1", "feature-x"} {
+		t.Run(ref, func(t *testing.T) {
+			dir := t.TempDir()
+			content := strings.Replace(oldCheck, "strspc-check.yml@v1", "strspc-check.yml@"+ref, 1)
+			writeWorkflowFile(t, dir, checkWF, content)
+			writeRawCheckConfig(t, dir, "rules:\n  - source: ./x/\n    scope: local\n")
+			before := readFile(t, filepath.Join(dir, ".strspc", "config.yaml"))
 
+			out, err := runCIUpdateCmd(t, dir)
+			assertExit(t, err, exitViolations)
+			testutil.AssertContains(t, out, "also passes STRSPC_GITHUB_TOKEN, which ci update never adds")
+			testutil.AssertContains(t, out, "strspc ci init --force")
+			if got := readFile(t, filepath.Join(dir, checkWF)); got != content {
+				t.Error("the workflow was rewritten")
+			}
+			if got := readFile(t, filepath.Join(dir, ".strspc", "config.yaml")); got != before {
+				t.Error("ci update changed .strspc/config.yaml")
+			}
+		})
+	}
+}
+
+// The key secret a check workflow passes is kept, not renamed to the one ci
+// init writes: renaming would pass a secret the workflow never had.
+func TestCIUpdateKeepsKeySecret(t *testing.T) {
+	dir := t.TempDir()
+	in := ciInputs{Ref: "v1", Branch: "main", KeyEnv: "OTHER_KEY"}
+	old := strings.Replace(renderCIWorkflow(reusableCheck, &in), prHeadNotice+"\n", "", 1)
+	writeWorkflowFile(t, dir, checkWF, old)
 	if out, err := runCIUpdateCmd(t, dir); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	want := renderCIWorkflow(reusableCheck, &ciInputs{Ref: "v1", Branch: "main", KeyEnv: ciKeySecret()})
-	if got := readFile(t, filepath.Join(dir, checkWF)); got != want {
-		t.Errorf("updated file:\n%s\nwant:\n%s", got, want)
-	}
-	if got := readFile(t, filepath.Join(dir, ".strspc", "config.yaml")); got != before {
-		t.Error("ci update changed .strspc/config.yaml")
+	if got := readFile(t, filepath.Join(dir, checkWF)); got != renderCIWorkflow(reusableCheck, &in) {
+		t.Errorf("updated file:\n%s", got)
 	}
 }
 

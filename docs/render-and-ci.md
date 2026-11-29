@@ -111,8 +111,12 @@ strspc ci update --cli-version 1.48.0  # also move the pin (or latest)
 
 - It reads `.github/workflows/strspc-lint.yml`, `strspc-check.yml` and `strspc-deps-bump.yml`, and
   keeps each one's workflow ref, `cli-version` pin, realm path and branch. `--cli-version`,
-  `--rules-path` and `--workflow-ref` replace the input they name. A check workflow passes the API
-  key secret `ci init` writes. It never touches `.strspc/config.yaml` or any other workflow.
+  `--rules-path` and `--workflow-ref` replace the input they name. It never touches
+  `.strspc/config.yaml` or any other workflow.
+- It keeps exactly the secrets each workflow passes, so a workflow never gets a secret it didn't
+  have, whatever ref it calls. When the current template passes one more, such as
+  `STRSPC_GITHUB_TOKEN`, which the first check template lacked, it leaves that file alone and names
+  `ci init --force`.
 - A file is rewritten only when all it holds is what an earlier `ci init` wrote for those inputs:
   the same settings, and no comment of your own. One that holds anything else, such as an input,
   job key or comment added by hand, is never overwritten. `ci update` prints how it differs from

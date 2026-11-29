@@ -211,7 +211,8 @@ func doctorCISecretChecks(wfs []*ciWorkflow, project *doctorProject) []doctorRes
 		if len(wf.Secrets) > 0 {
 			passes = strings.Join(wf.Secrets, ", ")
 		}
-		return doctorWarn, fmt.Sprintf("passes %s, not %s, which %s reads: the job runs structural checks only", passes, p.keyEnv, p.name), ciUpdateRemedy
+		return doctorWarn, fmt.Sprintf("passes %s, not %s, which %s reads: the job runs structural checks only", passes, p.keyEnv, p.name),
+			"strspc ci init --force (ci update keeps the secrets a workflow passes)"
 	})
 }
 

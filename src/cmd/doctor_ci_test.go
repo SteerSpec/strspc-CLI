@@ -132,7 +132,7 @@ func TestDoctorCIStaleWorkflow(t *testing.T) {
 		{"ci.notice", lintWF, prHeadNotice, "", "has no notice", ciUpdateRemedy, true},
 		{"ci.notice", checkWF, prHeadNotice, "", "has no notice", ciUpdateRemedy, false},
 		{"ci.path", lintWF, "path: rules/", "path: other/", "passes path other/, which holds no realm.json", ciUpdateRemedy + " --rules-path rules/", true},
-		{"ci.secret", checkWF, ciKeySecret() + ": ${{ secrets." + ciKeySecret() + " }}", "OTHER_KEY: ${{ secrets.OTHER_KEY }}", "passes OTHER_KEY, STRSPC_GITHUB_TOKEN, not " + ciKeySecret(), ciUpdateRemedy, false},
+		{"ci.secret", checkWF, ciKeySecret() + ": ${{ secrets." + ciKeySecret() + " }}", "OTHER_KEY: ${{ secrets.OTHER_KEY }}", "passes OTHER_KEY, STRSPC_GITHUB_TOKEN, not " + ciKeySecret(), "strspc ci init --force (ci update keeps the secrets a workflow passes)", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.id+" "+tc.file, func(t *testing.T) {

@@ -32,7 +32,9 @@ strspc-deps-bump.yml are read; ci update never touches .strspc/config.yaml or
 any other workflow.
 
 --cli-version, --rules-path and --workflow-ref replace the input they name.
-The API key secret a check workflow passes becomes the one ci init writes.
+The secrets a workflow passes are kept as they are: ci update never adds one.
+A file the current template would pass more secrets to is left alone, and
+strspc ci init --force writes it.
 
 A file is rewritten only when everything in it is what an earlier ci init
 wrote for those inputs. A file that isn't, such as one edited by hand, is
@@ -170,8 +172,10 @@ func planCIUpdate(dir string, f workflowFile, o ciUpdateOptions) ciUpdateResult 
 		res.refused = why
 		return res
 	}
+	// The secrets stay those the file passes (the key secret included): a
+	// workflow at a ref the repository picked must never get a secret it
+	// didn't have. ci init --force writes the template's.
 	next := old
-	next.KeyEnv = ciKeySecret()
 	if o.cliVersion != "" {
 		next.CLIVersion = o.cliVersion
 	}
@@ -182,8 +186,45 @@ func planCIUpdate(dir string, f workflowFile, o ciUpdateOptions) ciUpdateResult 
 		next.Ref = o.workflowRef
 	}
 	res.want = renderCIWorkflow(reusable, &next)
+	if added := addedSecrets(f.data, res.want); len(added) > 0 {
+		res.refused = fmt.Sprintf("the current template also passes %s, which ci update never adds to a workflow; "+
+			"to pass it, run strspc ci init --force", strings.Join(added, ", "))
+		return res
+	}
 	res.current = res.want == res.have
 	return res
+}
+
+// addedSecrets returns the secrets want passes and have doesn't, sorted. The
+// owner and repository a job calls come from the template only, so only the
+// secrets can widen what a workflow at the file's ref receives.
+func addedSecrets(have []byte, want string) []string {
+	var h, w any
+	if yaml.Unmarshal(have, &h) != nil || yaml.Unmarshal([]byte(want), &w) != nil {
+		return nil
+	}
+	hs, ws := jobSecrets(h), jobSecrets(w)
+	var added []string
+	for name := range ws {
+		if !hs[name] {
+			added = append(added, name)
+		}
+	}
+	slices.Sort(added)
+	return added
+}
+
+// jobSecrets returns the secrets the jobs of a decoded workflow pass.
+func jobSecrets(doc any) map[string]bool {
+	out := map[string]bool{}
+	jobs, _ := mapAt(doc, "jobs")
+	for _, job := range jobs {
+		secrets, _ := mapAt(job, "secrets")
+		for name := range secrets {
+			out[name] = true
+		}
+	}
+	return out
 }
 
 // ciInputsOf returns the inputs wf holds, as ci init takes them. They come

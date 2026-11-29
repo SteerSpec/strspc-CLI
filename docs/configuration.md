@@ -127,7 +127,7 @@ counts it as CI. The `protected-paths` check reads every strspc-pr-review caller
 | `ci.ref` | The `uses: SteerSpec/.github/...@<ref>` differs from the ref `ci init` writes | `strspc ci update --workflow-ref <that ref>` |
 | `ci.notice` | A workflow that gates pull requests lacks the notice that the pull request can change or delete it | `strspc ci update` |
 | `ci.path` | A realm workflow's `path` holds no `realm.json` | `strspc ci update --rules-path <the realm directory>` |
-| `ci.secret` | The check workflow doesn't pass the API key secret of the provider `.strspc/config.yaml` sets | `strspc ci update` |
+| `ci.secret` | The check workflow doesn't pass the API key secret of the provider `.strspc/config.yaml` sets | `strspc ci init --force`, as `ci update` keeps the secrets a workflow passes |
 | `ci.protected-paths` | A SteerSpec/strspc-pr-review caller has no `protected-paths`, or one that doesn't cover `.github/workflows/**`. A value set by an expression such as `${{ vars.X }}` can't be read offline and is info | Add `.github/workflows/**` to its `protected-paths` |
 
 `strspc ci update` rewrites a workflow `ci init` wrote from the current template and the inputs it
