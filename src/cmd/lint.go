@@ -155,71 +155,36 @@ func newLintCmd() *cobra.Command {
 // addRealmChecks adds to res the checks that need the Realm rather than one
 // file, which realm validate runs through LintRealm: RL031 (standard notes
 // resolve, NTE-016) and RL033 to RL041 and RL045 (the rules of a Standard
-// Realm, or of a code Realm, meet their kind). They run only when dir holds a
-// realm.json that loads: a directory that isn't a Realm root has no Realm to
-// judge by. keep selects the findings to report by the entity file they name,
-// so that lint reports only on the files it read.
+// Realm, or of a code Realm, meet their kind, each sub-realm by its own
+// manifest). They run only when dir holds a realm.json that loads: a
+// directory that isn't a Realm root has no Realm to judge by. keep selects the
+// findings to report by the entity file they name, so that lint reports only
+// on the files it read.
 //
-// The manager's checks cover a Realm and the sub-realms it lists, one level
-// down. lint walks every file of the tree, so they run once for each Realm
-// in it, at any depth (as deep as collectSubRealmLinters follows), and each
-// run keeps only the findings on that Realm's own files: those of a listed
-// sub-realm come from the sub-realm's own run, judged by its own manifest and
-// resolving its standards against it and its parent.
+// The checks cover the Realm and the sub-realms it lists, as sub-realms nest
+// one level only (RLM-012); realm validate reports a sub-realm that lists its
+// own. The manifest is only parsed here, not validated, so a sub-realm listed
+// twice is passed on once, and is checked and reported once.
 func addRealmChecks(res *result.Result, dir string, keep func(path string) bool) {
 	rf, err := entity.LoadRealm(filepath.Join(dir, "realm.json"))
 	if err != nil {
 		return
 	}
-	addRealmTreeChecks(res, filepath.Clean(dir), rf, keep, 0)
-}
-
-// addRealmTreeChecks runs the Realm-level checks for the Realm in dir, whose
-// manifest is rf, and then for each of its sub-realms in turn.
-func addRealmTreeChecks(res *result.Result, dir string, rf *entity.RealmFile, keep func(path string) bool, depth int) {
-	found := &result.Result{}
-	rulelint.CheckRealmStandards(dir, rf, found)
-	rulelint.CheckStandardRealm(dir, rf, found)
-	// Each listed once: the manifest is only parsed here, not validated, so a
-	// sub-realm listed twice must not be checked, and reported, twice.
-	var subs []string
+	once := *rf
+	once.SubRealms = nil
 	for _, name := range rf.SubRealms {
-		if sub := filepath.Join(dir, name); isPlainSubRealmName(name) && !slices.Contains(subs, sub) {
-			subs = append(subs, sub)
+		if !slices.Contains(once.SubRealms, name) {
+			once.SubRealms = append(once.SubRealms, name)
 		}
 	}
+	found := &result.Result{}
+	rulelint.CheckRealmStandards(dir, &once, found)
+	rulelint.CheckStandardRealm(dir, &once, found)
 	for _, d := range found.Diagnostics {
-		if keep(d.Path) && !inAny(d.Path, subs) {
+		if keep(d.Path) {
 			res.Add(d)
 		}
 	}
-	if depth >= maxSubRealmDepth {
-		return
-	}
-	for _, sub := range subs {
-		srf, err := entity.LoadRealm(filepath.Join(sub, "realm.json"))
-		if err != nil {
-			continue // realm validate reports it (RM009)
-		}
-		addRealmTreeChecks(res, sub, srf, keep, depth+1)
-	}
-}
-
-// isPlainSubRealmName reports whether a sub_realms entry names a directory
-// directly inside its Realm (RM008); any other is never read.
-func isPlainSubRealmName(name string) bool {
-	return name != "" && name != "." && filepath.IsLocal(name) && !strings.ContainsAny(name, `/\`)
-}
-
-// inAny reports whether path lies inside one of dirs.
-func inAny(path string, dirs []string) bool {
-	path = filepath.Clean(path)
-	for _, d := range dirs {
-		if rel, err := filepath.Rel(d, path); err == nil && filepath.IsLocal(rel) {
-			return true
-		}
-	}
-	return false
 }
 
 // realmLinterFactory builds the linter for the files of a Realm from the
