@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.48.0](https://github.com/SteerSpec/strspc-CLI/compare/v1.47.2...v1.48.0) (2026-11-29)
+
+
+### Features
+
+* **ci:** give the generated consumer check workflow the pull request notice ([#419](https://github.com/SteerSpec/strspc-CLI/issues/419)) ([1392ecf](https://github.com/SteerSpec/strspc-CLI/commit/1392ecf0dec37b250af23d379577f4562bfa669d))
+* **ci:** say that the generated lint workflow is controlled by the PR it gates ([#418](https://github.com/SteerSpec/strspc-CLI/issues/418)) ([f4459fa](https://github.com/SteerSpec/strspc-CLI/commit/f4459fa4f8b163f83a5d3b7b43ef16b1aa1823cb))
+* **diff:** list unchanged text that cites a changed rule (RD034, manager v1.63.0) ([#423](https://github.com/SteerSpec/strspc-CLI/issues/423)) ([31f5621](https://github.com/SteerSpec/strspc-CLI/commit/31f562158c440e7bed3b0c9b092cb9e965d7e657))
+
+
+### Bug Fixes
+
+* **lint:** run the Realm-level checks realm validate runs ([#422](https://github.com/SteerSpec/strspc-CLI/issues/422)) ([2842f2f](https://github.com/SteerSpec/strspc-CLI/commit/2842f2fea645a73bbf8c7b335a60d1a5c9c421f2))
+* **rule:** supersede copies clause and profiles only in a Standard Realm (manager v1.62.0) ([#420](https://github.com/SteerSpec/strspc-CLI/issues/420)) ([435f28c](https://github.com/SteerSpec/strspc-CLI/commit/435f28cfeab814302d4ed5e7409a83df05788161))
+
 ## [1.47.2](https://github.com/SteerSpec/strspc-CLI/compare/v1.47.1...v1.47.2) (2026-11-28)
 
 
