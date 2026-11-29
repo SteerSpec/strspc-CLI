@@ -349,10 +349,13 @@ an entity declare the same profiles (STDRLM-009), so a clause written as several
 rules with one clause and one set of profiles. Outside a Standard Realm both flags are refused
 (RUL-017). Each refusal cites the rule it enforces.
 
-In a Standard Realm, `rule supersede` keeps the clause and profiles of the rule it supersedes
-(STDRLM-012). Elsewhere the new rule has neither (RUL-017), so superseding a code Realm's rule that
-carries them drops them from the new rule. `rule show` prints both. A Standard Realm's rules are Published once the transcription is checked, and never
-Implemented (STDRLM-010). The clause and profiles of an existing Draft rule can't be changed: abandon
+In a Standard Realm, `rule supersede` supersedes only a Published rule (STDRLM-017), and the new rule
+keeps the clause and profiles of the rule it supersedes (STDRLM-012). Elsewhere the new rule has
+neither (RUL-017), so superseding a code Realm's rule that carries them drops them from the new rule.
+`rule show` prints both. A Standard Realm's rules are Published once the transcription is checked,
+and never Implemented (STDRLM-010): `rule promote` refuses Published → Implemented there, without
+verifying. Promoting such a fix to Published terminates the rule it supersedes in the same change
+(STDRLM-013), as `diff` expects (RD030). The clause and profiles of an existing Draft rule can't be changed: abandon
 it and add another.
 
 `check` and `rule verify` never send a Standard Realm's rules to the AI provider (STDRLM-011), whether
