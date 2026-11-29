@@ -241,11 +241,25 @@ func TestParseCIWorkflow(t *testing.T) {
 			t.Errorf("%q: %+v, %v", other, wf, err)
 		}
 	}
-	// A .yaml reusable workflow, a job that doesn't decode, CRLF line endings.
+	// A .yaml reusable workflow, CRLF line endings.
 	wf, err = parseCIWorkflow(checkWF, []byte(strings.ReplaceAll("name: strspc check\n\n"+prHeadNotice+
-		"jobs:\n  bad: 7\n  a:\n    uses: steerspec/.GITHUB/.github/workflows/strspc-check.yaml@v1\n", "\n", "\r\n")))
+		"jobs:\n  check:\n    uses: steerspec/.GITHUB/.github/workflows/strspc-check.yaml@v1\n", "\n", "\r\n")))
 	if err != nil || wf == nil || wf.Reusable != reusableCheck || !wf.Notice || wf.Branch != "" {
 		t.Errorf("yaml and CRLF: %+v, %v", wf, err)
+	}
+	// What ci init doesn't write, though it calls the same reusable workflow:
+	// another file, name:, job ID or set of jobs, or a job that doesn't decode.
+	const job = "    uses: SteerSpec/.github/.github/workflows/strspc-check.yml@v1\n"
+	for desc, tc := range map[string]struct{ path, body string }{
+		"another file":   {".github/workflows/ci.yml", "name: strspc check\njobs:\n  check:\n" + job},
+		"another name":   {checkWF, "name: CI\njobs:\n  check:\n" + job},
+		"another job ID": {checkWF, "name: strspc check\njobs:\n  verify:\n" + job},
+		"another job":    {checkWF, "name: strspc check\njobs:\n  check:\n" + job + "  extra:\n    runs-on: x\n"},
+		"bad job":        {checkWF, "name: strspc check\njobs:\n  check: 7\n"},
+	} {
+		if wf, err := parseCIWorkflow(tc.path, []byte(tc.body)); err != nil || wf != nil {
+			t.Errorf("%s: %+v, %v", desc, wf, err)
+		}
 	}
 }
 
@@ -305,4 +319,46 @@ func TestDoctorCIHandWrittenWorkflow(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A realm workflow whose custom path went stale reports the path, not a
+// wrong kind: without the realm.json the kind can't be told.
+func TestDoctorCIStaleCustomRulesPath(t *testing.T) {
+	fakeDoctorHost(t)
+	dir := t.TempDir()
+	writeRefsFile(t, dir, "specs/realm.json", "{}")
+	if out, err := testutil.ExecuteCommand(NewRootCmd(), "ci", "init", dir, "--rules-path", "specs/"); err != nil {
+		t.Fatalf("ci init: %v\n%s", err, out)
+	}
+	report, _ := runDoctorJSON(t, dir)
+	assertDoctorStatus(t, report, "ci.workflow", "", doctorPass)
+	assertDoctorStatus(t, report, "ci.path", "", doctorPass)
+
+	if err := os.Rename(filepath.Join(dir, "specs"), filepath.Join(dir, "moved")); err != nil {
+		t.Fatal(err)
+	}
+	report, _ = runDoctorJSON(t, dir)
+	c := assertDoctorStatus(t, report, "ci.workflow", "", doctorSkip)
+	testutil.AssertContains(t, c.Message, "see ci.path")
+	assertDoctorStatus(t, report, "ci.path", lintWF, doctorWarn)
+}
+
+// A prerelease or a build with metadata isn't a version ci init can pin.
+func TestDoctorCIPinPrerelease(t *testing.T) {
+	h := fakeDoctorHost(t)
+	for _, v := range []string{"v1.2.3-rc.1", "1.2.3+build.5"} {
+		h.version = v
+		report, _ := runDoctorJSON(t, ciInitRepo(t, true, "--cli-version", "1.0.0"))
+		assertDoctorStatus(t, report, "ci.pin", "", doctorSkip)
+	}
+}
+
+// An unknown provider isn't a keyless one: its key can't be told.
+func TestDoctorCISecretUnknownProvider(t *testing.T) {
+	fakeDoctorHost(t)
+	dir := ciInitRepo(t, false)
+	writeRawCheckConfig(t, dir, "rules:\n  - source: ./rules/\n    scope: local\nevaluator:\n  provider: nosuch\n")
+	report, _ := runDoctorJSON(t, dir)
+	c := assertDoctorStatus(t, report, "ci.secret", "", doctorSkip)
+	testutil.AssertContains(t, c.Message, "names no known provider")
 }

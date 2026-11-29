@@ -92,6 +92,14 @@ var reusableName = map[string]string{
 	reusableCheck:    "strspc check",
 }
 
+// reusableJob is the ID of the one job ci init's file gives each reusable
+// workflow.
+var reusableJob = map[string]string{
+	reusableLint:     "rules",
+	reusableDepsBump: "bump",
+	reusableCheck:    "check",
+}
+
 // reusableKind is the repository kind each reusable workflow serves.
 var reusableKind = map[string]string{
 	reusableLint:     ciKindRealm,
@@ -134,7 +142,8 @@ type ciWorkflow struct {
 // ci init's inputs. It returns nil for a workflow ci init didn't write: one
 // whose file isn't named after the reusable workflow it calls
 // (.github/workflows/strspc-lint.yml for strspc-lint.yml), whose name: isn't
-// the one ci init gives it, or where no job calls one of the reusable
+// the one ci init gives it, that holds another job than the one ci init
+// writes (rules, check or bump), or where no job calls one of the reusable
 // workflows ci init writes callers for. A hand-written workflow that calls
 // them is the repository's own, and is neither checked against ci init's
 // output nor regenerated. It returns an error when data isn't YAML. When
@@ -174,8 +183,9 @@ func parseCIWorkflow(path string, data []byte) (*ciWorkflow, error) {
 		name := strings.ToLower(strings.TrimSuffix(m[1], ".yaml"))
 		name = strings.TrimSuffix(name, ".yml") + ".yml"
 		kind, ok := reusableKind[name]
-		if !ok || pathpkg.Base(path) != name || doc.Name != reusableName[name] {
-			continue
+		if !ok || pathpkg.Base(path) != name || doc.Name != reusableName[name] ||
+			len(doc.Jobs.Content) != 2 || doc.Jobs.Content[0].Value != reusableJob[name] {
+			return nil, nil
 		}
 		wf := &ciWorkflow{
 			Path: path, Reusable: name, Kind: kind, Ref: m[2],

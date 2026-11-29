@@ -80,6 +80,12 @@ func doctorCIWorkflowCheck(env *doctorEnv, wfs []*ciWorkflow) doctorResult {
 			other = wf
 		}
 	}
+	// A realm workflow whose path lost its realm.json (a stale --rules-path)
+	// can't tell the kind: ci.path reports the path, not a wrong kind.
+	if other != nil && other.Kind == ciKindRealm && !hasRealmManifest(env.cwd, orDefault(other.RealmPath, ciDefaultRulesDir)) {
+		return doctorOutcome(g, "workflow", "", doctorSkip,
+			fmt.Sprintf("%s calls %s, but its path holds no realm.json, so the repository's kind is unknown: see ci.path", other.Path, other.Reusable), "")
+	}
 	if other != nil {
 		return doctorOutcome(g, "workflow", "", doctorWarn,
 			fmt.Sprintf("%s calls %s, for a %s repository, but this is a %s repository", other.Path, other.Reusable, other.Kind, kind),
@@ -111,8 +117,9 @@ func doctorCIPinChecks(env *doctorEnv, wfs []*ciWorkflow) []doctorResult {
 	if v == "" || v == "dev" {
 		return []doctorResult{doctorOutcome("ci", "pin", "", doctorSkip, "a development build has no release to compare a pin with", "")}
 	}
+	// Only a bare X.Y.Z is a release ci init can pin (ciCLIVersion).
 	current, err := semver.NewVersion(v)
-	if err != nil {
+	if err != nil || current.Prerelease() != "" || current.Metadata() != "" {
 		return []doctorResult{doctorOutcome("ci", "pin", "", doctorSkip, fmt.Sprintf("%q is not a release version", v), "")}
 	}
 	cur := strings.TrimPrefix(current.String(), "v")
@@ -167,9 +174,14 @@ func doctorCISecretChecks(wfs []*ciWorkflow, project *doctorProject) []doctorRes
 	if project == nil || project.cfg == nil {
 		return []doctorResult{doctorOutcome(g, "secret", "", doctorSkip, "no configuration", "")}
 	}
-	p := lookupEvalProvider(project.cfg.Evaluator.Provider)
-	if p == nil || p.keyEnv == "" {
+	name := project.cfg.Evaluator.Provider
+	p := lookupEvalProvider(name)
+	switch {
+	case isStaticProviderName(name) || (p != nil && p.keyEnv == ""):
 		return []doctorResult{doctorOutcome(g, "secret", "", doctorSkip, "the configured provider takes no API key", "")}
+	case p == nil:
+		return []doctorResult{doctorOutcome(g, "secret", "", doctorSkip,
+			"evaluator.provider names no known provider, so its API key is unknown: see config.provider", "")}
 	}
 	if !slices.ContainsFunc(wfs, func(wf *ciWorkflow) bool { return wf.Reusable == reusableCheck }) {
 		return []doctorResult{doctorOutcome(g, "secret", "", doctorSkip, "no workflow calls "+reusableCheck, "")}
