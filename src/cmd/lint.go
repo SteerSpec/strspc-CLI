@@ -46,7 +46,13 @@ func newLintCmd() *cobra.Command {
 		Short: "Validate entity JSON files",
 		Long: "Validate SteerSpec entity JSON files against schema and business rules. Accepts a single file or directory.\n\n" +
 			"Schemas come from the core version pinned in the realm.json of the directory, or of the file's\n" +
-			"directory. Without a pin, the latest published schemas are used.",
+			"directory. Without a pin, the latest published schemas are used.\n\n" +
+			"When that directory holds a realm.json, lint also runs the checks that need the Realm, as realm\n" +
+			"validate does: standard notes resolve against the declared standards (RL031), and the rules of\n" +
+			"a Standard Realm, or of a code Realm, meet the rules of their kind (RL033 to RL041, RL045). Each\n" +
+			"sub-realm is judged by its own manifest. For a single file only its own findings are reported;\n" +
+			"with --cross-ref, only those of the files directly in the directory. A directory without a\n" +
+			"realm.json gets none of these checks.",
 		Args:          cobra.ExactArgs(1),
 		SilenceUsage:  true,
 		SilenceErrors: true,
@@ -82,8 +88,12 @@ func newLintCmd() *cobra.Command {
 			if info.IsDir() {
 				if crossRef {
 					res = linter.LintDir(cmd.Context(), inputPath)
+					// LintDir reads only the files directly in the directory.
+					dir := filepath.Clean(inputPath)
+					addRealmChecks(res, inputPath, func(p string) bool { return filepath.Dir(filepath.Clean(p)) == dir })
 				} else {
 					res = lintDirPerFile(cmd.Context(), linter, inputPath, rootOpts, rootPin, newLinter)
+					addRealmChecks(res, inputPath, func(string) bool { return true })
 				}
 			} else {
 				data, readErr := os.ReadFile(inputPath)
@@ -98,6 +108,13 @@ func newLintCmd() *cobra.Command {
 					} else {
 						res.Diagnostics[i].Path = inputPath + ": " + res.Diagnostics[i].Path
 					}
+				}
+				// The Realm-level checks of the file's own Realm, its findings only.
+				file := filepath.Clean(inputPath)
+				before := len(res.Diagnostics)
+				addRealmChecks(res, realmDir, func(p string) bool { return filepath.Clean(p) == file })
+				for i := before; i < len(res.Diagnostics); i++ {
+					res.Diagnostics[i].Path = inputPath
 				}
 			}
 
@@ -132,6 +149,29 @@ func newLintCmd() *cobra.Command {
 	cmd.Flags().StringVar(&schemaVersion, "schema-version", "v1", "entity schema version")
 
 	return cmd
+}
+
+// addRealmChecks adds to res the checks that need the Realm rather than one
+// file, which realm validate runs through LintRealm: RL031 (standard notes
+// resolve, NTE-016) and RL033 to RL041 and RL045 (the rules of a Standard
+// Realm, or of a code Realm, meet their kind, each sub-realm by its own
+// manifest). They run only when dir holds a realm.json that loads: a
+// directory that isn't a Realm root has no Realm to judge by. keep selects the
+// findings to report by the entity file they name, so that lint reports only
+// on the files it read.
+func addRealmChecks(res *result.Result, dir string, keep func(path string) bool) {
+	rf, err := entity.LoadRealm(filepath.Join(dir, "realm.json"))
+	if err != nil {
+		return
+	}
+	found := &result.Result{}
+	rulelint.CheckRealmStandards(dir, rf, found)
+	rulelint.CheckStandardRealm(dir, rf, found)
+	for _, d := range found.Diagnostics {
+		if keep(d.Path) {
+			res.Add(d)
+		}
+	}
 }
 
 // realmLinterFactory builds the linter for the files of a Realm from the
