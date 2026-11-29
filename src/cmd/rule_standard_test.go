@@ -324,3 +324,78 @@ func TestRuleAddStandardNestedSubRealmPin(t *testing.T) {
 	}
 	testutil.AssertContains(t, err.Error(), "realm dev.test.a.leaf pins "+coreRealmID+" 1.20.0, whose schemas reject `clause`")
 }
+
+// TestRuleSupersedeCodeRealmDropsStandardFields supersedes a code Realm's rule
+// that carries a clause and profiles: the new rule has neither (RUL-017), and
+// the old one keeps them.
+func TestRuleSupersedeCodeRealmDropsStandardFields(t *testing.T) {
+	dir := t.TempDir()
+	writeJSONFile(t, filepath.Join(dir, "realm.json"), &entity.RealmFile{
+		Schema: "./_schema/realm.v1.schema.json", Realm: entity.RealmMeta{ID: "dev.test.code", Title: "c", Version: "0.1.0"},
+		Dependencies: []entity.RealmDep{},
+	})
+	copyRepoSchemas(t, dir)
+	old := makeRule("CODE-001", entity.StatePublished, "Do X.", "github:alice")
+	old.Clause, old.Profiles = "V1.2.3", []string{"L2"}
+	setupEntityFile(t, dir, "CODE", old)
+
+	out, err := runRule(t, "supersede", "CODE-001", "--body", "Do X again.", "--added-by", "github:alice", "--dir", dir, "--json")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	var got map[string]any
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := got["clause"]; ok {
+		t.Errorf("JSON = %v, want no clause", got)
+	}
+	f := loadEntityFile(t, dir, "CODE")
+	if r := f.Rules[1]; r.ID != "CODE-002" || r.Clause != "" || len(r.Profiles) != 0 {
+		t.Errorf("new rule = %+v, want neither clause nor profiles", r)
+	}
+	if r := f.Rules[0]; r.Clause != "V1.2.3" || !slices.Equal(r.Profiles, []string{"L2"}) {
+		t.Errorf("old rule = %+v, want its clause and profiles kept", r)
+	}
+}
+
+// TestRuleSupersedeSubRealmKind reads the kind of the sub-realm holding the
+// entity, not its parent's: a Standard sub-realm of a code Realm keeps the
+// fields, and a code sub-realm of a Standard Realm drops them.
+func TestRuleSupersedeSubRealmKind(t *testing.T) {
+	withClause := func(id string) entity.Rule {
+		r := makeRule(id, entity.StatePublished, "Verify that X MUST hold.", "github:alice")
+		r.Clause, r.Profiles = "V2.1.1", []string{"L1"}
+		return r
+	}
+
+	// A Standard sub-realm under a code Realm.
+	dir := t.TempDir()
+	setupValidRealmWithSubs(t, dir)
+	sub := filepath.Join(dir, "auth")
+	writeJSONFile(t, filepath.Join(sub, "realm.json"), &entity.RealmFile{
+		Realm: standardRealmMeta("dev.steerspec.test.auth", "L1"), Dependencies: []entity.RealmDep{},
+	})
+	setupEntityFile(t, sub, "V02", withClause("V02-001"))
+	if out, err := runRule(t, "supersede", "V02-001", "--body", "Verify again.", "--added-by", "github:alice", "--dir", sub); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if r := loadEntityFile(t, sub, "V02").Rules[1]; r.Clause != "V2.1.1" || !slices.Equal(r.Profiles, []string{"L1"}) {
+		t.Errorf("standard sub-realm: new rule = %+v, want the clause and profiles kept", r)
+	}
+
+	// A code sub-realm under a Standard Realm.
+	dir = t.TempDir()
+	setupStandardRealm(t, dir)
+	code := filepath.Join(dir, "code")
+	writeJSONFile(t, filepath.Join(code, "realm.json"), &entity.RealmFile{
+		Realm: entity.RealmMeta{ID: "dev.test.asvs.code", Title: "c", Version: "0.1.0"}, Dependencies: []entity.RealmDep{},
+	})
+	setupEntityFile(t, code, "CODE", withClause("CODE-001"))
+	if out, err := runRule(t, "supersede", "CODE-001", "--body", "Do it again.", "--added-by", "github:alice", "--dir", code); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if r := loadEntityFile(t, code, "CODE").Rules[1]; r.Clause != "" || len(r.Profiles) != 0 {
+		t.Errorf("code sub-realm: new rule = %+v, want neither clause nor profiles", r)
+	}
+}

@@ -28,7 +28,10 @@ When the superseded rule overrides an inherited rule, pass the same
 --overrides to keep the override in force (RUL-011); otherwise it lapses.
 
 In a Standard Realm, the new rule keeps the clause and profiles of the rule it
-supersedes (STDRLM-012).
+supersedes (STDRLM-012). In any other Realm it has neither (RUL-017), so
+superseding a code Realm's rule that carries them drops them from the new rule.
+The Realm is the one whose realm.json is nearest above the entity file, so an
+entity in a sub-realm uses that sub-realm's own manifest.
 
 Examples:
   strspc rule supersede MYE-001 --body "Updated requirement MUST..." --added-by github:alice
@@ -61,6 +64,12 @@ Examples:
 			if err != nil {
 				return err
 			}
+			// The Realm holding the entity decides whether the clause and
+			// profiles carry over: a sub-realm's own manifest, not its parent's.
+			realm, err := realmManifestOf(target.path, dir)
+			if err != nil {
+				return fmt.Errorf("finding the Realm of %s: %w", target.path, err)
+			}
 
 			var newRuleID, lapsed, clause string
 			var oldVersion, version string
@@ -75,7 +84,7 @@ Examples:
 					}
 				}
 				var supersedeErr error
-				newRuleID, supersedeErr = entityops.SupersedeRule(f, ruleID, body, addedBy)
+				newRuleID, supersedeErr = entityops.SupersedeRuleWith(f, ruleID, body, addedBy, entityops.SupersedeOptions{Realm: realm})
 				if supersedeErr != nil {
 					return supersedeErr
 				}

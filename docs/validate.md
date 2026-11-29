@@ -28,6 +28,13 @@ published schemas, and a realm's own `_schema/` never decides validation. `lint`
 is checked only against that pin, also when linting or validating its parent; one with no pin uses its
 parent's.
 
+**Realm-level checks.** When the directory, or the file's directory, holds a `realm.json`, `lint` also runs
+the checks that need the Realm, as `realm validate` does: a `standard` note resolves against the
+standards declared around it (RL031), and the rules of a Standard Realm, or of a code Realm, meet the
+rules of their kind (RL033 to RL041, RL045). Each sub-realm is judged by its own manifest. A single
+file gets only its own findings, and `--cross-ref` only those of the files directly in the directory. A
+directory without a `realm.json` isn't a Realm root and gets none of these checks.
+
 **Dependencies.** `realm validate` compares the realm with the dependencies it pins, so it fetches them
 and needs network access unless they're cached. It reports a pin that disagrees with its source tag or
 the dependency's manifest, and a `_schema/` file that differs from the pinned `dev.steerspec.core`.
@@ -48,7 +55,10 @@ resolver warning an error. `lint` checks each file alone, so it reports none of 
 `_schema/` directories, whatever their name. It reads the base at the path as given and refuses a
 link on the way to it, a linked entity file or directory in the tree, on either side, and a submodule.
 In directory mode it also compares the Realms of the two trees: their kinds, Realm Notes and
-dependency sources (RD028 to RD031). Deleting a file that holds no entity isn't RD005. Adding,
+dependency sources (RD028 to RD031). It also lists, as RD034 (an Info that never fails the diff, also
+under `--strict`), each note, Realm Note or rule body the change left as it was that cites a rule it
+moved: a rule whose body changed, that a rule now supersedes, or that became Retired or Terminated,
+in the same Realm tree. Check that such text still reads right. Deleting a file that holds no entity isn't RD005. Adding,
 changing or removing `inherits` on an entity that declares no `visibility` is RD020, an Info, as its
 visibility follows the inherited entity.
 
