@@ -299,3 +299,19 @@ func TestDiffLinesTooLarge(t *testing.T) {
 	writeUnifiedDiff(&b, "f", big, "a\nb\nc\n"+strings.Repeat("y\n", 100))
 	testutil.AssertContains(t, b.String(), "(not shown: 20000 lines against 103, too many to compare)")
 }
+
+// A workflow a pull request controls can carry terminal escape sequences; the
+// diff and the refusal reason print them escaped, never raw.
+func TestCIUpdateEscapesControlCharacters(t *testing.T) {
+	dir := t.TempDir()
+	content := renderCIWorkflow(reusableLint, &ciInputs{Ref: "v1", RealmPath: "rules/", Branch: "main"}) +
+		"# \x1b]0;title\x07\x1b[2J\u009b\n"
+	writeWorkflowFile(t, dir, lintWF, content)
+	out, err := runCIUpdateCmd(t, dir)
+	assertExit(t, err, exitViolations)
+	testutil.AssertContains(t, out, "not updated")
+	if strings.ContainsAny(out, "\x1b\x07\u009b") {
+		t.Errorf("output holds a raw control character: %q", out)
+	}
+	testutil.AssertContains(t, out, `\x1b[2J`)
+}

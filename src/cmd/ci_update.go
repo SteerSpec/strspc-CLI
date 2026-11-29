@@ -111,7 +111,7 @@ func runCIUpdate(w io.Writer, dir string, o ciUpdateOptions, check bool) error {
 		switch {
 		case r.refused != "":
 			refused++
-			writeln(w, brandStyle.Render(r.path+": not updated: "+r.refused))
+			writeln(w, brandStyle.Render(r.path+": not updated: "+printableText(r.refused)))
 			writeUnifiedDiff(w, r.path, r.have, r.want)
 			writeln(w, descStyle.Render("  To replace it with what ci init writes, run strspc ci init --force with its flags."))
 		case r.current:
@@ -426,7 +426,7 @@ func writeUnifiedDiff(w io.Writer, path, have, want string) {
 	const context = 2
 	for i, op := range ops {
 		if op.kind != ' ' {
-			writeln(w, string(op.kind)+op.line)
+			writeln(w, string(op.kind)+printableText(op.line))
 			continue
 		}
 		near := false
@@ -437,7 +437,7 @@ func writeUnifiedDiff(w io.Writer, path, have, want string) {
 			}
 		}
 		if near {
-			writeln(w, " "+op.line)
+			writeln(w, " "+printableText(op.line))
 		}
 	}
 }
