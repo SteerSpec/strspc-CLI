@@ -70,7 +70,7 @@ func TestDoctorCINoWorkflow(t *testing.T) {
 	writeRealmRepo(t, dir)
 	report, _ := runDoctorJSON(t, dir)
 	c := assertDoctorStatus(t, report, "ci.workflow", "", doctorInfo)
-	testutil.AssertContains(t, c.Message, "no workflow calls strspc-lint.yml, for a realm repository")
+	testutil.AssertContains(t, c.Message, "no workflow strspc ci init wrote calls strspc-lint.yml, for a realm repository")
 	if c.Remedy != "strspc ci init" {
 		t.Errorf("remedy = %q", c.Remedy)
 	}
@@ -224,7 +224,7 @@ func TestParseCIWorkflow(t *testing.T) {
 
 	// The deps bump workflow is a realm's too, and gates no pull request.
 	files := ciFiles(ciKindRealm, "rules/", defaultCoreSource, "v1", "main", "", true)
-	wf, err := parseCIWorkflow("bump.yml", []byte(files[1].content))
+	wf, err := parseCIWorkflow(".github/workflows/strspc-deps-bump.yml", []byte(files[1].content))
 	if err != nil || wf == nil || wf.Reusable != reusableDepsBump || wf.Kind != ciKindRealm || wf.Notice {
 		t.Errorf("deps bump: %+v, %v", wf, err)
 	}
@@ -242,7 +242,7 @@ func TestParseCIWorkflow(t *testing.T) {
 		}
 	}
 	// A .yaml reusable workflow, a job that doesn't decode, CRLF line endings.
-	wf, err = parseCIWorkflow("x.yml", []byte(strings.ReplaceAll(prHeadNotice+
+	wf, err = parseCIWorkflow(checkWF, []byte(strings.ReplaceAll("name: strspc check\n\n"+prHeadNotice+
 		"jobs:\n  bad: 7\n  a:\n    uses: steerspec/.GITHUB/.github/workflows/strspc-check.yaml@v1\n", "\n", "\r\n")))
 	if err != nil || wf == nil || wf.Reusable != reusableCheck || !wf.Notice || wf.Branch != "" {
 		t.Errorf("yaml and CRLF: %+v, %v", wf, err)
@@ -275,5 +275,34 @@ func TestPRReviewCallersJob(t *testing.T) {
 	got := prReviewCallers(dir)
 	if len(got) != 1 || got[0].Path != ".github/workflows/a.yml" || got[0].ProtectedPaths != "**" {
 		t.Errorf("callers = %+v", got)
+	}
+}
+
+// A hand-written workflow that calls a reusable workflow is the repository's
+// own: it isn't one ci init wrote, so the ci checks leave it alone, while
+// project.ci still counts it as CI.
+func TestDoctorCIHandWrittenWorkflow(t *testing.T) {
+	fakeDoctorHost(t)
+	const handWritten = "jobs:\n  rules:\n    uses: SteerSpec/.github/.github/workflows/strspc-lint.yml@main\n    with:\n      path: rules/\n"
+	for name, body := range map[string]string{
+		"another file name": "name: strspc lint\n" + handWritten,
+		"another name:":     "name: CI\n" + handWritten,
+		"no name:":          handWritten,
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeRealmRepo(t, dir)
+			file := "ci.yml"
+			if name != "another file name" {
+				file = "strspc-lint.yml"
+			}
+			writeWorkflow(t, dir, file, body)
+			report, _ := runDoctorJSON(t, dir)
+			assertDoctorStatus(t, report, "project.ci", "", doctorPass)
+			assertDoctorStatus(t, report, "ci.workflow", "", doctorInfo)
+			for _, id := range []string{"ci.pin", "ci.ref", "ci.notice", "ci.path", "ci.secret"} {
+				assertDoctorStatus(t, report, id, "", doctorSkip)
+			}
+		})
 	}
 }

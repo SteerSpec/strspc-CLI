@@ -6,6 +6,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	pathpkg "path"
 	"regexp"
 	"slices"
 	"strings"
@@ -82,6 +83,15 @@ const (
 	ciDefaultRulesDir = "rules/"
 )
 
+// reusableName is the workflow name: ci init gives the file calling each
+// reusable workflow. With the file name, it tells a workflow ci init wrote
+// from a hand-written one that calls the same reusable workflow.
+var reusableName = map[string]string{
+	reusableLint:     "strspc lint",
+	reusableDepsBump: "strspc deps bump",
+	reusableCheck:    "strspc check",
+}
+
 // reusableKind is the repository kind each reusable workflow serves.
 var reusableKind = map[string]string{
 	reusableLint:     ciKindRealm,
@@ -121,12 +131,18 @@ type ciWorkflow struct {
 }
 
 // parseCIWorkflow reads the workflow at path, whose content is data, back into
-// ci init's inputs. It returns nil when no job calls one of the reusable
-// workflows ci init writes callers for, and an error when data isn't YAML.
-// When several jobs do, the first in file order is read.
+// ci init's inputs. It returns nil for a workflow ci init didn't write: one
+// whose file isn't named after the reusable workflow it calls
+// (.github/workflows/strspc-lint.yml for strspc-lint.yml), whose name: isn't
+// the one ci init gives it, or where no job calls one of the reusable
+// workflows ci init writes callers for. A hand-written workflow that calls
+// them is the repository's own, and is neither checked against ci init's
+// output nor regenerated. It returns an error when data isn't YAML. When
+// several jobs call one, the first in file order is read.
 func parseCIWorkflow(path string, data []byte) (*ciWorkflow, error) {
 	var doc struct {
-		On struct {
+		Name string `yaml:"name"`
+		On   struct {
 			Push struct {
 				Branches []string `yaml:"branches"`
 			} `yaml:"push"`
@@ -158,7 +174,7 @@ func parseCIWorkflow(path string, data []byte) (*ciWorkflow, error) {
 		name := strings.ToLower(strings.TrimSuffix(m[1], ".yaml"))
 		name = strings.TrimSuffix(name, ".yml") + ".yml"
 		kind, ok := reusableKind[name]
-		if !ok {
+		if !ok || pathpkg.Base(path) != name || doc.Name != reusableName[name] {
 			continue
 		}
 		wf := &ciWorkflow{

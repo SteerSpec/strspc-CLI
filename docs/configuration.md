@@ -114,7 +114,11 @@ credentials
 | `project` | `.strspc/cache/` and `.strspc/cache.db` are git-ignored, and a workflow runs `strspc check` or calls the reusable lint or check workflow |
 | `ci` | The workflows `strspc ci init` writes still match what this strspc would write for the repository: see below |
 
-The `ci` checks read `.github/workflows` back into the inputs `ci init` was given, offline:
+The `ci` checks read the workflows `ci init` wrote back into the inputs it was given, offline. A
+workflow counts as one `ci init` wrote when its file and `name:` are the ones `ci init` gives it, such as
+`.github/workflows/strspc-lint.yml` named `strspc lint`. A hand-written workflow, even one that calls the
+same reusable workflows, is the repository's own: these checks leave it alone, and `project.ci` still
+counts it as CI. The `protected-paths` check reads every strspc-pr-review caller.
 
 | Check | Warns when | Fix |
 | ----- | ---------- | --- |
