@@ -591,12 +591,14 @@ func doctorGitignoreCheck(env *doctorEnv) doctorResult {
 // quoted mention doesn't count.
 var strspcCheckRun = regexp.MustCompile(`(?m)(^|[;&|(]|&&|\|\|)\s*(\S*/)?strspc\s+check\b`)
 
-// strspcCheckUses matches a `uses:` of the org's reusable check workflow, the one
-// `strspc ci init` writes. GitHub matches owner and repository names in any case.
-var strspcCheckUses = regexp.MustCompile(`^\s*(?i:steerspec/\.github)/\.github/workflows/strspc-check\.ya?ml@\S+\s*$`)
+// strspcCheckUses matches a `uses:` of the org's reusable workflow that gates
+// pull requests, the one `strspc ci init` writes for the repository's kind:
+// strspc-check.yml for a consumer, strspc-lint.yml for a realm. GitHub matches
+// owner and repository names in any case.
+var strspcCheckUses = regexp.MustCompile(`^\s*(?i:steerspec/\.github)/\.github/workflows/strspc-(check|lint)\.ya?ml@\S+\s*$`)
 
 // workflowRunsCheck reports whether a workflow file has a step running strspc
-// check, or a job calling the reusable workflow. Only what GitHub Actions
+// check, or a job calling a reusable workflow that gates pull requests. Only what GitHub Actions
 // executes is read: jobs.<id>.uses and jobs.<id>.steps[*].run. Comments, names
 // and action inputs under with: don't count.
 func workflowRunsCheck(data []byte) bool {
@@ -637,5 +639,5 @@ func doctorCICheck(env *doctorEnv) doctorResult {
 			return doctorOutcome(g, "ci", "", doctorPass, filepath.ToSlash(filepath.Join(".github", "workflows", filepath.Base(f))), "")
 		}
 	}
-	return doctorOutcome(g, "ci", "", doctorInfo, "no workflow runs strspc check (strspc ci init writes one)", "")
+	return doctorOutcome(g, "ci", "", doctorInfo, "no workflow runs strspc check or strspc lint (strspc ci init writes one)", "strspc ci init")
 }

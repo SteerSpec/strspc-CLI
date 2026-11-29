@@ -111,7 +111,28 @@ credentials
 | `credentials` | `ANTHROPIC_API_KEY` is set when the provider is `claude`, and a GitHub token is sent to the owner of each `github://` source. Values are never printed |
 | `sources` | Each source exists, or is cached and not stale |
 | `realm` | Each local realm passes `realm validate`, and its core pin accepts the standards it declares |
-| `project` | `.strspc/cache/` and `.strspc/cache.db` are git-ignored, and a workflow runs `strspc check` |
+| `project` | `.strspc/cache/` and `.strspc/cache.db` are git-ignored, and a workflow runs `strspc check` or calls the reusable lint or check workflow |
+| `ci` | The workflows `strspc ci init` writes still match what this strspc would write for the repository: see below |
+
+The `ci` checks read the workflows `ci init` wrote back into the inputs it was given, offline. A
+workflow counts as one `ci init` wrote when its file and `name:` are the ones `ci init` gives it, such as
+`.github/workflows/strspc-lint.yml` named `strspc lint`. A hand-written workflow, even one that calls the
+same reusable workflows, is the repository's own: these checks leave it alone, and `project.ci` still
+counts it as CI. The `protected-paths` check reads every strspc-pr-review caller.
+
+| Check | Warns when | Fix |
+| ----- | ---------- | --- |
+| `ci.workflow` | The repository has the other kind's workflow: `strspc-check.yml` in a realm repository, or `strspc-lint.yml` in a consumer. Having none is info | `strspc ci init --kind <kind>`, or `strspc ci init` |
+| `ci.pin` | A `cli-version` pin is older than the running strspc, so CI lacks the checks added since. A pin can be deliberate, so this never fails | `strspc ci init --force --cli-version <this version>` |
+| `ci.ref` | The `uses: SteerSpec/.github/...@<ref>` differs from the ref `ci init` writes | `strspc ci update` |
+| `ci.notice` | A workflow that gates pull requests lacks the notice that the pull request can change or delete it | `strspc ci update` |
+| `ci.path` | A realm workflow's `path` holds no `realm.json` | `strspc ci update` |
+| `ci.secret` | The check workflow doesn't pass the API key secret of the provider `.strspc/config.yaml` sets | `strspc ci update` |
+| `ci.protected-paths` | A SteerSpec/strspc-pr-review caller has no `protected-paths`, or one that doesn't cover `.github/workflows/**`. A value set by an expression such as `${{ vars.X }}` can't be read offline and is info | Add `.github/workflows/**` to its `protected-paths` |
+
+`strspc ci update`, which regenerates a workflow from the inputs it holds, is not released yet. Until
+it is, run `strspc ci init --force` with the flags the workflow was written with. For a consumer, that
+also rewrites `.strspc/config.yaml`.
 
 Like `status`, doctor only reads: without `--online` it makes no network call, and it never fills a
 cache, so what was never fetched (a schema, a source, a realm dependency) is skipped or reported as not cached. Check IDs such as
