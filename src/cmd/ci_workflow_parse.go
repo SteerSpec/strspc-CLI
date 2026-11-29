@@ -108,9 +108,9 @@ var reusableKind = map[string]string{
 }
 
 // reusableUses matches a job's uses: of one of SteerSpec/.github's reusable
-// workflows, capturing its file name and ref. GitHub matches owner and
-// repository names in any case.
-var reusableUses = regexp.MustCompile(`^\s*(?i:steerspec/\.github)/\.github/workflows/(strspc-[A-Za-z0-9-]+\.ya?ml)@(\S+)\s*$`)
+// workflows, capturing its file name and ref. Owner, repository and file
+// name are matched in any case, so STRSPC-CHECK.YAML is the same file.
+var reusableUses = regexp.MustCompile(`^\s*(?i:steerspec/\.github)/\.github/workflows/((?i:strspc-[a-z0-9-]+\.ya?ml))@(\S+)\s*$`)
 
 // ciWorkflow is a workflow that calls one of the reusable workflows ci init
 // writes callers for, read back into ci init's inputs.
@@ -180,8 +180,7 @@ func parseCIWorkflow(path string, data []byte) (*ciWorkflow, error) {
 		if m == nil {
 			continue
 		}
-		name := strings.ToLower(strings.TrimSuffix(m[1], ".yaml"))
-		name = strings.TrimSuffix(name, ".yml") + ".yml"
+		name := reusableFileName(m[1])
 		kind, ok := reusableKind[name]
 		if !ok || pathpkg.Base(path) != name || doc.Name != reusableName[name] ||
 			len(doc.Jobs.Content) != 2 || doc.Jobs.Content[0].Value != reusableJob[name] {
@@ -318,4 +317,69 @@ func coversWorkflows(protected string) bool {
 // target or a directory above it.
 func isDirPrefix(dir, target string) bool {
 	return strings.HasPrefix(target, dir)
+}
+
+// setupStrspcUses matches a step's uses: of the setup-strspc action, at any
+// ref. GitHub matches owner and repository names in any case.
+var setupStrspcUses = regexp.MustCompile(`^\s*(?i:steerspec/strspc-cli)/\.github/actions/setup-strspc@\S+\s*$`)
+
+// cliPin is a strspc version a workflow pins.
+type cliPin struct {
+	// Path is the workflow file, slash-separated.
+	Path string
+	// Input is the input that pins it: cli-version for a job calling one of
+	// SteerSpec/.github's strspc workflows, version for a setup-strspc step.
+	Input string
+	// Version is the value as written, which may be latest or an expression.
+	Version string
+}
+
+// cliPins returns the strspc versions the workflows under
+// dir/.github/workflows pin, hand-written ones included, in file and job
+// order. A file that can't be parsed is left out.
+func cliPins(dir string) []cliPin {
+	var out []cliPin
+	for _, f := range readWorkflowFiles(dir) {
+		var wf struct {
+			Jobs map[string]struct {
+				Uses  string         `yaml:"uses"`
+				With  map[string]any `yaml:"with"`
+				Steps []struct {
+					Uses string         `yaml:"uses"`
+					With map[string]any `yaml:"with"`
+				} `yaml:"steps"`
+			} `yaml:"jobs"`
+		}
+		if yaml.Unmarshal(f.data, &wf) != nil {
+			continue
+		}
+		for _, id := range sortedKeys(wf.Jobs) {
+			job := wf.Jobs[id]
+			if m := reusableUses.FindStringSubmatch(job.Uses); m != nil {
+				if _, ok := reusableKind[reusableFileName(m[1])]; ok {
+					if v := scalarString(job.With["cli-version"]); v != "" {
+						out = append(out, cliPin{Path: f.path, Input: "cli-version", Version: v})
+					}
+				}
+			}
+			for _, step := range job.Steps {
+				if setupStrspcUses.MatchString(step.Uses) {
+					if v := scalarString(step.With["version"]); v != "" {
+						out = append(out, cliPin{Path: f.path, Input: "version", Version: v})
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+
+// reusableFileName returns the name of a reusable workflow a uses: names, in
+// lower case with the .yml extension ci init writes, for .yaml too.
+func reusableFileName(file string) string {
+	name := strings.ToLower(file)
+	if base, ok := strings.CutSuffix(name, ".yaml"); ok {
+		return base + ".yml"
+	}
+	return name
 }

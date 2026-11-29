@@ -28,12 +28,14 @@ var doctorCINames = []string{"workflow", "pin", "ref", "notice", "path", "secret
 func doctorCIChecks(env *doctorEnv, project *doctorProject) []doctorResult {
 	const g = "ci"
 	wfs := readCIWorkflows(env.cwd)
-	out := []doctorResult{doctorCIWorkflowCheck(env, wfs)}
+	// The pin is checked in every workflow, hand-written ones too: an old pin
+	// keeps CI on an old strspc whoever wrote the file. The other checks
+	// compare a file with what ci init writes, so they read its files only.
+	out := slices.Concat([]doctorResult{doctorCIWorkflowCheck(env, wfs)}, doctorCIPinChecks(env, wfs))
 	if len(wfs) == 0 {
-		out = append(out, skipped(g, "no workflow that strspc ci init writes", doctorCINames[1:len(doctorCINames)-1]...)...)
+		out = append(out, skipped(g, "no workflow that strspc ci init writes", doctorCINames[2:len(doctorCINames)-1]...)...)
 	} else {
 		out = slices.Concat(out,
-			doctorCIPinChecks(env, wfs),
 			doctorCIRefChecks(wfs),
 			doctorCINoticeChecks(wfs),
 			doctorCIPathChecks(env, wfs),
@@ -122,31 +124,56 @@ func ciFindings(name string, wfs []*ciWorkflow, pass string, find func(*ciWorkfl
 	return out
 }
 
-// doctorCIPinChecks warns about a cli-version pin older than the running
-// binary: the workflow then runs an older strspc, without the checks added
-// since. A pin can be deliberate, so it is a warning, never a failure.
+// doctorCIPinChecks warns about a strspc pin older than the running binary,
+// in any workflow: the cli-version input of a job calling one of SteerSpec/
+// .github's strspc workflows, or the version input of a step using the
+// setup-strspc action. CI then runs an older strspc, without the checks added
+// since. A pin can be deliberate, so it is a warning, never a failure. A file
+// ci init wrote is moved by ci update; any other is edited by hand, since ci
+// update leaves it alone.
 func doctorCIPinChecks(env *doctorEnv, wfs []*ciWorkflow) []doctorResult {
+	const g = "ci"
 	v := env.version
 	if v == "" || v == "dev" {
-		return []doctorResult{doctorOutcome("ci", "pin", "", doctorSkip, "a development build has no release to compare a pin with", "")}
+		return []doctorResult{doctorOutcome(g, "pin", "", doctorSkip, "a development build has no release to compare a pin with", "")}
 	}
-	// Only a bare X.Y.Z is a release ci init can pin (ciCLIVersion).
+	// Only a bare X.Y.Z is a release a workflow can pin (ciCLIVersion).
 	current, err := semver.NewVersion(v)
 	if err != nil || current.Prerelease() != "" || current.Metadata() != "" {
-		return []doctorResult{doctorOutcome("ci", "pin", "", doctorSkip, fmt.Sprintf("%q is not a release version", v), "")}
+		return []doctorResult{doctorOutcome(g, "pin", "", doctorSkip, fmt.Sprintf("%q is not a release version", v), "")}
 	}
 	cur := strings.TrimPrefix(current.String(), "v")
-	return ciFindings("pin", wfs, "no workflow pins a cli-version older than "+cur, func(wf *ciWorkflow) (string, string, string) {
-		if wf.CLIVersion == "" || wf.CLIVersion == "latest" {
-			return "", "", ""
+	generated := map[string]bool{}
+	for _, wf := range wfs {
+		generated[wf.Path] = true
+	}
+	var out []doctorResult
+	for _, p := range cliPins(env.cwd) {
+		// The setup action takes vX.Y.Z too; a cli-version input is a bare
+		// X.Y.Z, as ci init writes it (ciCLIVersion).
+		v := p.Version
+		if p.Input == "version" {
+			v = strings.TrimPrefix(v, "v")
 		}
-		pin, err := semver.StrictNewVersion(wf.CLIVersion)
+		if v == "latest" || !ciCLIVersion.MatchString(v) {
+			continue // latest, an expression, or not a bare X.Y.Z release
+		}
+		pin, err := semver.StrictNewVersion(v)
 		if err != nil || !pin.LessThan(current) {
-			return "", "", ""
+			continue
 		}
-		return doctorWarn, fmt.Sprintf("cli-version %s is older than this strspc, %s: the workflow lacks the checks added since", wf.CLIVersion, cur),
-			ciUpdateRemedy + " --cli-version " + cur
-	})
+		remedy := fmt.Sprintf("set %s to %s in %s", p.Input, cur, printableText(p.Path))
+		if generated[p.Path] && p.Input == "cli-version" {
+			remedy = ciUpdateRemedy + " --cli-version " + cur
+		}
+		out = append(out, doctorOutcome(g, "pin", p.Path, doctorWarn,
+			fmt.Sprintf("%s: %s %s is older than this strspc, %s: CI lacks the checks added since",
+				printableText(p.Path), p.Input, printableText(p.Version), cur), remedy))
+	}
+	if len(out) == 0 {
+		out = append(out, doctorOutcome(g, "pin", "", doctorPass, "no workflow pins a strspc older than "+cur, ""))
+	}
+	return out
 }
 
 func doctorCIRefChecks(wfs []*ciWorkflow) []doctorResult {

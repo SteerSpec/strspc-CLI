@@ -118,12 +118,13 @@ The `ci` checks read the workflows `ci init` wrote back into the inputs it was g
 workflow counts as one `ci init` wrote when its file and `name:` are the ones `ci init` gives it, such as
 `.github/workflows/strspc-lint.yml` named `strspc lint`. A hand-written workflow, even one that calls the
 same reusable workflows, is the repository's own: these checks leave it alone, and `project.ci` still
-counts it as CI. The `protected-paths` check reads every strspc-pr-review caller.
+counts it as CI. Two checks read every workflow: `ci.pin`, since an old pin keeps CI on an old strspc
+whoever wrote the file, and `ci.protected-paths`, which reads every strspc-pr-review caller.
 
 | Check | Warns when | Fix |
 | ----- | ---------- | --- |
 | `ci.workflow` | The repository has the other kind's workflow: `strspc-check.yml` in a realm repository, or `strspc-lint.yml` in a consumer. Having none is info | `strspc ci init --kind <kind>`, or `strspc ci init` |
-| `ci.pin` | A `cli-version` pin is older than the running strspc, so CI lacks the checks added since. A pin can be deliberate, so this never fails | `strspc ci update --cli-version <this version>` |
+| `ci.pin` | In any workflow, the `cli-version` a job passes to SteerSpec/.github's strspc workflows, or the `version` a `setup-strspc` step installs, is older than the running strspc, so CI lacks the checks added since. `latest` and expressions aren't compared. A pin can be deliberate, so this never fails | In a file `ci init` wrote, `strspc ci update --cli-version <this version>`; in any other, edit the pin in that file |
 | `ci.ref` | The `uses: SteerSpec/.github/...@<ref>` differs from the ref `ci init` writes | `strspc ci update --workflow-ref <that ref>` |
 | `ci.notice` | A workflow that gates pull requests lacks the notice that the pull request can change or delete it | `strspc ci update` |
 | `ci.path` | A realm workflow's `path` holds no `realm.json` | `strspc ci update --rules-path <the realm directory>` |
