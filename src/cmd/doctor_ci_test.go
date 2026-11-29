@@ -407,6 +407,8 @@ func TestDoctorCIPinHandWritten(t *testing.T) {
 		{"old reusable pin", "jobs:\n  rules:\n    uses: SteerSpec/.github/.github/workflows/strspc-lint.yml@main\n    with:\n      cli-version: 1.0.0\n", "cli-version", true},
 		{"old check pin, .yaml", "jobs:\n  c:\n    uses: steerspec/.github/.github/workflows/strspc-check.yaml@v1\n    with:\n      cli-version: \"1.1.0\"\n", "cli-version", true},
 		{"old pin, upper-case file", "jobs:\n  c:\n    uses: SteerSpec/.github/.github/workflows/STRSPC-CHECK.YAML@v1\n    with:\n      cli-version: 1.1.0\n", "cli-version", true},
+		{"a prerelease pin", "jobs:\n  rules:\n    uses: SteerSpec/.github/.github/workflows/strspc-lint.yml@main\n    with:\n      cli-version: 1.0.0-rc.1\n", "", false},
+		{"a pin with build metadata", "jobs:\n  a:\n    steps:\n      - uses: SteerSpec/strspc-CLI/.github/actions/setup-strspc@v1\n        with:\n          version: 1.0.0+build.1\n", "", false},
 		{"cli-version with v", "jobs:\n  rules:\n    uses: SteerSpec/.github/.github/workflows/strspc-lint.yml@main\n    with:\n      cli-version: v1.0.0\n", "", false},
 		{"old action pin", "jobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: SteerSpec/strspc-CLI/.github/actions/setup-strspc@v1.36.0\n        with:\n          version: \"1.0.0\"\n", "version", true},
 		{"old action pin with v", "jobs:\n  a:\n    steps:\n      - uses: SteerSpec/strspc-CLI/.github/actions/setup-strspc@v1\n        with:\n          version: v1.0.0\n", "version", true},

@@ -155,9 +155,12 @@ func doctorCIPinChecks(env *doctorEnv, wfs []*ciWorkflow) []doctorResult {
 		if p.Input == "version" {
 			v = strings.TrimPrefix(v, "v")
 		}
+		if v == "latest" || !ciCLIVersion.MatchString(v) {
+			continue // latest, an expression, or not a bare X.Y.Z release
+		}
 		pin, err := semver.StrictNewVersion(v)
 		if err != nil || !pin.LessThan(current) {
-			continue // latest, an expression, or not older
+			continue
 		}
 		remedy := fmt.Sprintf("set %s to %s in %s", p.Input, cur, printableText(p.Path))
 		if generated[p.Path] && p.Input == "cli-version" {
