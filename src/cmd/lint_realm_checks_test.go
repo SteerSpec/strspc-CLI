@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/SteerSpec/strspc-CLI/src/internal/testutil"
@@ -134,6 +135,47 @@ func TestLintRealmChecksNeedARealmRoot(t *testing.T) {
 	for _, args := range [][]string{{dir}, {dir, "--cross-ref"}, {filepath.Join(dir, "CODE.json")}} {
 		if got := lintFindings(t, realmCheckCodes, args...); len(got) != 0 {
 			t.Errorf("lint %v: findings = %v, want none", args, got)
+		}
+	}
+}
+
+// TestLintRealmChecksNestedSubRealm follows sub_realms below the first level:
+// a Standard Realm two levels down is judged by its own manifest, not by the
+// code sub-realm listing it, and each finding is reported once.
+func TestLintRealmChecksNestedSubRealm(t *testing.T) {
+	dir := t.TempDir()
+	writeKindManifest(t, dir, "dev.test", false, "a")
+	copyRepoSchemas(t, dir)
+	a := filepath.Join(dir, "a")
+	writeKindManifest(t, a, "dev.test.a", false, "leaf")
+	setupEntityFile(t, a, "AAA", clauseRule("AAA-001"))
+	leaf := filepath.Join(a, "leaf")
+	writeKindManifest(t, leaf, "dev.test.a.leaf", true)
+	setupEntityFile(t, leaf, "V04", clauseRule("V04-001"))
+
+	want := []lintFinding{{"RL034", "AAA.json"}, {"RL045", "V04.json"}}
+	got := lintFindings(t, realmCheckCodes, dir)
+	slices.SortFunc(got, func(x, y lintFinding) int { return strings.Compare(x.code+x.file, y.code+y.file) })
+	if !slices.Equal(got, want) {
+		t.Errorf("findings = %v, want %v", got, want)
+	}
+}
+
+func TestInAny(t *testing.T) {
+	dirs := []string{filepath.Join("r", "sub")}
+	for path, want := range map[string]bool{
+		filepath.Join("r", "sub", "X.json"):       true,
+		filepath.Join("r", "sub", "in", "X.json"): true,
+		filepath.Join("r", "X.json"):              false,
+		filepath.Join("r", "subway", "X.json"):    false,
+	} {
+		if got := inAny(path, dirs); got != want {
+			t.Errorf("inAny(%q) = %v, want %v", path, got, want)
+		}
+	}
+	for name, want := range map[string]bool{"sub": true, "": false, ".": false, "..": false, "a/b": false, "../x": false} {
+		if got := isPlainSubRealmName(name); got != want {
+			t.Errorf("isPlainSubRealmName(%q) = %v, want %v", name, got, want)
 		}
 	}
 }
