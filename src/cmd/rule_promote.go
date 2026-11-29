@@ -74,7 +74,8 @@ func newRulePromoteCmd() *cobra.Command {
 			"Implemented is refused there, without verifying. A fix, a Draft rule that supersedes a\n" +
 			"Published one, enters Published together with that rule entering Terminated (STDRLM-013);\n" +
 			"a fix of a rule in any other state is refused (STDRLM-017). The Realm is the one whose\n" +
-			"realm.json is nearest above the entity file, so a sub-realm's own.\n\n" +
+			"realm.json is nearest above the entity file, so an entity in a sub-realm follows that\n" +
+			"sub-realm's own manifest.\n\n" +
 			"A promotion to Implemented writes .strspc/verified/<rule_id>.json in --project: the rule\n" +
 			"text's hash, the files read and their hash, the provider, model and effort, and the\n" +
 			"verdict with its explanation, confidence and evidence (or that verification was\n" +
