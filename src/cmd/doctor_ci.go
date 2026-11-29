@@ -54,8 +54,21 @@ func ciRulesPath(dir string, wfs []*ciWorkflow) string {
 	return ciDefaultRulesDir
 }
 
+// hasRealmManifest reports whether rulesPath, as a workflow passes it, holds
+// a realm.json inside the repository at dir. The path comes from a file a
+// pull request controls, so it is looked up through an os.Root: a path that
+// leaves dir, by .. or through a link, holds none.
 func hasRealmManifest(dir, rulesPath string) bool {
-	fi, err := os.Stat(filepath.Join(dir, filepath.FromSlash(rulesPath), "realm.json"))
+	rel := filepath.Join(filepath.FromSlash(rulesPath), "realm.json")
+	if !filepath.IsLocal(rel) {
+		return false
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = root.Close() }()
+	fi, err := root.Stat(rel)
 	return err == nil && fi.Mode().IsRegular()
 }
 

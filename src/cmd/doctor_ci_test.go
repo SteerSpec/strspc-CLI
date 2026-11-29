@@ -362,3 +362,28 @@ func TestDoctorCISecretUnknownProvider(t *testing.T) {
 	c := assertDoctorStatus(t, report, "ci.secret", "", doctorSkip)
 	testutil.AssertContains(t, c.Message, "names no known provider")
 }
+
+// A realm path the workflow passes is looked up inside the repository only:
+// one leaving it, by .. or through a link, holds no realm.json.
+func TestHasRealmManifestStaysInRepository(t *testing.T) {
+	outside := t.TempDir()
+	writeRefsFile(t, outside, "realm.json", "{}")
+	dir := t.TempDir()
+	writeRefsFile(t, dir, "rules/realm.json", "{}")
+	if !hasRealmManifest(dir, "rules/") {
+		t.Error("rules/ holds a realm.json")
+	}
+	rel, err := filepath.Rel(dir, outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hasRealmManifest(dir, filepath.ToSlash(rel)) || hasRealmManifest(dir, "../x") || hasRealmManifest(dir, outside) {
+		t.Error("a path leaving the repository holds no realm.json")
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, "link")); err != nil {
+		t.Skipf("cannot create a symlink here: %v", err)
+	}
+	if hasRealmManifest(dir, "link/") {
+		t.Error("a link leaving the repository holds no realm.json")
+	}
+}
