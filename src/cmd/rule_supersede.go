@@ -27,8 +27,9 @@ The original rule is not modified — it must be retired separately.
 When the superseded rule overrides an inherited rule, pass the same
 --overrides to keep the override in force (RUL-011); otherwise it lapses.
 
-In a Standard Realm, the new rule keeps the clause and profiles of the rule it
-supersedes (STDRLM-012). In any other Realm it has neither (RUL-017), so
+In a Standard Realm, only a Published rule can be superseded (STDRLM-017), and
+the new rule keeps the clause and profiles of the rule it supersedes
+(STDRLM-012). In any other Realm it has neither (RUL-017), so
 superseding a code Realm's rule that carries them drops them from the new rule.
 The Realm is the one whose realm.json is nearest above the entity file, so an
 entity in a sub-realm uses that sub-realm's own manifest.

@@ -35,6 +35,15 @@ rules of their kind (RL033 to RL041, RL045). Each sub-realm is judged by its own
 file gets only its own findings, and `--cross-ref` only those of the files directly in the directory. A
 directory without a `realm.json` isn't a Realm root and gets none of these checks.
 
+**Citations of Draft rules.** A Published or Implemented rule whose body cites a Draft rule of its
+Realm tree is RL046, an error (RULST-013): it entered Published citing a rule that may still change.
+It compares rules across files, so `lint --cross-ref` and `realm validate --recursive` report it;
+`lint` file by file and `realm validate` without `--recursive` don't.
+
+**Realm license.** `realm validate` reports RM031, an error, for a `license` that is neither an SPDX
+license identifier, such as `Apache-2.0`, nor `LicenseRef-` followed by letters, digits, dots and
+hyphens (RLMMNFST-016).
+
 **Dependencies.** `realm validate` compares the realm with the dependencies it pins, so it fetches them
 and needs network access unless they're cached. It reports a pin that disagrees with its source tag or
 the dependency's manifest, and a `_schema/` file that differs from the pinned `dev.steerspec.core`.

@@ -45,7 +45,10 @@ type promoteOutput struct {
 	// Record is the verify record written for a promotion to Implemented,
 	// relative to --project, to be committed with the change to rules/.
 	Record string `json:"record,omitempty"`
-	Error  string `json:"error,omitempty"`
+	// Terminated is the rule a Standard Realm's fix supersedes, which enters
+	// Terminated as the fix enters Published (STDRLM-013).
+	Terminated string `json:"terminated,omitempty"`
+	Error      string `json:"error,omitempty"`
 
 	// report is the verify run the gate made.
 	report *verifyOutput
@@ -67,6 +70,11 @@ func newRulePromoteCmd() *cobra.Command {
 			"the same. --path and --exclude choose the files read, as for rule verify, and narrow what\n" +
 			"counts as existing. --skip-verify promotes without verifying, for a rule a person has\n" +
 			"checked or a project without an AI provider.\n\n" +
+			"In a Standard Realm a rule never enters Implemented (STDRLM-010), so Published →\n" +
+			"Implemented is refused there, without verifying. A fix, a Draft rule that supersedes a\n" +
+			"Published one, enters Published together with that rule entering Terminated (STDRLM-013);\n" +
+			"a fix of a rule in any other state is refused (STDRLM-017). The Realm is the one whose\n" +
+			"realm.json is nearest above the entity file, so a sub-realm's own.\n\n" +
 			"A promotion to Implemented writes .strspc/verified/<rule_id>.json in --project: the rule\n" +
 			"text's hash, the files read and their hash, the provider, model and effort, and the\n" +
 			"verdict with its explanation, confidence and evidence (or that verification was\n" +
@@ -113,6 +121,14 @@ func runRulePromote(ctx context.Context, out, errOut io.Writer, ruleID string, o
 		return err
 	}
 
+	// The Realm holding the entity decides the Standard Realm rules of the
+	// promotion: a sub-realm's own manifest, not its parent's.
+	realm, err := realmManifestOf(target.path, o.dir)
+	if err != nil {
+		return fmt.Errorf("finding the Realm of %s: %w", target.path, err)
+	}
+	standard := realm != nil && realm.Kind == entity.KindStandard
+
 	res := promoteOutput{RuleID: ruleID}
 	rule, version, err := ruleOf(ctx, target, ruleID)
 	if err != nil {
@@ -122,7 +138,9 @@ func runRulePromote(ctx context.Context, out, errOut io.Writer, ruleID string, o
 	if rule != nil {
 		res.OldState = rule.State
 	}
-	if res.OldState == stateCodePublished {
+	// A Standard Realm's rule never enters Implemented (STDRLM-010), so it
+	// isn't verified: PromoteRuleWith refuses it below.
+	if res.OldState == stateCodePublished && !standard {
 		if o.skipVerify {
 			res.VerifySkipped = true
 		} else if gateErr := gatePromotion(ctx, errOut, &res, rule, o); gateErr != nil {
@@ -139,8 +157,19 @@ func runRulePromote(ctx context.Context, out, errOut io.Writer, ruleID string, o
 			return withExitCode(exitViolations, fmt.Errorf("refusing to promote %s to Implemented: "+
 				"it changed while it was being verified; run rule promote again", ruleID))
 		}
-		if promoteErr := entityops.PromoteRule(f, ruleID); promoteErr != nil {
+		var supersedes string
+		if r := findRule(f, ruleID); r != nil && r.Supersedes != nil {
+			supersedes = *r.Supersedes
+		}
+		var before string
+		if old := findRule(f, supersedes); old != nil {
+			before = old.State
+		}
+		if promoteErr := entityops.PromoteRuleWith(f, ruleID, entityops.PromoteOptions{Realm: realm}); promoteErr != nil {
 			return promoteErr
+		}
+		if old := findRule(f, supersedes); old != nil && before != entity.StateTerminated && old.State == entity.StateTerminated {
+			res.Terminated = supersedes
 		}
 		res.Version, stamp = f.RuleSet.Version, f.RuleSet.Timestamp
 		if r := findRule(f, ruleID); r != nil {
@@ -182,6 +211,9 @@ func runRulePromote(ctx context.Context, out, errOut io.Writer, ruleID string, o
 	printPromoteVerdict(out, &res)
 	writeln(out, brandStyle.Render(fmt.Sprintf("Promoted rule %s: %s → %s", ruleID, stateLabel(res.OldState), stateLabel(res.NewState))))
 	writeln(out, descStyle.Render(fmt.Sprintf("  Entity version: %s → %s", res.OldVersion, res.Version)))
+	if res.Terminated != "" {
+		writeln(out, descStyle.Render(fmt.Sprintf("  Terminated %s, which it supersedes (STDRLM-013)", res.Terminated)))
+	}
 	if res.VerifySkipped {
 		writeln(out, descStyle.Render("  Not verified (--skip-verify)"))
 	}
@@ -228,7 +260,7 @@ func ruleOf(ctx context.Context, t entityTarget, ruleID string) (rule *entity.Ru
 			return nil, "", fmt.Errorf("sub-entity %q not found in %s", t.subID, t.path)
 		}
 	}
-	// A missing rule is left to entityops.PromoteRule to report.
+	// A missing rule is left to entityops.PromoteRuleWith to report.
 	return findRule(f, ruleID), f.RuleSet.Version, nil
 }
 
