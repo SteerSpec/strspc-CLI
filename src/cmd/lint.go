@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -179,10 +180,12 @@ func addRealmTreeChecks(res *result.Result, dir string, rf *entity.RealmFile, ke
 	found := &result.Result{}
 	rulelint.CheckRealmStandards(dir, rf, found)
 	rulelint.CheckStandardRealm(dir, rf, found)
+	// Each listed once: the manifest is only parsed here, not validated, so a
+	// sub-realm listed twice must not be checked, and reported, twice.
 	var subs []string
 	for _, name := range rf.SubRealms {
-		if isPlainSubRealmName(name) {
-			subs = append(subs, filepath.Join(dir, name))
+		if sub := filepath.Join(dir, name); isPlainSubRealmName(name) && !slices.Contains(subs, sub) {
+			subs = append(subs, sub)
 		}
 	}
 	for _, d := range found.Diagnostics {

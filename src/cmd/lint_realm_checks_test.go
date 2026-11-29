@@ -179,3 +179,17 @@ func TestInAny(t *testing.T) {
 		}
 	}
 }
+
+// A sub-realm listed twice in a manifest is checked, and reported, once.
+func TestLintRealmChecksDuplicateSubRealm(t *testing.T) {
+	dir := t.TempDir()
+	writeKindManifest(t, dir, "dev.test", false, "std", "std")
+	copyRepoSchemas(t, dir)
+	setupEntityFile(t, dir, "TOP")
+	std := filepath.Join(dir, "std")
+	writeKindManifest(t, std, "dev.test.std", true)
+	setupEntityFile(t, std, "V05", clauseRule("V05-001"))
+	if got, want := lintFindings(t, realmCheckCodes, dir), []lintFinding{{"RL045", "V05.json"}}; !slices.Equal(got, want) {
+		t.Errorf("findings = %v, want %v", got, want)
+	}
+}
