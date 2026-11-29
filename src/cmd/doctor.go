@@ -121,7 +121,8 @@ func newDoctorCmd() *cobra.Command {
 		Use:   "doctor [path]",
 		Short: "Diagnose the installation and the project, and suggest fixes",
 		Long: "Check the strspc installation and the project at path (the current directory by default):\n" +
-			"the binary, git, the configuration, credentials, rule sources, realms and project files. Each\n" +
+			"the binary, git, the configuration, credentials, rule sources, realms, project files, and the CI\n" +
+			"workflows strspc ci init writes, which are read back and compared with what it would write. Each\n" +
 			"check passes, warns or fails, and a warning or failure comes with a command that fixes it.\n\n" +
 			"doctor only reads: it fills no cache, and without --online it makes no network call, so\n" +
 			"what was never fetched is reported as not cached. The API key is checked for presence only;\n" +
@@ -207,6 +208,7 @@ func runDoctor(env *doctorEnv) *doctorReport {
 	add(doctorSourceChecks(env, project)...)
 	add(doctorRealmChecks(env, project)...)
 	add(doctorProjectChecks(env)...)
+	add(doctorCIChecks(env, project)...)
 	add(doctorOnlineChecks(env, project)...)
 
 	for i := range report.Checks {

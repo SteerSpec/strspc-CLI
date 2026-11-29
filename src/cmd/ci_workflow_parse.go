@@ -1,0 +1,295 @@
+package cmd
+
+import (
+	"bytes"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"regexp"
+	"slices"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+)
+
+// The workflows `strspc ci init` writes call a reusable workflow of
+// SteerSpec/.github and pass it the inputs ci init was given. This file reads
+// them back, so doctor can compare a repository's workflows with what the
+// running binary would write, and `strspc ci update` can regenerate them from
+// the same inputs.
+
+// maxWorkflowFile bounds the workflow files read from .github/workflows.
+const maxWorkflowFile = 1 << 20
+
+// workflowsDir is where GitHub Actions reads a repository's workflows.
+const workflowsDir = ".github/workflows"
+
+// workflowFile is one workflow file of a repository.
+type workflowFile struct {
+	path string // below the repository, slash-separated
+	data []byte
+}
+
+// readWorkflowFiles returns the *.yml and *.yaml files directly in
+// dir/.github/workflows, in name order. Everything is read through an
+// os.Root, so neither a linked file nor a path leaving dir is followed; such a
+// file, one larger than maxWorkflowFile, or one that can't be read is left
+// out. A repository without the directory has none.
+func readWorkflowFiles(dir string) []workflowFile {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = root.Close() }()
+	entries, err := fs.ReadDir(root.FS(), workflowsDir)
+	if err != nil {
+		return nil
+	}
+	var out []workflowFile
+	for _, e := range entries {
+		name := e.Name()
+		if !e.Type().IsRegular() || (!strings.HasSuffix(name, ".yml") && !strings.HasSuffix(name, ".yaml")) {
+			continue
+		}
+		if data, ok := readWorkflow(root, workflowsDir+"/"+name); ok {
+			out = append(out, workflowFile{path: workflowsDir + "/" + name, data: data})
+		}
+	}
+	return out
+}
+
+func readWorkflow(root *os.Root, path string) ([]byte, bool) {
+	f, err := root.Open(path)
+	if err != nil {
+		return nil, false
+	}
+	defer func() { _ = f.Close() }()
+	data, err := io.ReadAll(io.LimitReader(f, maxWorkflowFile+1))
+	if err != nil || len(data) > maxWorkflowFile {
+		return nil, false
+	}
+	return data, true
+}
+
+// Reusable workflows of SteerSpec/.github that ci init's files call.
+const (
+	reusableLint      = "strspc-lint.yml"
+	reusableCheck     = "strspc-check.yml"
+	reusableDepsBump  = "strspc-deps-bump.yml"
+	ciKindRealm       = "realm"
+	ciKindConsumer    = "consumer"
+	ciDefaultRulesDir = "rules/"
+)
+
+// reusableKind is the repository kind each reusable workflow serves.
+var reusableKind = map[string]string{
+	reusableLint:     ciKindRealm,
+	reusableDepsBump: ciKindRealm,
+	reusableCheck:    ciKindConsumer,
+}
+
+// reusableUses matches a job's uses: of one of SteerSpec/.github's reusable
+// workflows, capturing its file name and ref. GitHub matches owner and
+// repository names in any case.
+var reusableUses = regexp.MustCompile(`^\s*(?i:steerspec/\.github)/\.github/workflows/(strspc-[A-Za-z0-9-]+\.ya?ml)@(\S+)\s*$`)
+
+// ciWorkflow is a workflow that calls one of the reusable workflows ci init
+// writes callers for, read back into ci init's inputs.
+type ciWorkflow struct {
+	// Path is the file below the repository, slash-separated.
+	Path string
+	// Reusable is the reusable workflow called: strspc-lint.yml,
+	// strspc-check.yml or strspc-deps-bump.yml.
+	Reusable string
+	// Kind is the repository kind ci init writes it for: realm or consumer.
+	Kind string
+	// Ref is the ref of SteerSpec/.github after the @ (--workflow-ref).
+	Ref string
+	// CLIVersion is the cli-version input (--cli-version), "" when the
+	// workflow leaves it to the reusable workflow's default.
+	CLIVersion string
+	// RealmPath is the path input (--rules-path) of a realm workflow.
+	RealmPath string
+	// Branch is the first branch the workflow runs for (--branch).
+	Branch string
+	// Secrets lists the secrets the job passes, sorted.
+	Secrets []string
+	// Notice reports whether the file carries the pull request notice ci init
+	// writes at the top of the workflows that gate pull requests (prHeadNotice).
+	Notice bool
+}
+
+// parseCIWorkflow reads the workflow at path, whose content is data, back into
+// ci init's inputs. It returns nil when no job calls one of the reusable
+// workflows ci init writes callers for, and an error when data isn't YAML.
+// When several jobs do, the first in file order is read.
+func parseCIWorkflow(path string, data []byte) (*ciWorkflow, error) {
+	var doc struct {
+		On struct {
+			Push struct {
+				Branches []string `yaml:"branches"`
+			} `yaml:"push"`
+			PullRequest struct {
+				Branches []string `yaml:"branches"`
+			} `yaml:"pull_request"`
+		} `yaml:"on"`
+		Jobs yaml.Node `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return nil, fmt.Errorf("parsing %s: %w", path, err)
+	}
+	if doc.Jobs.Kind != yaml.MappingNode {
+		return nil, nil
+	}
+	for i := 1; i < len(doc.Jobs.Content); i += 2 {
+		var job struct {
+			Uses    string         `yaml:"uses"`
+			With    map[string]any `yaml:"with"`
+			Secrets map[string]any `yaml:"secrets"`
+		}
+		if doc.Jobs.Content[i].Decode(&job) != nil {
+			continue
+		}
+		m := reusableUses.FindStringSubmatch(job.Uses)
+		if m == nil {
+			continue
+		}
+		name := strings.ToLower(strings.TrimSuffix(m[1], ".yaml"))
+		name = strings.TrimSuffix(name, ".yml") + ".yml"
+		kind, ok := reusableKind[name]
+		if !ok {
+			continue
+		}
+		wf := &ciWorkflow{
+			Path: path, Reusable: name, Kind: kind, Ref: m[2],
+			CLIVersion: scalarString(job.With["cli-version"]),
+			RealmPath:  scalarString(job.With["path"]),
+			Notice:     bytes.Contains(bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n")), []byte(prHeadNotice)),
+		}
+		if b := slices.Concat(doc.On.Push.Branches, doc.On.PullRequest.Branches); len(b) > 0 {
+			wf.Branch = b[0]
+		}
+		for k := range job.Secrets {
+			wf.Secrets = append(wf.Secrets, k)
+		}
+		slices.Sort(wf.Secrets)
+		return wf, nil
+	}
+	return nil, nil
+}
+
+// scalarString returns a YAML scalar as written, "" for none.
+func scalarString(v any) string {
+	if v == nil {
+		return ""
+	}
+	return fmt.Sprint(v)
+}
+
+// readCIWorkflows returns the workflows under dir/.github/workflows that ci
+// init writes, read back into its inputs. A file that isn't YAML is left out.
+func readCIWorkflows(dir string) []*ciWorkflow {
+	var out []*ciWorkflow
+	for _, f := range readWorkflowFiles(dir) {
+		if wf, err := parseCIWorkflow(f.path, f.data); err == nil && wf != nil {
+			out = append(out, wf)
+		}
+	}
+	return out
+}
+
+// prReviewCaller is a step or job of a workflow that uses
+// SteerSpec/strspc-pr-review.
+type prReviewCaller struct {
+	// Path is the workflow file, slash-separated.
+	Path string
+	// ProtectedPaths is the protected-paths input as written, which may be an
+	// expression such as ${{ vars.X }}; "" when it isn't set.
+	ProtectedPaths string
+}
+
+// prReviewCallers returns the jobs and steps under dir/.github/workflows that
+// use SteerSpec/strspc-pr-review, as a reusable workflow or an action. The
+// files are parsed, so a comment or a string that merely names the repository
+// doesn't count. A file that can't be parsed is left out.
+func prReviewCallers(dir string) []prReviewCaller {
+	var out []prReviewCaller
+	for _, f := range readWorkflowFiles(dir) {
+		var wf struct {
+			Jobs map[string]struct {
+				Uses  string         `yaml:"uses"`
+				With  map[string]any `yaml:"with"`
+				Steps []struct {
+					Uses string         `yaml:"uses"`
+					With map[string]any `yaml:"with"`
+				} `yaml:"steps"`
+			} `yaml:"jobs"`
+		}
+		if yaml.Unmarshal(f.data, &wf) != nil {
+			continue
+		}
+		for _, id := range sortedKeys(wf.Jobs) {
+			job := wf.Jobs[id]
+			if usesPRReview(job.Uses) {
+				out = append(out, prReviewCaller{Path: f.path, ProtectedPaths: scalarString(job.With["protected-paths"])})
+			}
+			for _, step := range job.Steps {
+				if usesPRReview(step.Uses) {
+					out = append(out, prReviewCaller{Path: f.path, ProtectedPaths: scalarString(step.With["protected-paths"])})
+				}
+			}
+		}
+	}
+	return out
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	return keys
+}
+
+// hasPRReviewCaller reports whether a workflow under dir/.github/workflows
+// uses SteerSpec/strspc-pr-review. It decides whether ci init prints its hint.
+func hasPRReviewCaller(dir string) bool {
+	return len(prReviewCallers(dir)) > 0
+}
+
+// usesPRReview reports whether a uses: value names strspc-pr-review, at any
+// ref and path: owner/repo[/path]@ref, compared without case as GitHub does.
+func usesPRReview(uses string) bool {
+	ref, _, _ := strings.Cut(strings.TrimSpace(uses), "@")
+	parts := strings.SplitN(ref, "/", 3)
+	return len(parts) >= 2 && strings.EqualFold(parts[0]+"/"+parts[1], prReviewRepo)
+}
+
+// protectedWorkflowsPath is what protected-paths must cover so that a pull
+// request can't change the workflows that gate it (#416).
+const protectedWorkflowsPath = ".github/workflows/**"
+
+// coversWorkflows reports whether protected-paths, a comma-separated list of
+// globs, covers every file of .github/workflows: a pattern of ** that
+// .github/workflows/ starts with, such as .github/** or **.
+func coversWorkflows(protected string) bool {
+	for _, p := range strings.Split(protected, ",") {
+		p = strings.TrimPrefix(strings.TrimSpace(p), "/")
+		if p == "**" {
+			return true
+		}
+		// The pattern's directory part is .github/workflows/ or one above it.
+		if dirPart, ok := strings.CutSuffix(p, "**"); ok && strings.HasSuffix(dirPart, "/") && isDirPrefix(dirPart, workflowsDir+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// isDirPrefix reports whether dir, a directory path ending in a slash, is
+// target or a directory above it.
+func isDirPrefix(dir, target string) bool {
+	return strings.HasPrefix(target, dir)
+}
