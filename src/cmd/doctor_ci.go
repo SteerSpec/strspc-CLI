@@ -145,7 +145,7 @@ func doctorCIPinChecks(env *doctorEnv, wfs []*ciWorkflow) []doctorResult {
 			return "", "", ""
 		}
 		return doctorWarn, fmt.Sprintf("cli-version %s is older than this strspc, %s: the workflow lacks the checks added since", wf.CLIVersion, cur),
-			"strspc ci init --force --cli-version " + cur
+			ciUpdateRemedy + " --cli-version " + cur
 	})
 }
 
@@ -154,7 +154,7 @@ func doctorCIRefChecks(wfs []*ciWorkflow) []doctorResult {
 		if wf.Ref == ciWorkflowRef {
 			return "", "", ""
 		}
-		return doctorWarn, fmt.Sprintf("calls %s@%s; strspc ci init writes @%s", wf.Reusable, wf.Ref, ciWorkflowRef), ciUpdateRemedy
+		return doctorWarn, fmt.Sprintf("calls %s@%s; strspc ci init writes @%s", wf.Reusable, wf.Ref, ciWorkflowRef), ciUpdateRemedy + " --workflow-ref " + ciWorkflowRef
 	})
 }
 
@@ -175,7 +175,11 @@ func doctorCIPathChecks(env *doctorEnv, wfs []*ciWorkflow) []doctorResult {
 		if wf.Kind != ciKindRealm || hasRealmManifest(env.cwd, orDefault(wf.RealmPath, ciDefaultRulesDir)) {
 			return "", "", ""
 		}
-		return doctorWarn, fmt.Sprintf("passes path %s, which holds no realm.json", orDefault(wf.RealmPath, "(none)")), ciUpdateRemedy
+		remedy := ciUpdateRemedy + " --rules-path <the directory holding realm.json>"
+		if hasRealmManifest(env.cwd, ciDefaultRulesDir) {
+			remedy = ciUpdateRemedy + " --rules-path " + ciDefaultRulesDir
+		}
+		return doctorWarn, fmt.Sprintf("passes path %s, which holds no realm.json", orDefault(wf.RealmPath, "(none)")), remedy
 	})
 }
 
