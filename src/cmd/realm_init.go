@@ -638,6 +638,7 @@ func printConfigSuggestion(w io.Writer, realmDir string) {
 	writeln(w, descStyle.Render("Tip: Add this under `rules:` in .strspc/config.yaml:"))
 	writeln(w)
 	writeln(w, cmdStyle.Render(fmt.Sprintf("  - source: %s", realmDir)))
-	writeln(w, cmdStyle.Render("    scope: local"))
+	writeln(w, cmdStyle.Render("    scope: global"))
+	writeln(w, descStyle.Render(fmt.Sprintf("global applies the rules to the whole project; local would limit them to files under %s (SPCFGSRC-005).", realmDir)))
 	writeln(w)
 }

@@ -188,7 +188,7 @@ func doctorConfigChecks(env *doctorEnv) ([]doctorResult, *doctorProject) {
 	if _, err := buildSourceEntries(cfg); err != nil {
 		out = append(out, doctorOutcome(g, "scopes", "", doctorFail, err.Error(), "set each source's scope to local or global"))
 	} else {
-		out = append(out, doctorOutcome(g, "scopes", "", doctorPass, fmt.Sprintf("%d source(s)", len(cfg.Rules)), ""))
+		out = append(out, doctorScopesCheck(env, cfg))
 	}
 	out = append(out, doctorProviderCheck(env, cfg, project))
 	return out, project
@@ -640,4 +640,44 @@ func doctorCICheck(env *doctorEnv) doctorResult {
 		}
 	}
 	return doctorOutcome(g, "ci", "", doctorInfo, "no workflow runs strspc check or strspc lint (strspc ci init writes one)", "strspc ci init")
+}
+
+// doctorScopesCheck warns about a rule source with scope local whose source
+// isn't a directory of the project: a github:// source, a path leaving it, or
+// one that isn't a directory. Local limits the rules to files under that
+// directory, so they apply to no file of the project (SPCFGSRC-006, a Draft
+// rule): a warning, never a failure.
+func doctorScopesCheck(env *doctorEnv, cfg *strspcConfig) doctorResult {
+	const g = "config"
+	var outside []string
+	for _, r := range cfg.Rules {
+		if r.Scope == "local" && !isProjectDir(env.cwd, r.Source) {
+			outside = append(outside, printableText(r.Source))
+		}
+	}
+	if len(outside) > 0 {
+		return doctorOutcome(g, "scopes", "", doctorWarn,
+			fmt.Sprintf("scope local on %s, which isn't a directory of the project, so its rules apply to no file (SPCFGSRC-006)", strings.Join(outside, ", ")),
+			"set scope: global on that source in .strspc/config.yaml")
+	}
+	return doctorOutcome(g, "scopes", "", doctorPass, fmt.Sprintf("%d source(s)", len(cfg.Rules)), "")
+}
+
+// isProjectDir reports whether source names a directory inside the project
+// at dir, looked up through an os.Root so neither .. nor a link leads out.
+func isProjectDir(dir, source string) bool {
+	if strings.HasPrefix(source, remote.Scheme) || filepath.IsAbs(source) {
+		return false
+	}
+	rel := filepath.Clean(filepath.FromSlash(source))
+	if !filepath.IsLocal(rel) {
+		return false
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = root.Close() }()
+	fi, err := root.Stat(rel)
+	return err == nil && fi.IsDir()
 }
