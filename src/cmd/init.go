@@ -34,9 +34,10 @@ rules:
   - source: %[1]s
     scope: global
 
-  # Local rules (uncomment after strspc realm init)
+  # Local rules (uncomment after strspc realm init). global applies them to
+  # the whole project; local would limit them to files under ./rules/.
   # - source: ./rules/
-  #   scope: local
+  #   scope: global
 
 # AI evaluator settings
 evaluator:

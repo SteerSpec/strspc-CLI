@@ -18,6 +18,7 @@ import (
 	"github.com/SteerSpec/strspc-manager/src/remote"
 	"github.com/SteerSpec/strspc-manager/src/schema"
 	"github.com/spf13/cobra"
+	"gopkg.in/yaml.v3"
 )
 
 // schemaBaseURL is the raw-content root schemas are fetched from, as
@@ -386,7 +387,7 @@ func newRealmInitCmd() *cobra.Command {
 			writeln(w)
 
 			// Suggest linking to .strspc/config.yaml if it exists.
-			printConfigSuggestion(w, cleanDir)
+			printConfigSuggestion(cmd.Context(), w, cleanDir)
 
 			writeln(w, descStyle.Render("Reference: "+readmeURL))
 
@@ -622,7 +623,47 @@ func downloadSchema(tag, local string) ([]byte, error) {
 	return body, nil
 }
 
-func printConfigSuggestion(w io.Writer, realmDir string) {
+// configReferences reports whether data, the content of the
+// .strspc/config.yaml of the project at root, lists a rule source that is
+// realmDir: a local source that, resolved against root, is the same cleaned
+// path, so ./rules, rules/ and rules all match. A github:// source never does.
+// The caller validates data against config.v1 first (SEC-006); a config that
+// doesn't parse gets the tip.
+func configReferences(data []byte, root, realmDir string) bool {
+	var cfg struct {
+		Rules []struct {
+			Source string `yaml:"source"`
+		} `yaml:"rules"`
+	}
+	if yaml.Unmarshal(data, &cfg) != nil {
+		return false
+	}
+	want, err := filepath.Abs(realmDir)
+	if err != nil {
+		return false
+	}
+	base, err := filepath.Abs(root)
+	if err != nil {
+		return false
+	}
+	for _, r := range cfg.Rules {
+		// Spaces in a path are significant: only an all-blank source is empty.
+		src := r.Source
+		if strings.TrimSpace(src) == "" || strings.HasPrefix(src, remote.Scheme) {
+			continue
+		}
+		p := filepath.FromSlash(src)
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(base, p)
+		}
+		if filepath.Clean(p) == want {
+			return true
+		}
+	}
+	return false
+}
+
+func printConfigSuggestion(ctx context.Context, w io.Writer, realmDir string) {
 	realmDir = filepath.Clean(realmDir)
 
 	configPath := filepath.Join(".strspc", "config.yaml")
@@ -630,14 +671,18 @@ func printConfigSuggestion(w io.Writer, realmDir string) {
 	if err != nil {
 		return // no config — skip suggestion
 	}
-
-	if strings.Contains(string(data), realmDir) {
+	// SEC-006: the sources are read only from a config that matches
+	// config.v1. One that doesn't, or that can't be validated offline,
+	// gets the tip: printing it uses nothing from the file.
+	cacheDir, _ := schemaCacheDir()
+	if validateConfig(ctx, newConfigSchemaFetcher("."), cacheDir, data) == nil && configReferences(data, ".", realmDir) {
 		return // already referenced
 	}
 
 	writeln(w, descStyle.Render("Tip: Add this under `rules:` in .strspc/config.yaml:"))
 	writeln(w)
 	writeln(w, cmdStyle.Render(fmt.Sprintf("  - source: %s", realmDir)))
-	writeln(w, cmdStyle.Render("    scope: local"))
+	writeln(w, cmdStyle.Render("    scope: global"))
+	writeln(w, descStyle.Render(fmt.Sprintf("global applies the rules to the whole project; local would limit them to files under %s (SPCFGSRC-005).", realmDir)))
 	writeln(w)
 }
