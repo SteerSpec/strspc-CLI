@@ -24,23 +24,24 @@ func TestInitSuggestsGlobalScopeForLocalRules(t *testing.T) {
 	}
 }
 
-// realm init's tip suggests scope global too.
+// realm init's tip suggests scope global too, for the default rules
+// directory and a config whose rules: key lists no local source.
 func TestRealmInitTipSuggestsGlobalScope(t *testing.T) {
 	setupSchemaServer(t)
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, ".strspc"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, ".strspc", "config.yaml"), []byte("rules: []\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, ".strspc", "config.yaml"), []byte("rules:\n  - source: github://SteerSpec/strspc-rules@v1.0.0/rules\n    scope: global\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	t.Chdir(dir)
-	out, err := testutil.ExecuteCommand(NewRootCmd(), "realm", "init", "--dir", "specs")
+	out, err := testutil.ExecuteCommand(NewRootCmd(), "realm", "init", "--dir", "rules")
 	if err != nil {
 		t.Fatalf("unexpected error: %v\n%s", err, out)
 	}
 	testutil.AssertContains(t, out, "    scope: global")
-	testutil.AssertContains(t, out, "local would limit them to files under specs")
+	testutil.AssertContains(t, out, "local would limit them to files under rules")
 	testutil.AssertNotContains(t, out, "scope: local")
 }
 
@@ -86,5 +87,44 @@ func TestIsProjectDir(t *testing.T) {
 	}
 	if isProjectDir(filepath.Join(dir, "missing"), ".") {
 		t.Error("a missing project holds no directory")
+	}
+}
+
+// A config that lists the realm as a local source gets no tip.
+func TestRealmInitNoTipWhenReferenced(t *testing.T) {
+	setupSchemaServer(t)
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, ".strspc"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".strspc", "config.yaml"), []byte("rules:\n  - source: ./rules/\n    scope: global\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	out, err := testutil.ExecuteCommand(NewRootCmd(), "realm", "init", "--dir", "rules")
+	if err != nil {
+		t.Fatalf("unexpected error: %v\n%s", err, out)
+	}
+	testutil.AssertNotContains(t, out, "Tip: Add this under")
+}
+
+func TestConfigReferences(t *testing.T) {
+	root := t.TempDir()
+	realm := filepath.Join(root, "rules")
+	for cfg, want := range map[string]bool{
+		"rules:\n  - source: ./rules/\n":                        true,
+		"rules:\n  - source: rules\n":                           true,
+		"rules:\n  - source: rules/\n":                          true,
+		"rules:\n  - source: " + filepath.ToSlash(realm) + "\n": true,
+		"rules: []\n": false,
+		"rules:\n  - source: github://o/r@v1/rules\n":                false,
+		"rules:\n  - source: ./rules/sub/\n":                         false,
+		"rules:\n  - source: \"\"\n":                                 false,
+		"rules: [\n":                                                 false,
+		"# rules mentioned only in a comment: ./rules/\nrules: []\n": false,
+	} {
+		if got := configReferences([]byte(cfg), root, realm); got != want {
+			t.Errorf("configReferences(%q) = %v, want %v", cfg, got, want)
+		}
 	}
 }

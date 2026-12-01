@@ -18,6 +18,7 @@ import (
 	"github.com/SteerSpec/strspc-manager/src/remote"
 	"github.com/SteerSpec/strspc-manager/src/schema"
 	"github.com/spf13/cobra"
+	"gopkg.in/yaml.v3"
 )
 
 // schemaBaseURL is the raw-content root schemas are fetched from, as
@@ -622,6 +623,45 @@ func downloadSchema(tag, local string) ([]byte, error) {
 	return body, nil
 }
 
+// configReferences reports whether data, the content of the
+// .strspc/config.yaml of the project at root, lists a rule source that is
+// realmDir: a local source that, resolved against root, is the same cleaned
+// path, so ./rules, rules/ and rules all match. A github:// source never does.
+// The config is only parsed, not validated against config.v1: it decides
+// whether a tip is printed, and a config that doesn't parse gets the tip.
+func configReferences(data []byte, root, realmDir string) bool {
+	var cfg struct {
+		Rules []struct {
+			Source string `yaml:"source"`
+		} `yaml:"rules"`
+	}
+	if yaml.Unmarshal(data, &cfg) != nil {
+		return false
+	}
+	want, err := filepath.Abs(realmDir)
+	if err != nil {
+		return false
+	}
+	base, err := filepath.Abs(root)
+	if err != nil {
+		return false
+	}
+	for _, r := range cfg.Rules {
+		src := strings.TrimSpace(r.Source)
+		if src == "" || strings.HasPrefix(src, remote.Scheme) {
+			continue
+		}
+		p := filepath.FromSlash(src)
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(base, p)
+		}
+		if filepath.Clean(p) == want {
+			return true
+		}
+	}
+	return false
+}
+
 func printConfigSuggestion(w io.Writer, realmDir string) {
 	realmDir = filepath.Clean(realmDir)
 
@@ -630,8 +670,7 @@ func printConfigSuggestion(w io.Writer, realmDir string) {
 	if err != nil {
 		return // no config — skip suggestion
 	}
-
-	if strings.Contains(string(data), realmDir) {
+	if configReferences(data, ".", realmDir) {
 		return // already referenced
 	}
 
