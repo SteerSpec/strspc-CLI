@@ -253,9 +253,9 @@ strspc rule promote SAVACCT-001
 `strspc realm init` creates `realm.json` and vendors the schemas in `_schema/`
 ([SPEC §2.8](https://github.com/SteerSpec/strspc-manager/blob/v1.47.1/docs/SPEC.md#28-realm)). A realm
 other than `dev.steerspec.core` and its sub-realms must depend on `dev.steerspec.core` (RLM-031), so
-`realm init` declares that dependency at the release it vendors the schemas from, in the form
-`--dependency dev.steerspec.core@X.Y.Z=github://SteerSpec/strspc-rules@vX.Y.Z/rules/core` writes, and
-says which in its output. A `--dependency` that names `dev.steerspec.core` is used instead.
+`realm init` declares that dependency at the release it vendors the schemas from. It writes the same
+entry as `--dependency dev.steerspec.core@X.Y.Z=github://SteerSpec/strspc-rules@vX.Y.Z/rules/core`
+would, and its output names the release. A `--dependency` that names `dev.steerspec.core` is used instead.
 `realm add-subrealm` declares none: a sub-realm inherits its parent's (RLM-014).
 
 The schemas are copied unchanged from the `dev.steerspec.core` release tag in `strspc-rules`: the
