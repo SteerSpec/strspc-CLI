@@ -387,7 +387,7 @@ func newRealmInitCmd() *cobra.Command {
 			writeln(w)
 
 			// Suggest linking to .strspc/config.yaml if it exists.
-			printConfigSuggestion(w, cleanDir)
+			printConfigSuggestion(cmd.Context(), w, cleanDir)
 
 			writeln(w, descStyle.Render("Reference: "+readmeURL))
 
@@ -627,8 +627,8 @@ func downloadSchema(tag, local string) ([]byte, error) {
 // .strspc/config.yaml of the project at root, lists a rule source that is
 // realmDir: a local source that, resolved against root, is the same cleaned
 // path, so ./rules, rules/ and rules all match. A github:// source never does.
-// The config is only parsed, not validated against config.v1: it decides
-// whether a tip is printed, and a config that doesn't parse gets the tip.
+// The caller validates data against config.v1 first (SEC-006); a config that
+// doesn't parse gets the tip.
 func configReferences(data []byte, root, realmDir string) bool {
 	var cfg struct {
 		Rules []struct {
@@ -662,7 +662,7 @@ func configReferences(data []byte, root, realmDir string) bool {
 	return false
 }
 
-func printConfigSuggestion(w io.Writer, realmDir string) {
+func printConfigSuggestion(ctx context.Context, w io.Writer, realmDir string) {
 	realmDir = filepath.Clean(realmDir)
 
 	configPath := filepath.Join(".strspc", "config.yaml")
@@ -670,7 +670,11 @@ func printConfigSuggestion(w io.Writer, realmDir string) {
 	if err != nil {
 		return // no config — skip suggestion
 	}
-	if configReferences(data, ".", realmDir) {
+	// SEC-006: the sources are read only from a config that matches
+	// config.v1. One that doesn't, or that can't be validated offline,
+	// gets the tip: printing it uses nothing from the file.
+	cacheDir, _ := schemaCacheDir()
+	if validateConfig(ctx, newConfigSchemaFetcher("."), cacheDir, data) == nil && configReferences(data, ".", realmDir) {
 		return // already referenced
 	}
 

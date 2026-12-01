@@ -666,8 +666,8 @@ func doctorScopesCheck(env *doctorEnv, cfg *strspcConfig) doctorResult {
 // isProjectDir reports whether source names a directory inside the project
 // at dir, looked up through an os.Root so neither .. nor a link leads out.
 func isProjectDir(dir, source string) bool {
-	if strings.HasPrefix(source, remote.Scheme) || filepath.IsAbs(source) {
-		return false
+	if strings.TrimSpace(source) == "" || strings.HasPrefix(source, remote.Scheme) || filepath.IsAbs(source) {
+		return false // an empty source names no directory, not the project root
 	}
 	rel := filepath.Clean(filepath.FromSlash(source))
 	if !filepath.IsLocal(rel) {

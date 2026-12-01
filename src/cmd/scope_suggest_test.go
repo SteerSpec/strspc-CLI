@@ -79,7 +79,7 @@ func TestIsProjectDir(t *testing.T) {
 	writeRefsFile(t, dir, "file.json", "{}")
 	for source, want := range map[string]bool{
 		"./rules/": true, "rules": true, ".": true,
-		"file.json": false, "../x": false, filepath.Join(dir, "rules"): false, "github://o/r@v1/rules": false,
+		"file.json": false, "": false, "  ": false, "../x": false, filepath.Join(dir, "rules"): false, "github://o/r@v1/rules": false,
 	} {
 		if got := isProjectDir(dir, source); got != want {
 			t.Errorf("isProjectDir(%q) = %v, want %v", source, got, want)
@@ -127,4 +127,24 @@ func TestConfigReferences(t *testing.T) {
 			t.Errorf("configReferences(%q) = %v, want %v", cfg, got, want)
 		}
 	}
+}
+
+// A config that lists the realm but doesn't match config.v1 isn't read for its
+// sources (SEC-006): the tip prints.
+func TestRealmInitTipWhenConfigInvalid(t *testing.T) {
+	setupSchemaServer(t)
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, ".strspc"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// No scope: config.v1 requires one.
+	if err := os.WriteFile(filepath.Join(dir, ".strspc", "config.yaml"), []byte("rules:\n  - source: ./rules/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	out, err := testutil.ExecuteCommand(NewRootCmd(), "realm", "init", "--dir", "rules")
+	if err != nil {
+		t.Fatalf("unexpected error: %v\n%s", err, out)
+	}
+	testutil.AssertContains(t, out, "Tip: Add this under")
 }
