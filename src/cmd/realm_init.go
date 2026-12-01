@@ -255,6 +255,9 @@ func newRealmInitCmd() *cobra.Command {
 		Use:   "init",
 		Short: "Scaffold a new Realm directory",
 		Long: "Create a Realm directory with realm.json and vendored schemas for rule authoring.\n\n" +
+			"The schemas come from a " + coreRealmID + " release: --core-version, the version a\n" +
+			"--dependency on " + coreRealmID + " names, or else the latest release. The manifest declares a\n" +
+			"dependency on that release (RLM-031), unless --dependency already names " + coreRealmID + ".\n\n" +
 			"--kind standard makes a Standard Realm, which transcribes an external standard, one rule per\n" +
 			"clause sentence (STDRLM-001). It needs the --edition of the standard (STDRLM-002), the SPDX\n" +
 			"--license of its text (STDRLM-003) and an attribution, --attribution-text and\n" +
@@ -345,6 +348,20 @@ func newRealmInitCmd() *cobra.Command {
 				return err
 			}
 
+			// The Realm depends on the core it vendors its schemas from
+			// (RLM-031), so the manifest and _schema/ agree from the first
+			// commit. Added only once the schemas are written, and in the form
+			// --dependency takes, unless --dependency names core already: then
+			// tag is that dependency's version (resolveSchemaTag).
+			coreVersion := strings.TrimPrefix(tag, "v")
+			if !slices.ContainsFunc(realmDeps, func(d entity.RealmDep) bool { return d.RealmID == coreRealmID }) {
+				dep, err := parseDependency(coreDependencyArg(tag))
+				if err != nil {
+					return fmt.Errorf("declaring the %s dependency: %w", coreRealmID, err)
+				}
+				realmDeps = append(realmDeps, dep)
+			}
+
 			// Write realm.json.
 			realm := realmJSON{
 				Schema:            "./_schema/realm.v1.schema.json",
@@ -368,6 +385,7 @@ func newRealmInitCmd() *cobra.Command {
 			cleanDir := filepath.Clean(dir)
 			w := cmd.OutOrStdout()
 			writeln(w, brandStyle.Render(fmt.Sprintf("Initialized Realm %q in %s", realmID, cleanDir)))
+			writeln(w, descStyle.Render(fmt.Sprintf("  Depends on %s %s, whose schemas are in _schema/ (RLM-031)", coreRealmID, coreVersion)))
 			writeln(w)
 			writeln(w, descStyle.Render("Next steps:"))
 			// Each command runs as printed: it names --dir unless dir is the default.
@@ -496,6 +514,12 @@ func resolveSchemaTag(ctx context.Context, explicit string, deps []entity.RealmD
 		return "", &latestCoreError{err: err, pinHint: initPinHint}
 	}
 	return coreTag(tag)
+}
+
+// coreDependencyArg returns the --dependency argument that pins the core
+// release tag: dev.steerspec.core@X.Y.Z=github://SteerSpec/strspc-rules@vX.Y.Z/rules/core.
+func coreDependencyArg(tag string) string {
+	return fmt.Sprintf("%s@%s=github://SteerSpec/strspc-rules@%s/rules/core", coreRealmID, strings.TrimPrefix(tag, "v"), tag)
 }
 
 // initPinHint tells how to pin a core release for realm init.

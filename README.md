@@ -114,9 +114,9 @@ the version information.
 # Consume the core rules
 strspc init
 
-# Author rules in your own realm, pinned to the core realm
-strspc realm init --dir rules --id com.acme.app --title "Acme App" \
-  --dependency dev.steerspec.core@1.29.0=github://SteerSpec/strspc-rules@v1.29.0/rules/core
+# Author rules in your own realm, which depends on the latest core release
+# (--core-version X.Y.Z pins another)
+strspc realm init --dir rules --id com.acme.app --title "Acme App"
 strspc realm add CFG --title "Configuration"
 strspc rule add CFG --body "The CLI MUST write a config file." --added-by github:alice
 
