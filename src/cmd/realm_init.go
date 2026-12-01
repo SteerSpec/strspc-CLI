@@ -647,8 +647,9 @@ func configReferences(data []byte, root, realmDir string) bool {
 		return false
 	}
 	for _, r := range cfg.Rules {
-		src := strings.TrimSpace(r.Source)
-		if src == "" || strings.HasPrefix(src, remote.Scheme) {
+		// Spaces in a path are significant: only an all-blank source is empty.
+		src := r.Source
+		if strings.TrimSpace(src) == "" || strings.HasPrefix(src, remote.Scheme) {
 			continue
 		}
 		p := filepath.FromSlash(src)

@@ -3,6 +3,7 @@ package cmd
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -147,4 +148,15 @@ func TestRealmInitTipWhenConfigInvalid(t *testing.T) {
 		t.Fatalf("unexpected error: %v\n%s", err, out)
 	}
 	testutil.AssertContains(t, out, "Tip: Add this under")
+}
+
+// A source's spaces are part of its path: " rules " is that directory.
+func TestConfigReferencesKeepsSpaces(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows drops trailing spaces from a path")
+	}
+	root := t.TempDir()
+	if !configReferences([]byte("rules:\n  - source: \" rules \"\n"), root, filepath.Join(root, " rules ")) {
+		t.Error("\" rules \" names the directory \" rules \"")
+	}
 }
