@@ -353,8 +353,10 @@ func newRealmInitCmd() *cobra.Command {
 			// commit. Added only once the schemas are written, and in the form
 			// --dependency takes, unless --dependency names core already: then
 			// tag is that dependency's version (resolveSchemaTag).
+			// Core itself depends on no core (RLM-031 leaves it out).
 			coreVersion := strings.TrimPrefix(tag, "v")
-			if !slices.ContainsFunc(realmDeps, func(d entity.RealmDep) bool { return d.RealmID == coreRealmID }) {
+			dependsOnCore := realmID != coreRealmID
+			if dependsOnCore && !slices.ContainsFunc(realmDeps, func(d entity.RealmDep) bool { return d.RealmID == coreRealmID }) {
 				dep, err := parseDependency(coreDependencyArg(tag))
 				if err != nil {
 					return fmt.Errorf("declaring the %s dependency: %w", coreRealmID, err)
@@ -385,7 +387,9 @@ func newRealmInitCmd() *cobra.Command {
 			cleanDir := filepath.Clean(dir)
 			w := cmd.OutOrStdout()
 			writeln(w, brandStyle.Render(fmt.Sprintf("Initialized Realm %q in %s", realmID, cleanDir)))
-			writeln(w, descStyle.Render(fmt.Sprintf("  Depends on %s %s, whose schemas are in _schema/ (RLM-031)", coreRealmID, coreVersion)))
+			if dependsOnCore {
+				writeln(w, descStyle.Render(fmt.Sprintf("  Depends on %s %s, whose schemas are in _schema/ (RLM-031)", coreRealmID, coreVersion)))
+			}
 			writeln(w)
 			writeln(w, descStyle.Render("Next steps:"))
 			// Each command runs as printed: it names --dir unless dir is the default.

@@ -99,3 +99,17 @@ func TestRealmInitOfflineWritesNoDependency(t *testing.T) {
 		t.Errorf("realm.json was written: %v", err)
 	}
 }
+
+// The core Realm itself depends on no core (RLM-031 leaves it out).
+func TestRealmInitCoreRealmHasNoCoreDependency(t *testing.T) {
+	setupSchemaServer(t)
+	target := filepath.Join(t.TempDir(), "core")
+	out, err := testutil.ExecuteCommand(NewRootCmd(), "realm", "init", "--dir", target, "--id", coreRealmID, "--title", "Core")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if got := coreDeps(t, target); len(got) != 0 {
+		t.Errorf("core depends on %+v, want nothing", got)
+	}
+	testutil.AssertNotContains(t, out, "Depends on")
+}
