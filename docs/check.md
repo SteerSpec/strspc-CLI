@@ -110,7 +110,8 @@ decides, and the config must match it:
 When neither schema is cached and the network can't be reached, the check exits 2 and asks you to run `strspc schema fetch`. A
 latest copy that is there but isn't a usable schema also exits 2, without falling back to the release
 copy: run `strspc schema clear`, then `strspc schema fetch`. A
-config that passes the schema still exits 2 on an unknown `evaluator.provider`.
+config that passes the schema still exits 2 on an unknown `evaluator.provider`, and on a `fail_on`
+state that `evaluate_on` leaves out (SPCFG-013), even with `--static-only` or without an API key.
 
 Every command that uses the config validates it the same way first: `refs`, `rule show`,
 `standards`, `rule verify`, `sync`, `status`, and `realm dep upgrade` before it rewrites the pins in
