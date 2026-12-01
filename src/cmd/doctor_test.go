@@ -228,6 +228,9 @@ func TestDoctorConfigFailures(t *testing.T) {
 		{"ttl", "cache:\n  ttl: soon\n", "config.ttl", `"soon" is not a duration`},
 		{"fail_on", "fail_on: [implemnted]\n", "config.states", "invalid fail_on state"},
 		{"evaluate_on", "evaluate_on: [Q]\n", "config.states", "invalid evaluate_on state"},
+		{"fail_on not evaluated", "fail_on: [I]\nevaluate_on: [D]\n", "config.states", `fail_on state "I" is not in evaluate_on`},
+		{"fail_on with empty evaluate_on", "fail_on: [I]\nevaluate_on: []\n", "config.states", "(fail_on [I], evaluate_on []; SPCFG-013)"},
+		{"fail_on outside the default", "fail_on: [R]\n", "config.states", "(fail_on [R], evaluate_on [D P I]; SPCFG-013)"},
 		{"scope", "rules:\n  - source: ./rules\n    scope: world\n", "config.scopes", "invalid scope"},
 		{"unknown provider", "evaluator:\n  provider: gpt\n", "config.provider", "not a known provider"},
 		{"unimplemented provider", "evaluator:\n  provider: ollama\n", "config.provider", "not implemented yet"},
@@ -245,6 +248,29 @@ func TestDoctorConfigFailures(t *testing.T) {
 			}
 			if c.Remedy == "" {
 				t.Error("no remedy")
+			}
+		})
+	}
+}
+
+// The states check prints fail_on next to the evaluate_on a run uses, the
+// default (SPCFG-012) marked as such.
+func TestDoctorStatesPassMessage(t *testing.T) {
+	cases := []struct {
+		name, config, want string
+	}{
+		{"default evaluate_on", "fail_on: [I]\n", "fail_on: I; evaluate_on: D, P, I (default)"},
+		{"explicit evaluate_on", "fail_on: [P, I]\nevaluate_on: [D, P, I, R]\n", "fail_on: P, I; evaluate_on: D, P, I, R"},
+		{"no fail_on", "evaluate_on: [D]\n", "fail_on: not set; evaluate_on: D"},
+		{"empty evaluate_on", "evaluate_on: []\n", "fail_on: not set; evaluate_on: none"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fakeDoctorHost(t)
+			report, _ := runDoctorJSON(t, writeDoctorProject(t, "evaluator:\n  provider: null\n"+tc.config))
+			c := assertDoctorStatus(t, report, "config.states", "", doctorPass)
+			if c.Message != tc.want {
+				t.Errorf("message %q, want %q", c.Message, tc.want)
 			}
 		})
 	}

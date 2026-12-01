@@ -246,7 +246,21 @@ func doctorStatesCheck(cfg *strspcConfig) doctorResult {
 			return doctorOutcome(g, "states", "", doctorFail, err.Error(), "fix "+f.name+" in .strspc/config.yaml")
 		}
 	}
-	return doctorOutcome(g, "states", "", doctorPass, "fail_on: "+orNotSet(strings.Join(normalizeStateCodes(cfg.FailOn), ", ")), "")
+	failOn := normalizeStateCodes(cfg.FailOn)
+	var evaluateOn []string // nil when the key is absent, as check reads it
+	if cfg.EvaluateOn != nil {
+		evaluateOn = normalizeStateCodes(cfg.EvaluateOn)
+	}
+	if err := checkFailOnEvaluated(failOn, evaluateOn); err != nil {
+		return doctorOutcome(g, "states", "", doctorFail, err.Error(),
+			"add the state to evaluate_on, or remove it from fail_on, in .strspc/config.yaml")
+	}
+	evaluated := orNone(effectiveEvaluateOn(evaluateOn))
+	if evaluateOn == nil {
+		evaluated += " (default)"
+	}
+	return doctorOutcome(g, "states", "", doctorPass,
+		"fail_on: "+orNotSet(strings.Join(failOn, ", "))+"; evaluate_on: "+evaluated, "")
 }
 
 // doctorProviderCheck configures the provider as `strspc check` would, with a

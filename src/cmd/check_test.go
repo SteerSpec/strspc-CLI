@@ -444,6 +444,33 @@ func TestCheckConfigValidationExits2(t *testing.T) {
 			want:   []string{"evaluate_on", `"X"`, "D, A, P, I, R, T"},
 		},
 		{
+			name:   "fail_on state not evaluated",
+			config: "rules:\n  - source: ./missing-rules/\n    scope: local\nevaluator:\n  provider: null\nfail_on: [I]\nevaluate_on: [D]\n",
+			want:   []string{`fail_on state "I" is not in evaluate_on, so no violation of it can fail a run (fail_on [I], evaluate_on [D]; SPCFG-013)`},
+		},
+		{
+			name:   "fail_on with an empty evaluate_on",
+			config: "rules:\n  - source: ./missing-rules/\n    scope: local\nevaluator:\n  provider: null\nfail_on: [I]\nevaluate_on: []\n",
+			want:   []string{`fail_on state "I"`, "(fail_on [I], evaluate_on []; SPCFG-013)"},
+		},
+		{
+			name:   "fail_on state outside the default evaluate_on",
+			config: "rules:\n  - source: ./missing-rules/\n    scope: local\nevaluator:\n  provider: null\nfail_on: [R, I]\n",
+			want:   []string{`fail_on state "R"`, "(fail_on [I R], evaluate_on [D P I]; SPCFG-013)"},
+		},
+		{
+			name:   "fail_on R with the default evaluate_on",
+			config: "rules:\n  - source: ./missing-rules/\n    scope: local\nevaluator:\n  provider: null\nfail_on: [R]\n",
+			want:   []string{`fail_on state "R" is not in evaluate_on`, "(fail_on [R], evaluate_on [D P I]; SPCFG-013)"},
+		},
+		{
+			// The configuration is wrong whatever the provider: a missing
+			// API key (exit 3) must not hide it.
+			name:   "fail_on state not evaluated, provider without a key",
+			config: "rules:\n  - source: ./missing-rules/\n    scope: local\nevaluator:\n  provider: claude\nfail_on: [P]\nevaluate_on: [I]\n",
+			want:   []string{`fail_on state "P"`, "SPCFG-013"},
+		},
+		{
 			name:   "unknown evaluator provider",
 			config: "rules:\n  - source: ./missing-rules/\n    scope: local\nevaluator:\n  provider: bogus\nfail_on: [I]\n",
 			want:   []string{"evaluator.provider", "not a known provider"},
@@ -452,6 +479,7 @@ func TestCheckConfigValidationExits2(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			allowAnyConfig(t)
+			t.Setenv("ANTHROPIC_API_KEY", "")
 			dir := t.TempDir()
 			writeRawCheckConfig(t, dir, tc.config)
 
@@ -1197,9 +1225,36 @@ func TestCheckJSONFatalIncludesError(t *testing.T) {
 	}
 }
 
+// SPCFG-013: each fail_on state must be evaluated, against the default
+// evaluate_on (D, P, I; SPCFG-012) when the key is absent. These pass; the
+// refused combinations are in TestCheckConfigValidationExits2.
+func TestCheckFailOnWithinEvaluateOn(t *testing.T) {
+	cases := []struct {
+		name               string
+		failOn, evaluateOn []string
+	}{
+		{"fail_on I, default evaluate_on", []string{"I"}, nil},
+		{"fail_on R, evaluate_on lists it", []string{"R"}, []string{"D", "P", "I", "R"}},
+		{"no fail_on, evaluate_on D", nil, []string{"D"}},
+		{"no fail_on, default evaluate_on", nil, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, diff := setupCheckProject(t, "null", nil)
+			writeCheckConfig(t, dir, "./rules/", "null", tc.failOn, tc.evaluateOn)
+			stubEvalProvider(t, nil, nil)
+
+			_, err := runCheckCmd(t, dir, "--diff-file", diff)
+			assertExit(t, err, exitOK)
+		})
+	}
+}
+
+// An explicit empty evaluate_on evaluates nothing; it is not the default.
+// No fail_on: with one, SPCFG-013 refuses the empty list.
 func TestCheckExplicitEmptyEvaluateOnEvaluatesNothing(t *testing.T) {
-	dir, diff := setupCheckProject(t, "claude", []string{"I"})
-	cfg := "rules:\n  - source: ./rules/\n    scope: local\nevaluator:\n  provider: claude\nfail_on: [I]\nevaluate_on: []\n"
+	dir, diff := setupCheckProject(t, "claude", nil)
+	cfg := "rules:\n  - source: ./rules/\n    scope: local\nevaluator:\n  provider: claude\nevaluate_on: []\n"
 	if err := os.WriteFile(filepath.Join(dir, ".strspc", "config.yaml"), []byte(cfg), 0o644); err != nil {
 		t.Fatal(err)
 	}

@@ -38,8 +38,8 @@ refs:
 | `evaluator.endpoint` | Provider endpoint, subject to [endpoint safety](check.md#safety-and-configuration-checks) |
 | `evaluator.model`, `evaluator.effort` | Model and reasoning effort passed to the provider |
 | `cache.ttl` | How long evaluations and `@latest` lookups stay valid |
-| `evaluate_on` | Rule states sent to the evaluator; other states are skipped |
-| `fail_on` | Rule states whose violations fail the check; other violations are warnings |
+| `evaluate_on` | Rule states sent to the evaluator; other states are skipped. Absent, it is D, P and I (SPCFG-012); an empty list evaluates nothing |
+| `fail_on` | Rule states whose violations fail the check; other violations are warnings. Each must be in `evaluate_on`, since only an evaluated rule can be violated (SPCFG-013): otherwise `strspc check` exits 2, as do `rule verify`, `refs` and `standards`, and `strspc doctor` fails `config.states` |
 | `refs.coverage` | Coverage sets for `strspc refs`: every rule of `entities`, in `states` (D, P and I by default), must be cited by a file that `files` matches. See [coverage sets](validate.md#check-that-every-rule-is-cited) |
 
 > [!TIP]
