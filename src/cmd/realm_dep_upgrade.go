@@ -67,13 +67,13 @@ func getGitHubAPI(ctx context.Context, client *http.Client, path, accept, token 
 func githubAPIRequest(ctx context.Context, client *http.Client, method, path, accept, token string, body io.Reader) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(githubAPIBase, "/")+path, body)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("building the GitHub request: %w", err)
 	}
 	if body != http.NoBody {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	if err := checkHTTPS(req.URL); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("refusing the GitHub request: %w", err)
 	}
 	req.Header.Set("Accept", accept)
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")

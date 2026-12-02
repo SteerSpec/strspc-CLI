@@ -312,7 +312,7 @@ func deriveGate(ctx context.Context, dir string, branchExists func(string) (bool
 		{"require-evaluator", []string{reusableCheck}},
 	} {
 		if err := callerConflicts(callers, in.name, in.reusables...); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("reading the callers: %w", err)
 		}
 	}
 	plan := &gatePlan{rulesPath: ciDefaultRulesDir}
@@ -340,7 +340,7 @@ func deriveGate(ctx context.Context, dir string, branchExists func(string) (bool
 	core, why := "false", "not the core realm"
 	id, err := realmID(ctx, dir, plan.rulesPath)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("deciding STRSPC_CORE: %w", err)
 	}
 	if id == coreRealmID {
 		core, why = "true", "realm.json is the core realm"
@@ -378,7 +378,7 @@ func deriveGate(ctx context.Context, dir string, branchExists func(string) (bool
 
 	cli, cliWhy, err := callerCLIVersion(callers)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("deciding STRSPC_CLI_VERSION: %w", err)
 	}
 	if cli == "" {
 		keep("STRSPC_CLI_VERSION", true, cliWhy+": kept as set")
@@ -412,12 +412,12 @@ func deriveGate(ctx context.Context, dir string, branchExists func(string) (bool
 	suggest := ""
 	hasDevelop, err := branchExists("develop")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("looking for develop: %w", err)
 	}
 	if hasDevelop {
 		hasMain, err := branchExists("main")
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("looking for main: %w", err)
 		}
 		if hasMain {
 			suggest = "develop"
@@ -531,7 +531,7 @@ func (a *gateAPI) do(method, path string, body any) (*http.Response, error) {
 	if body != nil {
 		data, err := json.Marshal(body)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("encoding the request: %w", err)
 		}
 		r = bytes.NewReader(data)
 	}
@@ -851,14 +851,14 @@ func gateContradictions(api *gateAPI, plan *gatePlan, have map[string]string) ([
 	if b := have["STRSPC_RELEASE_BRANCH"]; b != "" {
 		ok, err := api.branchExists(b)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("checking STRSPC_RELEASE_BRANCH: %w", err)
 		}
 		if !ok {
 			out = append(out, fmt.Sprintf("STRSPC_RELEASE_BRANCH names %s, which isn't a branch of the repository: a writer could create it and skip the lifecycle diff", printableText(b)))
 		} else {
 			covered, err := api.branchRequiresPR(b)
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("checking STRSPC_RELEASE_BRANCH: %w", err)
 			}
 			if !covered {
 				out = append(out, fmt.Sprintf("STRSPC_RELEASE_BRANCH names %s, which no pull_request rule covers: a writer could push to it and skip the lifecycle diff", printableText(b)))
@@ -897,14 +897,14 @@ func checkGate(w io.Writer, api *gateAPI, repo string, plan *gatePlan, have map[
 func checkReleaseBranch(api *gateAPI, branch string) error {
 	ok, err := api.branchExists(branch)
 	if err != nil {
-		return err
+		return fmt.Errorf("checking the release branch: %w", err)
 	}
 	if !ok {
 		return fmt.Errorf("%s isn't a branch of %s/%s", printableText(branch), api.owner, api.repo)
 	}
 	covered, err := api.branchRequiresPR(branch)
 	if err != nil {
-		return err
+		return fmt.Errorf("checking the release branch: %w", err)
 	}
 	if !covered {
 		return fmt.Errorf("no pull_request rule covers %s, so a writer could push to it and skip the lifecycle diff: add it to a ruleset that requires pull requests first", printableText(branch))
