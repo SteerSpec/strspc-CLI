@@ -50,6 +50,9 @@ type schemaValidator struct {
 	parsed    map[string]*entity.File      // from validated bytes, by absolute path
 	trees     map[realmName][]realmCopy
 	governing map[string]*entity.RealmFile // each manifest that chose a schema, as first used for that
+	// fetchOpts go to every schema fetcher, after the realm's: sources
+	// --local passes a client that makes no request.
+	fetchOpts []schema.Option
 }
 
 func newSchemaValidator(ctx context.Context) *schemaValidator {
@@ -147,7 +150,7 @@ func (v *schemaValidator) compile(dir, schemaPath string) (*jsonschema.Schema, s
 	if c, ok := v.compiled[key]; ok {
 		return c, label, nil
 	}
-	fetcher := newValidationSchemaFetcher(opts...)
+	fetcher := newValidationSchemaFetcher(append(slices.Clone(opts), v.fetchOpts...)...)
 	if fetcher == nil {
 		return nil, label, fmt.Errorf("%w: no schema fetcher", errSchemaUnavailable)
 	}

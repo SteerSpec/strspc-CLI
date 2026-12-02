@@ -21,6 +21,7 @@ import (
 	"github.com/SteerSpec/strspc-manager/src/entity"
 	"github.com/SteerSpec/strspc-manager/src/realmresolve"
 	"github.com/SteerSpec/strspc-manager/src/result"
+	"github.com/SteerSpec/strspc-manager/src/schema"
 )
 
 // The kinds of path strspc sources --local lists.
@@ -92,8 +93,8 @@ followed by a NUL byte.
 It fails, printing nothing, when the resolution fails or is ambiguous: a source
 that doesn't exist, a path that leaves the root, a link out of it, a manifest
 with duplicate keys or keys that only match a field case-insensitively. The
-config isn't validated against its schema here, since that needs the network:
-strspc check does it.
+config and each manifest are validated against their schemas when those are
+cached (no request is made); without them, strspc check validates.
 
 --for check (the default) or refs: both read the same paths today.
 --from resolves against another tree, such as a checkout of a pull request's
@@ -195,8 +196,10 @@ var evalCacheFiles = []string{"cache", evalCacheName, evalCacheName + ".recover.
 
 // sourceLister collects the paths of one listing.
 type sourceLister struct {
-	root  string // absolute, links resolved
-	given string // absolute, as given: a link above the root stays
+	// validator checks each manifest read against its schema, offline.
+	validator *schemaValidator
+	root      string // absolute, links resolved
+	given     string // absolute, as given: a link above the root stays
 
 	paths []sourcePath
 	seen  map[string]bool
@@ -395,6 +398,9 @@ func (l *sourceLister) addManifest(dir string, rf *entity.RealmFile, origin stri
 		return "", fmt.Errorf("reading %s: %w", printableText(path), err)
 	}
 	shown, _ := l.rel(path)
+	if err := l.validate(path, data); err != nil {
+		return "", err
+	}
 	if err := checkJSONKeys(data); err != nil {
 		return "", fmt.Errorf("%s: %w", printableText(shown), err)
 	}
@@ -448,9 +454,26 @@ func (l *sourceLister) addProbe(path, origin string) error {
 	if err != nil {
 		return fmt.Errorf("reading %s: %w", printableText(path), err)
 	}
+	if err := l.validate(path, data); err != nil {
+		return err
+	}
 	if err := checkJSONKeys(data); err != nil {
 		shown, _ := l.rel(path)
 		return fmt.Errorf("%s: %w", printableText(shown), err)
+	}
+	return nil
+}
+
+// validate checks data, the manifest at path, against its schema when the
+// schema is at hand without the network (SEC-006): a manifest it refuses is
+// refused here, as check refuses it.
+func (l *sourceLister) validate(path string, data []byte) error {
+	if l.validator == nil {
+		return nil
+	}
+	if err := l.validator.validateRealmManifest(path, data); err != nil && !errors.Is(err, errSchemaUnavailable) {
+		shown, _ := l.rel(path)
+		return fmt.Errorf("validating %s: %w", printableText(shown), err)
 	}
 	return nil
 }
@@ -526,7 +549,8 @@ func localSourcePaths(ctx context.Context, root string) ([]sourcePath, error) {
 	if abs, err = filepath.EvalSymlinks(abs); err != nil {
 		return nil, fmt.Errorf("resolving %s: %w", printableText(root), err)
 	}
-	l := &sourceLister{root: abs, given: given, seen: map[string]bool{}}
+	l := &sourceLister{root: abs, given: given, seen: map[string]bool{}, validator: newSchemaValidator(ctx)}
+	l.validator.fetchOpts = []schema.Option{schema.WithClient(offlineHTTPClient())}
 
 	// The config, read and parsed as check reads it. Its schema needs the
 	// network; check validates it.
@@ -537,6 +561,14 @@ func localSourcePaths(ctx context.Context, root string) ([]sourcePath, error) {
 	}
 	if err := l.add(configPath, sourceKindConfig, "", true); err != nil {
 		return nil, err
+	}
+	// SEC-004/SEC-006: validated against its schema when one is at hand
+	// without the network (the cache), as check validates it; a config the
+	// schema refuses is refused here too.
+	cacheDir, _ := schemaCacheDir()
+	if err := validateConfig(ctx, newConfigSchemaFetcher(abs, schema.WithClient(offlineHTTPClient())), cacheDir, raw); err != nil &&
+		!errors.Is(err, errConfigSchemaUnavailable) {
+		return nil, fmt.Errorf("validating the config: %w", err)
 	}
 	cfg, err := parseStrspcConfig(raw)
 	if err != nil {

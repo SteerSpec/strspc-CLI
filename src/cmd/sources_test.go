@@ -786,3 +786,34 @@ func TestResolveLinkTarget(t *testing.T) {
 		}
 	}
 }
+
+// SEC-006: a manifest or config its schema refuses is refused, as check
+// refuses it, when the schema is at hand without the network.
+func TestSourcesLocalValidatesAgainstSchemas(t *testing.T) {
+	for name, setup := range map[string]func(t *testing.T, dir string){
+		"dependency manifest": func(t *testing.T, dir string) {
+			writeText(t, filepath.Join(dir, "lib", "realm.json"), `{"realm": {"id": "dev.lib", "title": "t", "version": "1.0.0"}, "dependencies": [{"realm_id": "dev.base", "version": "1.0.0", "source": "../base/"}]}`)
+		},
+		"sub-realm manifest": func(t *testing.T, dir string) {
+			writeText(t, filepath.Join(dir, "rules", "web", "realm.json"), `{"realm": {"id": "dev.app.web", "title": "t", "version": "1.0.0"}}`)
+		},
+		"parent manifest": func(t *testing.T, dir string) {
+			writeText(t, filepath.Join(dir, "realm.json"), `{"realm": {"id": "dev.top"}}`)
+		},
+		"config": func(t *testing.T, dir string) {
+			writeRawCheckConfig(t, dir, "rules:\n  - source: ./rules/\n    scope: sideways\n")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := setupSourcesProject(t)
+			setup(t, dir)
+			_, out, err := runSources(t, "--from", dir)
+			if err == nil || out != "" {
+				t.Fatalf("accepted: %v\n%s", err, out)
+			}
+			if !strings.Contains(err.Error(), "validating") {
+				t.Errorf("err = %v", err)
+			}
+		})
+	}
+}
