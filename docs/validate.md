@@ -32,7 +32,7 @@ parent's.
 the checks that need the Realm, as `realm validate` does: a `standard` note resolves against the
 standards declared around it (RL031), and the rules of a Standard Realm, or of a code Realm, meet the
 rules of their kind (RL033 to RL041, RL045, RL047). A Standard Realm rule that declares `overrides` is
-RL047 (STDRLM-022). Each sub-realm is judged by its own manifest. A single
+RL047 (STDRLM-022), unless it is Abandoned, Retired or Terminated. Each sub-realm is judged by its own manifest. A single
 file gets only its own findings, and `--cross-ref` only those of the files directly in the directory. A
 directory without a `realm.json` isn't a Realm root and gets none of these checks.
 
