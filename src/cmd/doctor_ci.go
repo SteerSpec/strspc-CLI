@@ -217,7 +217,7 @@ func doctorCIPathChecks(env *doctorEnv, wfs []*ciWorkflow) []doctorResult {
 
 // doctorCISecretCheck checks that a check workflow passes the API key secret
 // of the provider .strspc/config.yaml sets. Without it the job runs
-// structural checks only.
+// structural checks only, which ci init --gated writes on purpose.
 func doctorCISecretChecks(wfs []*ciWorkflow, project *doctorProject) []doctorResult {
 	const g = "ci"
 	if project == nil || project.cfg == nil {
@@ -238,6 +238,13 @@ func doctorCISecretChecks(wfs []*ciWorkflow, project *doctorProject) []doctorRes
 	return ciFindings("secret", wfs, "each check workflow passes "+p.keyEnv, func(wf *ciWorkflow) (string, string, string) {
 		if wf.Reusable != reusableCheck || slices.Contains(wf.Secrets, p.keyEnv) {
 			return "", "", ""
+		}
+		// ci init --gated leaves the key to the organization's
+		// strspc-required gate; --force without --gated would put it back
+		// and evaluate each change twice.
+		if wf.Gated && !slices.ContainsFunc(wf.Secrets, func(s string) bool { return s != "STRSPC_GITHUB_TOKEN" }) {
+			return doctorInfo, "passes no API key (ci init --gated): the strspc-required gate evaluates each pull request, so this job runs structural checks only",
+				"strspc ci gate --check confirms the gate's variables"
 		}
 		passes := "no API key"
 		if len(wf.Secrets) > 0 {
