@@ -765,3 +765,27 @@ func writeGateRealm(t *testing.T, dir string) {
 		t.Fatal(err)
 	}
 }
+
+// A schema error can quote the manifest. ci gate never writes it itself: it
+// is returned, and Execute prints it through printableDiagnostic, so no raw
+// control character reaches the terminal.
+func TestCIGateManifestErrorIsPrintable(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "rules"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest := `{"$schema": "./_schema/realm.v1.schema.json", "realm": {"id": "dev.x", "title": "T", "version": "\u001b[31m1.0"}}`
+	if err := os.WriteFile(filepath.Join(dir, "rules", "realm.json"), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := testutil.ExecuteCommand(NewRootCmd(), "ci", "gate", dir, "--repo", "acme/specs")
+	if err == nil {
+		t.Fatal("an invalid manifest was accepted")
+	}
+	if strings.ContainsRune(out, '\x1b') {
+		t.Errorf("raw ESC on stdout: %q", out)
+	}
+	if shown := printableDiagnostic("Error: " + err.Error()); strings.ContainsRune(shown, '\x1b') {
+		t.Errorf("raw ESC in the printed error: %q", shown)
+	}
+}
