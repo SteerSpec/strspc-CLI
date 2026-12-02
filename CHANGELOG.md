@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.51.0](https://github.com/SteerSpec/strspc-CLI/compare/v1.50.0...v1.51.0) (2026-12-02)
+
+
+### Features
+
+* **ci:** ci gate prints, checks or sets the trusted strspc gate's variables ([#455](https://github.com/SteerSpec/strspc-CLI/issues/455)) ([4d9cc8e](https://github.com/SteerSpec/strspc-CLI/commit/4d9cc8ec03defce6d87d23840a379b99bdb963f9))
+* **entity:** entity rehash --check reports stale hashes without writing ([#454](https://github.com/SteerSpec/strspc-CLI/issues/454)) ([d17f44b](https://github.com/SteerSpec/strspc-CLI/commit/d17f44b7bcc6912b8e5c01466956608d90392f4d))
+* **sources:** sources --local lists the local paths check and refs read ([#456](https://github.com/SteerSpec/strspc-CLI/issues/456)) ([3103e1b](https://github.com/SteerSpec/strspc-CLI/commit/3103e1b9f14ee90e4da79049588688e22807de3b))
+
+
+### Bug Fixes
+
+* **deps:** strspc-manager v1.65.1, lint reports wrong hashes on contained Entities ([#458](https://github.com/SteerSpec/strspc-CLI/issues/458)) ([68e9d50](https://github.com/SteerSpec/strspc-CLI/commit/68e9d5045bed1322af4c6bf19c224393cc14bd8d))
+* **sources:** validate only the dependencies check reads ([#457](https://github.com/SteerSpec/strspc-CLI/issues/457)) ([7362de6](https://github.com/SteerSpec/strspc-CLI/commit/7362de635fb09a9cd481fa5055d2f970e4441b65))
+
 ## [1.50.0](https://github.com/SteerSpec/strspc-CLI/compare/v1.49.0...v1.50.0) (2026-12-02)
 
 
