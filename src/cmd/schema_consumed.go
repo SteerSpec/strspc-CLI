@@ -132,20 +132,21 @@ func (r *checkRun) walkDependencies(queue []depRealm, visit func(d depRealm, wal
 			continue
 		}
 		var needed []entity.RealmDep
+		for _, decl := range d.realm.Realm.Dependencies {
+			if refersTo(d.realm.Entities, decl.RealmID) {
+				needed = append(needed, decl)
+			}
+		}
 		if r.offline {
-			// The offline resolution can't fetch a remote dependency; one
-			// check couldn't fetch either is refused here, not passed on.
-			for _, decl := range d.realm.Realm.Dependencies {
+			// The offline resolution can't fetch a remote dependency; a
+			// needed one check couldn't fetch either is refused here, not
+			// passed on. One no note names is left alone, as check leaves it.
+			for _, decl := range needed {
 				if !isLocalSource(decl.Source) {
 					if err := checkRemoteSource(decl.Source); err != nil {
 						return withExitCode(exitConfig, fmt.Errorf("dependency %s of %s: %w", printableText(decl.RealmID), printableText(d.realm.Realm.Realm.ID), err))
 					}
 				}
-			}
-		}
-		for _, decl := range d.realm.Realm.Dependencies {
-			if refersTo(d.realm.Entities, decl.RealmID) {
-				needed = append(needed, decl)
 			}
 		}
 		if len(needed) == 0 {

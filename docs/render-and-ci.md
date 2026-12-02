@@ -207,10 +207,18 @@ strspc sources --local --from ../base         # resolve against another tree, su
 ```
 
 - Each entry has a `path` (relative to the root, absolute outside it), a `kind` (`config`, `cache`,
-  `rule_source`, `realm_manifest`, `sub_realm`, `dependency`, `parent_manifest`, `link`,
-  `link_target`, `remote`), the `origin` that declared it, and whether it `exists`. A directory
-  entry covers everything under it.
-- It lists `.strspc/config.yaml`, `.strspc/cache` (check reads cached github:// sources from it), each
+  `rule_source`, `realm_manifest`, `sub_realm`, `dependency`, `dependency_manifest`,
+  `parent_manifest`, `link`, `link_target`, `remote`), the `origin` that declared it, and whether it
+  `exists`. A directory entry covers everything under it.
+- An entry with `exists: false` is a path `check` looks for and reads when it is there: a gate that
+  restores the listed paths from the base deletes the pull request's copy of it.
+- `dependency_manifest` is the `realm.json` of a local dependency, at any depth, that `check` reads
+  before resolving to vet the dependency sources it declares, whether or not anything inherits from
+  that dependency. Only the manifest is listed, not the dependency's directory, and it is listed with
+  `exists: false` when absent.
+- It lists `.strspc/config.yaml`, `.strspc/cache` (check reads cached github:// sources from it),
+  `.strspc/cache.db` and the files its store makes next to it (for `check` only: the evaluation
+  cache), each
   local rule source, the manifests of its realms and sub-realms, their local dependencies, the
   dependencies an `inherits` or `extends` note reaches, and the parent `realm.json` looked for above
   each realm, even when absent. `github://` sources and dependencies are listed as `remote`, never
