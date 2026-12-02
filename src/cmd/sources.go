@@ -442,9 +442,12 @@ func checkRemoteSource(source string) error {
 	return nil
 }
 
-// addManifest lists dir/realm.json, after checking its keys, and its remote
-// dependencies.
-func (l *sourceLister) addManifest(dir string, rf *entity.RealmFile, origin string) (string, error) {
+// addManifest lists dir/realm.json, after checking its keys, and, with deps,
+// its remote dependencies. check resolves every dependency of a source realm
+// and of its sub-realms (resolveRealmDeps), so theirs are listed; of a
+// dependency's manifest it reads only those an inherits or extends note
+// names (walkDependencies), which the dependency walk lists itself.
+func (l *sourceLister) addManifest(dir string, rf *entity.RealmFile, origin string, deps bool) (string, error) {
 	path := filepath.Join(dir, "realm.json")
 	if err := l.add(path, sourceKindManifest, origin, true); err != nil {
 		return "", err
@@ -460,7 +463,7 @@ func (l *sourceLister) addManifest(dir string, rf *entity.RealmFile, origin stri
 	if err := checkJSONKeys(data); err != nil {
 		return "", fmt.Errorf("%s: %w", printableText(shown), err)
 	}
-	if rf != nil {
+	if rf != nil && deps {
 		for _, dep := range rf.Dependencies {
 			if !isLocalSource(dep.Source) {
 				if err := l.addRemote(dep.Source, shown); err != nil {
@@ -687,7 +690,7 @@ func localSourcePaths(ctx context.Context, root, forOp string) ([]sourcePath, er
 	declaredBy := map[string]string{}
 	for _, source := range sortedKeys(r.realmTrees) {
 		t := r.realmTrees[source]
-		manifest, err := l.addManifest(t.dir, t.manifest, configShown)
+		manifest, err := l.addManifest(t.dir, t.manifest, configShown, true)
 		if err != nil {
 			return nil, err
 		}
@@ -703,7 +706,7 @@ func localSourcePaths(ctx context.Context, root, forOp string) ([]sourcePath, er
 			if err := l.add(sub.Dir, sourceKindSubRealm, manifest, true); err != nil {
 				return nil, err
 			}
-			subManifest, err := l.addManifest(sub.Dir, sub.Realm, manifest)
+			subManifest, err := l.addManifest(sub.Dir, sub.Realm, manifest, true)
 			if err != nil {
 				return nil, err
 			}
@@ -780,7 +783,7 @@ func (l *sourceLister) addDependency(d *realmresolve.ResolvedRealm, origin strin
 		return err
 	}
 	shown, _ := l.rel(d.Dir)
-	manifest, err := l.addManifest(d.Dir, d.Realm, shown)
+	manifest, err := l.addManifest(d.Dir, d.Realm, shown, false)
 	if err != nil {
 		return err
 	}
@@ -809,7 +812,7 @@ func (l *sourceLister) addSubRealms(dir string, rf *entity.RealmFile, origin str
 		if err != nil {
 			return fmt.Errorf("sub-realm %s of %s: %w", printableText(name), printableText(origin), err)
 		}
-		subManifest, err := l.addManifest(subDir, srf, origin)
+		subManifest, err := l.addManifest(subDir, srf, origin, false)
 		if err != nil {
 			return err
 		}

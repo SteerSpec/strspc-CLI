@@ -1011,3 +1011,32 @@ func TestOfflineResolutionRefusesBadRemotes(t *testing.T) {
 		t.Errorf("a valid remote: %v", err)
 	}
 }
+
+// A dependency's dependency that no inherits or extends note names isn't read
+// by check: a malformed or unsupported one is neither refused nor listed.
+func TestSourcesLocalUnusedDependencyOfDependency(t *testing.T) {
+	dir := setupSourcesProject(t)
+	writeRealmManifest(t, filepath.Join(dir, "lib"), "dev.lib",
+		`{"realm_id": "dev.base", "version": "1.0.0", "source": "../base/"}`,
+		`{"realm_id": "dev.unused", "version": "1.0.0", "source": "https://example.com/unused"}`,
+		`{"realm_id": "dev.idle", "version": "1.0.0", "source": "github://acme/idle@v1.0.0/rules"}`)
+	got, _, err := runSources(t, "--from", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range got.Paths {
+		if strings.Contains(p.Path, "example.com") || strings.Contains(p.Path, "acme/idle") {
+			t.Errorf("listed a dependency check doesn't read: %+v", p)
+		}
+	}
+	// check accepts the same tree.
+	if out, err := runCheckCmd(t, dir, "--static-only", "--no-cache"); err != nil {
+		t.Errorf("check refuses it: %v\n%s", err, out)
+	}
+	// Named by an inherits, the bad one is refused, as check refuses it.
+	writeInheritEntity(t, filepath.Join(dir, "lib"), "LUSE", "dev.unused:X", inheritRule{id: "LUSE-001", state: "P"})
+	writeInheritEntity(t, filepath.Join(dir, "rules"), "AUSE", "dev.lib:LUSE", inheritRule{id: "AUSE-001", state: "P"})
+	if _, out, err := runSources(t, "--from", dir); err == nil || out != "" {
+		t.Errorf("a needed bad dependency was accepted: %v\n%s", err, out)
+	}
+}
