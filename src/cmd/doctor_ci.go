@@ -89,7 +89,9 @@ func doctorCIWorkflowCheck(env *doctorEnv, wfs []*ciWorkflow) doctorResult {
 	var other *ciWorkflow
 	for _, wf := range wfs {
 		if wf.Reusable == want {
-			return doctorOutcome(g, "workflow", "", doctorPass, fmt.Sprintf("%s calls %s, for a %s repository", wf.Path, want, kind), "")
+			// Offline: the trusted gate's variables are read only by
+			// strspc ci gate --check, which this points to.
+			return doctorOutcome(g, "workflow", "", doctorPass, fmt.Sprintf("%s calls %s, for a %s repository; strspc ci gate --check compares the trusted gate's variables with it", wf.Path, want, kind), "")
 		}
 		if wf.Reusable == reusableLint || wf.Reusable == reusableCheck {
 			other = wf
@@ -189,6 +191,9 @@ func doctorCINoticeChecks(wfs []*ciWorkflow) []doctorResult {
 	return ciFindings("notice", wfs, "each workflow that gates pull requests says that they control it", func(wf *ciWorkflow) (string, string, string) {
 		if wf.Reusable == reusableDepsBump || wf.Notice {
 			return "", "", ""
+		}
+		if wf.OldNotice {
+			return doctorWarn, "has an earlier notice, which doesn't name the trusted gate, strspc-required.yml (#434)", ciUpdateRemedy
 		}
 		return doctorWarn, "has no notice that the pull request it gates can change or delete it (#416)", ciUpdateRemedy
 	})

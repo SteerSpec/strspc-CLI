@@ -72,6 +72,7 @@ full data model.
 | `strspc init` | Bootstrap `.strspc/config.yaml` and `.strspc/.gitignore` in a project |
 | `strspc ci init` | Write the GitHub Actions workflow (and config) that runs SteerSpec in CI |
 | `strspc ci update` | Rewrite the workflows `ci init` wrote from the current templates, keeping their inputs |
+| `strspc ci gate` | Print, check or set the repository variables of the trusted strspc gate (`strspc-required.yml`) |
 | `strspc lint` | Validate entity files against schema and rule constraints |
 | `strspc diff` | Validate rule lifecycle transitions between a git ref and the working tree |
 | `strspc check` | Evaluate a code diff against the rules in `.strspc/config.yaml` |
@@ -83,6 +84,7 @@ full data model.
 | `strspc explain` | Explain a diagnostic code, or list all of them with `--list` |
 | `strspc skill` | Print the embedded agent skill for using strspc, or write it to `.claude/skills/strspc/SKILL.md` with `--install` |
 | `strspc sync` | Resolve and cache the rule sources in `.strspc/config.yaml` |
+| `strspc sources --local` | List the local paths `check` and `refs` read to find their rules, without fetching |
 | `strspc schema` | Show, fetch, update or clear the [schema cache](reference.md#schema-cache) |
 | `strspc render` | Convert entity JSON files to Markdown or normalized JSON |
 | `strspc realm init` | Scaffold a new Realm directory |
@@ -107,7 +109,7 @@ full data model.
 | `strspc note add` | Attach a typed note to a rule |
 | `strspc note update` | Revise a note in place; notes are never removed |
 | `strspc entity add` | Add a sub-entity under an existing entity |
-| `strspc entity rehash` | Recompute null or stale `rule_set.hash` values |
+| `strspc entity rehash` | Recompute null or stale `rule_set.hash` values; `--check` only reports them |
 | `strspc entity standards add\|update\|remove\|list` | Declare the external standards an entity cites |
 | `strspc completion` | Generate a shell completion script (bash, fish, powershell, zsh) |
 | `strspc version` | Show version, commit, build info, licence and site |

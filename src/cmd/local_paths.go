@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -43,6 +44,14 @@ func checkLocalSources(cwd string, entries []ruleresolve.SourceEntry) error {
 // refuses, before the realm resolver opens any of them. seen holds the
 // directories already walked.
 func checkDependencySources(dir string, rf *entity.RealmFile, seen *dirSet) error {
+	return walkDependencySources(dir, rf, seen, nil)
+}
+
+// walkDependencySources is checkDependencySources, calling probe, when not
+// nil, with the path of each realm.json the walk looks for (loadRealmIfAny)
+// and the realm.json naming it, before the walk reads it. strspc sources
+// --local lists those paths through here.
+func walkDependencySources(dir string, rf *entity.RealmFile, seen *dirSet, probe func(manifest, origin string)) error {
 	type declarer struct {
 		dir  string
 		deps []entity.RealmDep
@@ -64,6 +73,9 @@ func checkDependencySources(dir string, rf *entity.RealmFile, seen *dirSet) erro
 			subDir, err := projectPath(d, sub)
 			if err != nil {
 				return fmt.Errorf("sub-realm of %s: %w", r.Realm.ID, err)
+			}
+			if probe != nil {
+				probe(filepath.Join(subDir, "realm.json"), filepath.Join(d, "realm.json"))
 			}
 			srf, err := loadRealmIfAny(subDir)
 			if err != nil {
@@ -90,9 +102,12 @@ func checkDependencySources(dir string, rf *entity.RealmFile, seen *dirSet) erro
 				p, err = projectPath(d.dir, dep.Source)
 			}
 			if err == nil {
+				if probe != nil {
+					probe(filepath.Join(p, "realm.json"), filepath.Join(d.dir, "realm.json"))
+				}
 				var drf *entity.RealmFile
 				if drf, err = loadRealmIfAny(p); err == nil && drf != nil {
-					err = checkDependencySources(p, drf, seen)
+					err = walkDependencySources(p, drf, seen, probe)
 				}
 			}
 			if err != nil {

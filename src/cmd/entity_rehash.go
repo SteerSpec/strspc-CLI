@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 
 	"github.com/spf13/cobra"
@@ -33,6 +34,26 @@ type rehashResult struct {
 	Links []string `json:"links"`
 }
 
+// staleHash is one rule_set.hash that rehash would rewrite: null, or not the
+// hash computed for its Entity.
+type staleHash struct {
+	Path string `json:"path"`
+	// Entity is the Entity's EUID, or for a contained Entity the EUIDs from
+	// the file's Entity down to it, joined by " > ", such as RST > RSTVRS, as
+	// strspc-manager names a contained Entity.
+	Entity   string  `json:"entity"`
+	Stored   *string `json:"stored"`
+	Computed string  `json:"computed"`
+}
+
+// rehashCheckResult is the JSON output of `strspc entity rehash --check`.
+type rehashCheckResult struct {
+	Stale   []staleHash `json:"stale"`
+	Current int         `json:"current"`
+	Skipped []string    `json:"skipped"`
+	Links   []string    `json:"links"`
+}
+
 // notEntityError reports a JSON file that parsed but carries no valid entity.id.
 // entity.Parse only unmarshals, so an unrelated file such as metadata.json would
 // otherwise be rewritten as an empty entity.
@@ -49,53 +70,62 @@ func (e *notEntityError) Unwrap() error { return e.err }
 
 // rehashEntity compares the stored rule_set.hash with the blake3 hash of the
 // file's raw bytes (what lint RL011 verifies), and each sub-entity's hash with
-// the hash of its own JSON (what entityops stamps on sub-entity operations).
-// When any differ, or are null, it refreshes timestamp and hash via
-// entityops.UpdateMeta and rewrites the file. Fresh files are left untouched.
-func rehashEntity(v *schemaValidator, path string, data []byte, ef *entity.File) (*rehashChange, error) {
+// the hash of its own JSON (what entityops stamps on sub-entity operations),
+// and returns the hashes that are null or differ. When write is set and any
+// do, it refreshes timestamp and hash via entityops.UpdateMeta and rewrites
+// the file. Fresh files, and every file when write is unset, are left
+// untouched.
+func rehashEntity(v *schemaValidator, path string, data []byte, ef *entity.File, write bool) (*rehashChange, []staleHash, error) {
 	if err := entityops.ValidateEUID(ef.Entity.ID); err != nil {
-		return nil, &notEntityError{path: path, err: err}
+		return nil, nil, &notEntityError{path: path, err: err}
 	}
-	// SEC-004: the file is checked against its schema before it is changed.
+	// SEC-004: the file is checked against its schema before it is read
+	// further or changed.
 	if err := v.validateEntityFile(path, data); err != nil {
-		return nil, fmt.Errorf("validating before rehashing: %w", err)
-	}
-	subsChanged, err := rehashSubEntities(ef)
-	if err != nil {
-		return nil, fmt.Errorf("rehashing sub-entities of %s: %w", path, err)
+		return nil, nil, fmt.Errorf("validating before rehashing: %w", err)
 	}
 	computed, err := entity.ComputeHash(data)
 	if err != nil {
-		return nil, fmt.Errorf("computing hash for %s: %w", path, err)
+		return nil, nil, fmt.Errorf("computing hash for %s: %w", path, err)
 	}
-	if !subsChanged && ef.RuleSet.Hash != nil && *ef.RuleSet.Hash == computed {
-		return nil, nil
+	var stale []staleHash
+	if ef.RuleSet.Hash == nil || *ef.RuleSet.Hash != computed {
+		stale = append(stale, staleHash{Path: path, Entity: ef.Entity.ID, Stored: ef.RuleSet.Hash, Computed: computed})
+	}
+	if _, err := rehashSubEntities(ef, path, ef.Entity.ID, write, &stale); err != nil {
+		return nil, nil, fmt.Errorf("rehashing sub-entities of %s: %w", path, err)
+	}
+	if len(stale) == 0 || !write {
+		return nil, stale, nil
 	}
 
 	change := &rehashChange{Entity: ef.Entity.ID, Path: path, OldHash: ef.RuleSet.Hash}
 	if err := entityops.UpdateMeta(ef); err != nil {
-		return nil, fmt.Errorf("updating metadata for %s: %w", path, err)
+		return nil, nil, fmt.Errorf("updating metadata for %s: %w", path, err)
 	}
 	if err := v.ctx.Err(); err != nil {
-		return nil, fmt.Errorf("interrupted before writing %s: %w", path, err)
+		return nil, nil, fmt.Errorf("interrupted before writing %s: %w", path, err)
 	}
 	if err := replaceEntityFile(path, ef); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	change.NewHash = *ef.RuleSet.Hash
-	return change, nil
+	return change, stale, nil
 }
 
-// rehashSubEntities refreshes the hash of every sub-entity (recursively) whose
-// stored hash is null or stale. It reports whether anything changed.
-func rehashSubEntities(ef *entity.File) (bool, error) {
+// rehashSubEntities appends to stale every sub-entity of ef (recursively)
+// whose stored hash is null or stale, each named by its EUID path below
+// entityPath, the path of ef. With write set, it refreshes the hash of each
+// such sub-entity, and of each one holding such a sub-entity at any depth. It
+// reports whether any sub-entity, at any depth, is stale.
+//
+// Each sub-entity's hash is computed before its own sub-entities are
+// rewritten, so the comparison is with the file as it was read.
+func rehashSubEntities(ef *entity.File, path, entityPath string, write bool, stale *[]staleHash) (bool, error) {
 	changed := false
 	for i := range ef.SubEntities {
 		sub := &ef.SubEntities[i]
-		nestedChanged, err := rehashSubEntities(sub)
-		if err != nil {
-			return false, err
-		}
+		subPath := entityPath + " > " + sub.Entity.ID
 		data, err := json.Marshal(sub)
 		if err != nil {
 			return false, fmt.Errorf("marshaling %s: %w", sub.Entity.ID, err)
@@ -104,13 +134,24 @@ func rehashSubEntities(ef *entity.File) (bool, error) {
 		if err != nil {
 			return false, fmt.Errorf("computing hash for %s: %w", sub.Entity.ID, err)
 		}
-		if !nestedChanged && sub.RuleSet.Hash != nil && *sub.RuleSet.Hash == computed {
+		isStale := sub.RuleSet.Hash == nil || *sub.RuleSet.Hash != computed
+		if isStale {
+			*stale = append(*stale, staleHash{Path: path, Entity: subPath, Stored: sub.RuleSet.Hash, Computed: computed})
+		}
+		nestedChanged, err := rehashSubEntities(sub, path, subPath, write, stale)
+		if err != nil {
+			return false, err
+		}
+		if !nestedChanged && !isStale {
+			continue
+		}
+		changed = true
+		if !write {
 			continue
 		}
 		if err := entityops.UpdateMeta(sub); err != nil {
 			return false, fmt.Errorf("updating metadata for %s: %w", sub.Entity.ID, err)
 		}
-		changed = true
 	}
 	return changed, nil
 }
@@ -118,6 +159,7 @@ func rehashSubEntities(ef *entity.File) (bool, error) {
 func newEntityRehashCmd() *cobra.Command {
 	var (
 		all     bool
+		check   bool
 		dir     string
 		jsonOut bool
 	)
@@ -134,9 +176,19 @@ it as skipped and the single-file form fails. Symbolic links are not followed,
 since the file they point to may lie outside --dir: --all lists them as skipped
 and the single-file form fails. Useful after bulk imports or hand edits.
 
+--check writes nothing. It lists each hash rehash would rewrite, a null one
+included, with the file, the Entity ("RST > RSTVRS" for an Entity contained in
+RST, at any depth), and the stored and computed hash, and exits 1 when there is
+any, 0 when all are current. A contained Entity's hash is computed over its own
+JSON, as rehash writes it, with every hash in it taken as null. lint reports a
+wrong hash on any Entity, contained ones included, as RL011, but skips a null
+one; --check fails on it too, since rehash would fill it. realm.json is not an
+entity file: realm rehash keeps its hash.
+
 Examples:
   strspc entity rehash MYE
-  strspc entity rehash --all --dir ./specs --json`,
+  strspc entity rehash --all --dir ./specs --json
+  strspc entity rehash --all --check`,
 		Args:          cobra.MaximumNArgs(1),
 		SilenceUsage:  true,
 		SilenceErrors: true,
@@ -146,6 +198,7 @@ Examples:
 			}
 
 			var res rehashResult
+			var stale []staleHash
 			// One validator, so each schema is compiled once for the walk.
 			validator := newSchemaValidator(cmd.Context())
 
@@ -162,7 +215,7 @@ Examples:
 					if parseErr != nil {
 						return fmt.Errorf("reading %s: %w", path, parseErr)
 					}
-					change, err := rehashEntity(validator, path, data, ef)
+					change, fileStale, err := rehashEntity(validator, path, data, ef, !check)
 					var notEntity *notEntityError
 					if errors.As(err, &notEntity) {
 						res.Skipped = append(res.Skipped, path)
@@ -171,9 +224,10 @@ Examples:
 					if err != nil {
 						return err
 					}
-					if change == nil {
+					stale = append(stale, fileStale...)
+					if change == nil && len(fileStale) == 0 {
 						res.Unchanged++
-					} else {
+					} else if change != nil {
 						res.Updated = append(res.Updated, *change)
 					}
 					return nil
@@ -203,18 +257,22 @@ Examples:
 				if err != nil {
 					return fmt.Errorf("parsing %s: %w", path, err)
 				}
-				change, err := rehashEntity(validator, path, data, ef)
+				change, fileStale, err := rehashEntity(validator, path, data, ef, !check)
 				if err != nil {
 					return err
 				}
-				if change == nil {
+				stale = append(stale, fileStale...)
+				if change == nil && len(fileStale) == 0 {
 					res.Unchanged++
-				} else {
+				} else if change != nil {
 					res.Updated = append(res.Updated, *change)
 				}
 			}
 
 			w := cmd.OutOrStdout()
+			if check {
+				return reportRehashCheck(w, jsonOut, &res, stale)
+			}
 
 			if jsonOut {
 				if res.Updated == nil {
@@ -250,8 +308,54 @@ Examples:
 	}
 
 	cmd.Flags().BoolVar(&all, "all", false, "rehash every entity file under --dir (recursive)")
+	cmd.Flags().BoolVar(&check, "check", false, "write nothing; list the hashes rehash would rewrite and exit 1 when there is any")
 	cmd.Flags().StringVar(&dir, "dir", "./rules", "realm directory")
 	cmd.Flags().BoolVar(&jsonOut, "json", false, "output as JSON")
 
 	return cmd
+}
+
+// reportRehashCheck writes the result of rehash --check, and returns an error,
+// so the command exits 1, when any hash is stale.
+func reportRehashCheck(w io.Writer, jsonOut bool, res *rehashResult, stale []staleHash) error {
+	files := map[string]bool{}
+	for _, s := range stale {
+		files[s.Path] = true
+	}
+	if jsonOut {
+		out := rehashCheckResult{Stale: stale, Current: res.Unchanged, Skipped: res.Skipped, Links: res.Links}
+		if out.Stale == nil {
+			out.Stale = []staleHash{}
+		}
+		if out.Skipped == nil {
+			out.Skipped = []string{}
+		}
+		if out.Links == nil {
+			out.Links = []string{}
+		}
+		if err := writeJSONOutput(w, out); err != nil {
+			return err
+		}
+	} else {
+		for _, s := range stale {
+			stored := "null"
+			if s.Stored != nil {
+				stored = printableText(*s.Stored)
+			}
+			writeln(w, fmt.Sprintf("%s: %s stored %s, computed %s",
+				printableText(s.Path), printableText(s.Entity), stored, s.Computed))
+		}
+		for _, p := range res.Skipped {
+			writeln(w, descStyle.Render(fmt.Sprintf("Skipped %s (not an entity file)", printableText(p))))
+		}
+		for _, p := range res.Links {
+			writeln(w, descStyle.Render(fmt.Sprintf("Skipped %s (a symbolic link, not followed: check its target where it lives)", printableText(p))))
+		}
+		writeln(w, descStyle.Render(fmt.Sprintf("%d stale hash(es) in %d entity file(s), %d file(s) current, %d skipped",
+			len(stale), len(files), res.Unchanged, len(res.Skipped)+len(res.Links))))
+	}
+	if len(stale) > 0 {
+		return fmt.Errorf("%d rule_set hash(es) out of date in %d entity file(s); run strspc entity rehash to rewrite them", len(stale), len(files))
+	}
+	return nil
 }

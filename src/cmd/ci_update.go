@@ -323,6 +323,14 @@ var ciHistoricComments = [][]string{
 	{"# Optional: token for github:// rule sources in private repositories;", "# the workflow token is used when unset."},
 }
 
+// ciReplacedComments pairs a comment block an earlier ci init wrote with the
+// block of the current templates that replaced it: the pull request notice
+// before it named strspc-required.yml (#434). A file may hold the old block,
+// whole, in place of the new one.
+var ciReplacedComments = [][2][]string{
+	{yamlComments(prHeadNoticeV1), yamlComments(prHeadNotice)},
+}
+
 // ciCommentEdit returns why the comments of a file, have, aren't those of a
 // template, want, or "" when they are. They must be the same comments, each
 // as many times, except that any block of ciHistoricComments may be missing
@@ -336,6 +344,26 @@ func ciCommentEdit(have, want []string) string {
 		return m
 	}
 	h, w := count(have), count(want)
+	holds := func(m map[string]int, block []string) bool {
+		need := count(block)
+		for c, n := range need {
+			if m[c] < n {
+				return false
+			}
+		}
+		return true
+	}
+	for _, pair := range ciReplacedComments {
+		old, cur := pair[0], pair[1]
+		if holds(h, old) && !holds(h, cur) && holds(w, cur) {
+			for _, c := range old {
+				h[c]--
+			}
+			for _, c := range cur {
+				w[c]--
+			}
+		}
+	}
 	for _, block := range ciHistoricComments {
 		if !slices.ContainsFunc(block, func(c string) bool { return h[c] > 0 }) {
 			for _, c := range block {

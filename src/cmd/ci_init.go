@@ -22,9 +22,21 @@ var ciKinds = []string{"auto", "realm", "consumer"}
 
 // prHeadNotice opens each generated workflow that gates pull requests: it runs
 // on pull_request, so the pull request's own head supplies the file, and the
-// pull request it gates can change or delete it (#416). It holds no format
-// verb, so the templates it is joined to stay fmt-safe.
+// pull request it gates can change or delete it (#416). It names the trusted
+// gate, strspc-required.yml, and its setup (#434). It holds no format verb, so
+// the templates it is joined to stay fmt-safe.
 const prHeadNotice = `# This check runs on pull_request, from the pull request's own head: the pull
+# request it gates can change or delete this file. For a gate a pull request
+# can't forge, require SteerSpec/.github's strspc-required.yml in an
+# organization ruleset and set its variables with strspc ci gate:
+# ` + gateSetupURL + `
+# Short of that, protect .github/workflows/** with protected-paths in
+# SteerSpec/strspc-pr-review, or with code-owner review of .github/.
+`
+
+// prHeadNoticeV1 is the notice ci init wrote before it named
+// strspc-required.yml. ci update replaces it; doctor reports it as outdated.
+const prHeadNoticeV1 = `# This check runs on pull_request, from the pull request's own head: the pull
 # request it gates can change or delete this file. To make it a gate a pull
 # request can't forge, protect .github/workflows/** with one of:
 #   - protected-paths in SteerSpec/strspc-pr-review
@@ -251,6 +263,10 @@ Examples:
 				writeln(w)
 				writeln(w, descStyle.Render("Add an "+ciKeySecret()+" repository secret to enable AI evaluation."))
 			}
+			if !dryRun {
+				writeln(w)
+				writeln(w, descStyle.Render("To make these checks a gate a pull request can't change, see strspc ci gate."))
+			}
 			return nil
 		},
 	}
@@ -386,7 +402,7 @@ func newCICmd() *cobra.Command {
 		Short: "Manage SteerSpec CI integration",
 		Long:  "Commands that wire SteerSpec rule checks into a repository's CI.",
 	}
-	cmd.AddCommand(newCIInitCmd(), newCIUpdateCmd())
+	cmd.AddCommand(newCIInitCmd(), newCIUpdateCmd(), newCIGateCmd())
 	return cmd
 }
 
