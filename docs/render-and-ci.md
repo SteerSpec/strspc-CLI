@@ -169,7 +169,9 @@ strspc sources --local --from ../base         # resolve against another tree, su
 - A link inside the root is listed with its target. It fails, printing nothing, on any resolution
   error: a missing source or dependency, a path or link leaving the root, a manifest with a key given
   twice or one that only matches case-insensitively (such as the Kelvin sign or the long s).
-- The config isn't validated against its schema, which needs the network; `check` does it.
+- The config and each manifest are validated offline against their schemas when those are cached
+  (no request is made), and refused as `check` refuses them. When no schema is cached, that
+  validation is skipped here; `check` validates them later.
 
 A trusted CI gate can run it on a checkout of the base, restore each listed path from the base, and
 fail when the pull request's own list differs.

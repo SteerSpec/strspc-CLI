@@ -3,6 +3,7 @@ package cmd
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"net/http"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"github.com/SteerSpec/strspc-CLI/src/internal/testutil"
 	"github.com/SteerSpec/strspc-manager/src/result"
 	"github.com/SteerSpec/strspc-manager/src/ruleeval"
+	"github.com/SteerSpec/strspc-manager/src/ruleresolve"
 )
 
 type sourcesOut struct {
@@ -982,5 +984,30 @@ func TestSourcesLocalDependencyDiagnostics(t *testing.T) {
 	writeInheritEntity(t, filepath.Join(dir, "base"), "ACCT", "", inheritRule{id: "ACCT-009", state: "P"})
 	if _, out, err := runSources(t, "--from", dir); err == nil || out != "" {
 		t.Errorf("a dependency's resolution error was dropped: %v\n%s", err, out)
+	}
+}
+
+// The offline resolution refuses a remote source check couldn't fetch on its
+// own, whoever runs it: not only through the lister.
+func TestOfflineResolutionRefusesBadRemotes(t *testing.T) {
+	for _, source := range []string{"https://example.com/rules", "github://acme"} {
+		dir := setupSourcesProject(t)
+		r := &checkRun{
+			ctx: t.Context(), out: io.Discard, errOut: io.Discard, cwd: dir, offline: true,
+			entries: []ruleresolve.SourceEntry{{Source: source, Scope: ruleresolve.ScopeGlobal}, {Source: "./rules/", Scope: ruleresolve.ScopeLocal}},
+		}
+		err := r.resolveSources()
+		if err == nil || exitCodeOf(err) != exitConfig {
+			t.Errorf("%s: %v", source, err)
+		}
+	}
+	// A valid reference is left out, not refused.
+	dir := setupSourcesProject(t)
+	r := &checkRun{
+		ctx: t.Context(), out: io.Discard, errOut: io.Discard, cwd: dir, offline: true,
+		entries: []ruleresolve.SourceEntry{{Source: "github://acme/specs@v1.0.0/rules", Scope: ruleresolve.ScopeGlobal}, {Source: "./rules/", Scope: ruleresolve.ScopeLocal}},
+	}
+	if err := r.resolveSources(); err != nil {
+		t.Errorf("a valid remote: %v", err)
 	}
 }

@@ -392,7 +392,17 @@ func (r *checkRun) resolveSources() error {
 	opts := []ruleresolve.Option{ruleresolve.WithBaseDir(r.cwd)}
 	if r.offline {
 		// No cache and no fetcher: a github:// source is never read, so it
-		// is left out here and listed by its URL instead.
+		// is left out here and listed by its URL instead. Only one check
+		// would fetch is left out: any other is refused here, whoever runs
+		// the offline resolution.
+		for _, e := range entries {
+			if isLocalSource(e.Source) {
+				continue
+			}
+			if err := checkRemoteSource(e.Source); err != nil {
+				return withExitCode(exitConfig, fmt.Errorf("source %s: %w", printableText(e.Source), err))
+			}
+		}
 		entries = slices.DeleteFunc(slices.Clone(entries), func(e ruleresolve.SourceEntry) bool { return !isLocalSource(e.Source) })
 	} else {
 		r.fetcher = newRemoteFetcher(cacheDir, r.ttl)
