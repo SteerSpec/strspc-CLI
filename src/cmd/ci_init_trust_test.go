@@ -50,9 +50,11 @@ func TestCIInitWorkflowsSayThePRControlsThem(t *testing.T) {
 			for _, want := range []string{
 				"# This check runs on pull_request, from the pull request's own head",
 				"can change or delete this file",
-				"protected-paths in SteerSpec/strspc-pr-review",
+				"protected-paths in\n# SteerSpec/strspc-pr-review",
 				"code-owner review of .github/",
-				"a required workflow in an organization ruleset",
+				"require SteerSpec/.github's strspc-required.yml in an\n# organization ruleset",
+				"strspc ci gate",
+				gateSetupURL,
 			} {
 				testutil.AssertContains(t, wf, want)
 			}

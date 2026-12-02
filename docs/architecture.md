@@ -72,6 +72,7 @@ full data model.
 | `strspc init` | Bootstrap `.strspc/config.yaml` and `.strspc/.gitignore` in a project |
 | `strspc ci init` | Write the GitHub Actions workflow (and config) that runs SteerSpec in CI |
 | `strspc ci update` | Rewrite the workflows `ci init` wrote from the current templates, keeping their inputs |
+| `strspc ci gate` | Print, check or set the repository variables of the trusted strspc gate (`strspc-required.yml`) |
 | `strspc lint` | Validate entity files against schema and rule constraints |
 | `strspc diff` | Validate rule lifecycle transitions between a git ref and the working tree |
 | `strspc check` | Evaluate a code diff against the rules in `.strspc/config.yaml` |

@@ -136,6 +136,9 @@ type ciWorkflow struct {
 	// Notice reports whether the file carries the pull request notice ci init
 	// writes at the top of the workflows that gate pull requests (prHeadNotice).
 	Notice bool
+	// OldNotice reports whether it carries the notice an earlier ci init
+	// wrote instead (prHeadNoticeV1), which doesn't name strspc-required.yml.
+	OldNotice bool
 }
 
 // parseCIWorkflow reads the workflow at path, whose content is data, back into
@@ -190,8 +193,10 @@ func parseCIWorkflow(path string, data []byte) (*ciWorkflow, error) {
 			Path: path, Reusable: name, Kind: kind, Ref: m[2],
 			CLIVersion: scalarString(job.With["cli-version"]),
 			RealmPath:  scalarString(job.With["path"]),
-			Notice:     bytes.Contains(bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n")), []byte(prHeadNotice)),
 		}
+		lf := bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
+		wf.Notice = bytes.Contains(lf, []byte(prHeadNotice))
+		wf.OldNotice = !wf.Notice && bytes.Contains(lf, []byte(prHeadNoticeV1))
 		if b := slices.Concat(doc.On.Push.Branches, doc.On.PullRequest.Branches); len(b) > 0 {
 			wf.Branch = b[0]
 		}

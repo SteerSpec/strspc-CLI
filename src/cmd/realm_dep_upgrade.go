@@ -58,9 +58,19 @@ type depUpgrade struct {
 // bearer token unless it is empty. The URL must be https, or http to a
 // loopback host (SEC-001). The caller closes the body.
 func getGitHubAPI(ctx context.Context, client *http.Client, path, accept, token string) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(githubAPIBase, "/")+path, http.NoBody)
+	return githubAPIRequest(ctx, client, http.MethodGet, path, accept, token, http.NoBody)
+}
+
+// githubAPIRequest sends a method request for path below githubAPIBase, with
+// body and token as getGitHubAPI does. A body other than http.NoBody is sent
+// as JSON. The caller closes the response body.
+func githubAPIRequest(ctx context.Context, client *http.Client, method, path, accept, token string, body io.Reader) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(githubAPIBase, "/")+path, body)
 	if err != nil {
 		return nil, err
+	}
+	if body != http.NoBody {
+		req.Header.Set("Content-Type", "application/json")
 	}
 	if err := checkHTTPS(req.URL); err != nil {
 		return nil, err
