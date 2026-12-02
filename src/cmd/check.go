@@ -807,12 +807,15 @@ func (r *checkRun) sourceLabel(rf *ruleresolve.ResolvedFile, base string) string
 	return rel + "/"
 }
 
+// evalCacheName is the evaluation cache below .strspc.
+const evalCacheName = "cache.db"
+
 // openEvalCache opens the evaluation cache, .strspc/cache.db, and prunes its
 // expired entries. When the cache is locked or unusable it warns and returns
 // nil: evaluation goes on without it. Call closeStore once done with a
 // non-nil store.
 func (r *checkRun) openEvalCache(ctx context.Context) (store *evalcache.Store, closeStore func()) {
-	dbPath := filepath.Join(r.cwd, ".strspc", "cache.db")
+	dbPath := filepath.Join(r.cwd, ".strspc", evalCacheName)
 	store, err := evalcache.Open(ctx, dbPath, evalcache.WithTTL(r.ttl))
 	switch {
 	case errors.Is(err, evalcache.ErrLocked):

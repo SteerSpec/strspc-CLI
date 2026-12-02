@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -14,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/SteerSpec/strspc-CLI/src/internal/testutil"
+	"github.com/SteerSpec/strspc-manager/src/ruleeval"
 )
 
 type sourcesOut struct {
@@ -631,5 +633,99 @@ func TestSourcesLocalWorkingDirectory(t *testing.T) {
 	}
 	if _, out, err := runSources(t); err == nil || out != "" {
 		t.Errorf("below the root: %v\n%s", err, out)
+	}
+}
+
+// The evaluation cache decides what check reports for a rule it has a verdict
+// for: .strspc/cache.db is listed, absent or not, with the files its store
+// makes next to it. The drift guard of check --static-only can't see it, as
+// only an evaluating run opens it; this one evaluates.
+func TestSourcesLocalCoversTheEvaluationCache(t *testing.T) {
+	dir := setupSourcesProject(t)
+	writeRawCheckConfig(t, dir, "rules:\n  - source: ./rules/\n    scope: local\nevaluator:\n  provider: claude\n  effort: low\nevaluate_on: [D, P, I]\n")
+	diff := filepath.Join(dir, "change.diff")
+	writeText(t, diff, checkDiff)
+	t.Setenv("ANTHROPIC_API_KEY", "test-key")
+	p := &stubProvider{verdicts: map[string]*ruleeval.EvalResponse{}}
+	stubEvalProvider(t, p, nil)
+
+	got, _, err := runSources(t, "--from", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{".strspc/cache", ".strspc/cache.db", ".strspc/cache.db.recover.lock", ".strspc/cache.db.recover.tmp"} {
+		i := slices.IndexFunc(got.Paths, func(x sourcePath) bool { return x.Path == name })
+		if i < 0 || got.Paths[i].Kind != sourceKindCache || got.Paths[i].Exists {
+			t.Errorf("%s: %+v", name, got.Paths)
+		}
+	}
+
+	run := func() string {
+		t.Helper()
+		out, err := runCheckCmd(t, dir, "--diff-file", diff, "--format", "json")
+		if err != nil {
+			t.Fatalf("check: %v\n%s", err, out)
+		}
+		return out
+	}
+	_ = run()
+	calls := p.callCount()
+	if calls == 0 {
+		t.Fatal("nothing was evaluated")
+	}
+	got, _, err = runSources(t, "--from", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(got.Paths, func(x sourcePath) bool { return x.Path == ".strspc/cache.db" })
+	if i < 0 || !got.Paths[i].Exists {
+		t.Fatalf("the evaluation cache isn't listed as there: %+v", got.Paths)
+	}
+	// Served from the cache: check read it.
+	_ = run()
+	if p.callCount() != calls {
+		t.Fatalf("the second run evaluated again (%d calls, then %d)", calls, p.callCount())
+	}
+	// What a tree holds there changes the run: replacing it makes check
+	// evaluate again, so leaving it unlisted would let a tree decide.
+	if err := os.WriteFile(filepath.Join(dir, ".strspc", "cache.db"), []byte("not a store"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_ = run()
+	if p.callCount() == calls {
+		t.Error("check didn't read the evaluation cache")
+	}
+}
+
+// A Windows junction under a listed directory is judged as a link: listed
+// with its target inside the root, refused out of it.
+func TestSourcesLocalJunctions(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("junctions are a Windows feature")
+	}
+	dir := setupSourcesProject(t)
+	l := &sourceLister{root: dir, given: dir, seen: map[string]bool{}}
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		l.root = resolved
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "notes"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	junction := func(link, target string) {
+		t.Helper()
+		if out, err := exec.Command("cmd", "/c", "mklink", "/J", link, target).CombinedOutput(); err != nil {
+			t.Skipf("mklink /J: %v\n%s", err, out)
+		}
+	}
+	junction(filepath.Join(dir, "rules", "notes"), filepath.Join(dir, "notes"))
+	if err := l.addLinksUnder(filepath.Join(dir, "rules")); err != nil {
+		t.Fatal(err)
+	}
+	if !listsPath(l.paths, "rules/notes", sourceKindLink) || !listsPath(l.paths, "notes", sourceKindLink+"_target") {
+		t.Errorf("%+v", l.paths)
+	}
+	junction(filepath.Join(dir, "rules", "away"), t.TempDir())
+	if err := l.addLinksUnder(filepath.Join(dir, "rules")); err == nil {
+		t.Error("a junction out of the root was accepted")
 	}
 }

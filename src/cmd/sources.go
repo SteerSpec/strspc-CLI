@@ -78,9 +78,11 @@ remote and never fetched: the command makes no network request.
 Each entry has a path (relative to the root when inside it, absolute otherwise),
 a kind (config, cache, rule_source, realm_manifest, sub_realm, dependency,
 parent_manifest, link, link_target, remote), the origin that declared it, and
-whether it exists. .strspc/cache is listed because check reads github://
-sources and cached evaluations from it when present. A link inside the root is
-listed with its target.
+whether it exists. Kind cache covers .strspc/cache, from which check reads
+github:// sources when they are there, and .strspc/cache.db, the evaluation
+cache whose verdicts check reuses, with the files its store creates next to it
+(.recover.lock, .recover.tmp); each is listed even when absent, so a tree that
+adds one can be told. A link inside the root is listed with its target.
 
 --format json (the default) prints {"for": ..., "paths": [...]}. --format nul
 prints, for each entry, its path, kind, origin and exists (true or false), each
@@ -183,6 +185,12 @@ func offlineDiagnostics(diags []result.Diagnostic) []result.Diagnostic {
 		return false
 	})
 }
+
+// evalCacheFiles are the paths below .strspc that check reads, other than the
+// config: the cache of github:// sources, the evaluation cache
+// (openEvalCache), and the files evalcache creates next to it while
+// recovering a corrupt store.
+var evalCacheFiles = []string{"cache", evalCacheName, evalCacheName + ".recover.lock", evalCacheName + ".recover.tmp"}
 
 // sourceLister collects the paths of one listing.
 type sourceLister struct {
@@ -382,14 +390,31 @@ func (l *sourceLister) addLinksUnder(dir string) error {
 		if err != nil {
 			return fmt.Errorf("walking %s: %w", printableText(dir), err)
 		}
-		if p == dir || d.Type()&fs.ModeSymlink == 0 {
+		if p == dir {
 			return nil
 		}
+		// As projectPath judges links: a Windows junction is one too.
+		mode := d.Type()
+		if mode&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
+			if fi, err := os.Lstat(p); err == nil {
+				mode = fi.Mode()
+			}
+		}
+		if !isLinkOrJunction(p, mode) {
+			return nil
+		}
+
 		shown, inside := l.rel(p)
 		if !inside {
 			return fmt.Errorf("%s is outside %s", printableText(shown), printableText(l.root))
 		}
-		return l.addLinks(shown)
+		if err := l.addLinks(shown); err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return fs.SkipDir // never walk through a link
+		}
+		return nil
 	})
 }
 
@@ -421,10 +446,14 @@ func localSourcePaths(ctx context.Context, root string) ([]sourcePath, error) {
 		return nil, err
 	}
 	configShown, _ := l.rel(configPath)
-	// check reads github:// sources from this cache when they are there,
-	// and its evaluation cache: a tree that holds one chooses them.
-	if err := l.add(filepath.Join(abs, ".strspc", "cache"), sourceKindCache, configShown, true); err != nil {
-		return nil, err
+	// check reads github:// sources from .strspc/cache when they are there
+	// (newRemoteFetcher), and reuses the verdicts of .strspc/cache.db
+	// (openEvalCache), whose bbolt store also uses the files next to it: a
+	// tree that holds any of them chooses what check reads or decides.
+	for _, name := range evalCacheFiles {
+		if err := l.add(filepath.Join(abs, ".strspc", name), sourceKindCache, configShown, true); err != nil {
+			return nil, err
+		}
 	}
 
 	r := &checkRun{ctx: ctx, out: io.Discard, errOut: io.Discard, cwd: abs, opts: checkOptions{format: formatHuman}, offline: true}
