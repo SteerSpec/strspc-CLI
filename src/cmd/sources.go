@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"unicode"
@@ -279,28 +280,37 @@ func (l *sourceLister) addLinks(shown string) error {
 }
 
 // linkTarget returns the path the link or junction at link leads to, with
-// every link on the way resolved. filepath.EvalSymlinks leaves a Windows
-// junction (a mount point) as it is, so the link itself is read with
-// os.Readlink, which reads both. A target that is still reached through a
-// link or junction, or is the link itself, is an error: what strspc reads
-// through it can't be told for certain.
+// every link on the way resolved, or an error when that can't be told for
+// certain. It reads the link (os.Readlink reads junctions too, which
+// filepath.EvalSymlinks leaves as they are), resolves the target it names
+// (resolveLinkTarget), and checks it against the path the system opens
+// through the link (linkFinalPath): they must be the same. A target that is
+// the link itself, or is still reached through a link or junction, is an
+// error.
 func linkTarget(link string) (string, error) {
 	t, err := os.Readlink(link)
 	if err != nil {
 		return "", err
 	}
-	t = strings.TrimPrefix(t, `\??\`) // the NT namespace prefix of a mount point
-	if !filepath.IsAbs(t) {
-		t = filepath.Join(filepath.Dir(link), t)
-	}
-	final, err := filepath.EvalSymlinks(t)
+	named, err := resolveLinkTarget(link, t, runtime.GOOS == "windows")
 	if err != nil {
 		return "", err
 	}
-	if final, err = filepath.Abs(final); err != nil {
+	computed, err := filepath.EvalSymlinks(named)
+	if err != nil {
 		return "", err
 	}
-	if filepath.Clean(final) == filepath.Clean(link) {
+	if computed, err = filepath.Abs(computed); err != nil {
+		return "", err
+	}
+	final, err := linkFinalPath(link)
+	if err != nil {
+		return "", fmt.Errorf("finding the path it opens: %w", err)
+	}
+	if !sameLocation(final, computed) {
+		return "", fmt.Errorf("it names %s but opens %s", printableText(computed), printableText(final))
+	}
+	if sameLocation(final, link) {
 		return "", errors.New("it leads to itself")
 	}
 	vol := filepath.VolumeName(final)
@@ -319,6 +329,50 @@ func linkTarget(link string) (string, error) {
 		}
 	}
 	return final, nil
+}
+
+// resolveLinkTarget returns the path t, the target the link at link names,
+// stands for. A relative target (no volume, no leading separator) is taken
+// from the link's directory. On Windows only a drive-absolute target such as
+// C:\x is taken as it is, after the \??\ prefix a junction stores; a rooted
+// one (\x), a drive-relative one (C:x), a volume GUID, a UNC path or any other
+// NT path depends on more than the link and is refused.
+func resolveLinkTarget(link, t string, onWindows bool) (string, error) {
+	if !onWindows {
+		if strings.HasPrefix(t, "/") {
+			return filepath.Clean(t), nil
+		}
+		return filepath.Join(filepath.Dir(link), t), nil
+	}
+	if rest, ok := strings.CutPrefix(t, `\??\`); ok {
+		if !isDriveAbsolute(rest) {
+			return "", fmt.Errorf("its target %s isn't a path on a drive", printableText(t))
+		}
+		return filepath.Clean(rest), nil
+	}
+	switch {
+	case isDriveAbsolute(t):
+		return filepath.Clean(t), nil
+	case len(t) >= 2 && t[1] == ':', strings.HasPrefix(t, `\`), strings.HasPrefix(t, "/"):
+		return "", fmt.Errorf("its target %s is rooted, drive-relative, a volume or a UNC path", printableText(t))
+	}
+	return filepath.Join(filepath.Dir(link), t), nil
+}
+
+// isDriveAbsolute reports whether p is a Windows path such as C:\x.
+func isDriveAbsolute(p string) bool {
+	return len(p) >= 3 && p[1] == ':' && (p[2] == '\\' || p[2] == '/') &&
+		(p[0] >= 'A' && p[0] <= 'Z' || p[0] >= 'a' && p[0] <= 'z')
+}
+
+// sameLocation reports whether a and b, absolute paths, name the same location,
+// ignoring case on Windows.
+func sameLocation(a, b string) bool {
+	a, b = filepath.Clean(a), filepath.Clean(b)
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
 }
 
 func (l *sourceLister) addRemote(source, origin string) {

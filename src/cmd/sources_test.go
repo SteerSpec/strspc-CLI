@@ -754,3 +754,35 @@ func TestLinkTarget(t *testing.T) {
 		t.Error("a link to itself was resolved")
 	}
 }
+
+// The target a link names is taken as it is only when it says all there is
+// to say: on Windows a drive-absolute path, after a junction's \??\ prefix.
+func TestResolveLinkTarget(t *testing.T) {
+	link := filepath.Join("base", "dir", "link")
+	for _, tc := range []struct {
+		target  string
+		windows bool
+		want    string // "" for refused
+	}{
+		{`\??\C:\repo\notes`, true, filepath.Clean(`C:\repo\notes`)},
+		{`C:\repo\notes`, true, filepath.Clean(`C:\repo\notes`)},
+		{`notes`, true, filepath.Join(filepath.Dir(link), "notes")},
+		{`\notes`, true, ""},
+		{`/notes`, true, ""},
+		{`C:notes`, true, ""},
+		{`\??\Volume{0a1b2c3d-0000-0000-0000-000000000000}\x`, true, ""},
+		{`\\?\Volume{0a1b2c3d-0000-0000-0000-000000000000}\x`, true, ""},
+		{`\??\UNC\server\share\x`, true, ""},
+		{`\\server\share\x`, true, ""},
+		{`/abs/notes`, false, filepath.Clean("/abs/notes")},
+		{`notes`, false, filepath.Join(filepath.Dir(link), "notes")},
+	} {
+		got, err := resolveLinkTarget(link, tc.target, tc.windows)
+		switch {
+		case tc.want == "" && err == nil:
+			t.Errorf("%q (windows %v): accepted as %q", tc.target, tc.windows, got)
+		case tc.want != "" && (err != nil || got != tc.want):
+			t.Errorf("%q (windows %v): %q, %v; want %q", tc.target, tc.windows, got, err, tc.want)
+		}
+	}
+}
