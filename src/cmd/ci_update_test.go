@@ -149,10 +149,10 @@ func TestCIUpdateRefusesHandEdits(t *testing.T) {
 		"a comment":    func(s string) string { return strings.Replace(s, "jobs:\n", "# ours\njobs:\n", 1) },
 		"two branches": func(s string) string { return strings.Replace(s, "branches: [main]", "branches: [main, next]", 1) },
 		"a deleted comment": func(s string) string {
-			return strings.Replace(s, "#   - code-owner review of .github/\n", "", 1)
+			return strings.Replace(s, "# SteerSpec/strspc-pr-review, or with code-owner review of .github/.\n", "", 1)
 		},
 		"a repeated comment": func(s string) string {
-			return strings.Replace(s, "#   - code-owner review of .github/\n", "#   - code-owner review of .github/\n#   - code-owner review of .github/\n", 1)
+			return strings.Replace(s, "# SteerSpec/strspc-pr-review, or with code-owner review of .github/.\n", "# SteerSpec/strspc-pr-review, or with code-owner review of .github/.\n# SteerSpec/strspc-pr-review, or with code-owner review of .github/.\n", 1)
 		},
 	}
 	for name, edit := range cases {

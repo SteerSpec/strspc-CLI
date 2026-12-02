@@ -84,9 +84,10 @@ strspc ci init --dry-run  # print the files instead of writing them
 - **Consumer repo**: `.strspc/config.yaml` plus `.github/workflows/strspc-check.yml`. Without an
   `ANTHROPIC_API_KEY` secret the job runs structural checks only.
 - Both workflows run on `pull_request`, from the pull request's own head, so the pull request they gate
-  can change or delete them. Their header says so, and how to protect them: `protected-paths` in
-  SteerSpec/strspc-pr-review, code-owner review of `.github/`, or a required workflow in an
-  organization ruleset.
+  can change or delete them. Their header says so, and how to make them a gate: require
+  SteerSpec/.github's `strspc-required.yml` in an organization ruleset (see
+  [Trusted gate](#trusted-gate)), or else protect them with `protected-paths` in
+  SteerSpec/strspc-pr-review or code-owner review of `.github/`.
 - When the repository already runs SteerSpec/strspc-pr-review, `ci init` prints a hint after writing
   to add `.github/workflows/**` to its `protected-paths`: the workflows run from the pull request's head.
 - Workflows run for the repository's default branch (from `origin/HEAD`, else `main`); pass `--branch`
@@ -122,6 +123,54 @@ strspc ci update --cli-version 1.48.0  # also move the pin (or latest)
   job key or comment added by hand, is never overwritten. `ci update` prints how it differs from
   what `ci init` writes and exits 1; `ci init --force` replaces it.
 - `strspc doctor` names `ci update` when a generated workflow is out of date.
+- A workflow from an earlier `ci init`, whose notice doesn't name `strspc-required.yml`, is still one
+  `ci update` rewrites: the old notice isn't a comment of your own.
+
+### Trusted gate
+
+The callers above run from the pull request's head. For a gate the pull request can't change, an
+organization ruleset requires SteerSpec/.github's `strspc-required.yml` at `refs/tags/v1`, and each
+repository configures it with `STRSPC_*` repository variables. Their list and defaults are in the
+[Trusted strspc gate](https://github.com/SteerSpec/.github#trusted-strspc-gate) section of that
+repository's README. `strspc ci gate` derives them from the repository:
+
+```bash
+strspc ci gate                         # print the variables and the gh variable set commands; writes nothing
+strspc ci gate --check                 # exit 1 when a variable doesn't match or contradicts the repository
+strspc ci gate --apply                 # set those that differ through the GitHub API, printing old → new
+strspc ci gate --repo acme/specs       # another repository than origin's
+strspc ci gate --apply --release-branch develop  # also set STRSPC_RELEASE_BRANCH, once rules cover develop
+```
+
+- A realm under the rules path keeps `STRSPC_LINT` on and sets `STRSPC_RULES_PATH`, and the core realm
+  sets `STRSPC_CORE`. Without a realm, `STRSPC_LINT=false`; without `.strspc/config.yaml`,
+  `STRSPC_CHECK=false`, since each job fails without what it checks.
+- The `strspc-lint` and `strspc-check` callers' inputs, hand-written callers included, give
+  `STRSPC_REFS`, `STRSPC_REFS_ALLOW_STATE` (`none` for an empty `refs-allow-state`),
+  `STRSPC_REFS_EXCLUDE`, `STRSPC_REQUIRE_EVALUATOR` and `STRSPC_CLI_VERSION`. Callers that pin
+  different releases are refused: pin one with `ci update --cli-version`.
+- A variable no caller decides, such as `STRSPC_CLI_VERSION` when no caller pins a release, is kept
+  as an admin set it: `--check` doesn't compare it and `--apply` doesn't touch it. The variables are
+  the admins', the workflows a pull request's.
+- `STRSPC_RELEASE_BRANCH` skips the lifecycle diff on pull requests from that branch into `main`, so
+  it is never derived. When `develop` and `main` exist (on `origin`, or through GitHub for `--check`
+  and `--apply`), `ci gate` suggests it and prints no command for it. `--release-branch <name>` opts
+  in: `--apply` then sets it only after GitHub's branch rules API shows a `pull_request` rule on that
+  branch, and exits 2 when none does, the branch doesn't exist, or the API can't tell. `--apply`
+  never deletes it, and without the flag never writes it. `--check` exits 1 when it names a branch
+  that doesn't exist or that no `pull_request` rule covers.
+- A value read from a workflow is set only when it is one `strspc-required.yml` accepts: a release
+  version, a relative path with no `..`, `true` or `false`, rule states, or globs.
+- `--apply` deletes a variable whose default is wanted, and leaves alone one that already has the
+  wanted effect. It refuses to turn every job off, for a repository with neither a realm nor a
+  config. `--check` also reports `STRSPC_LINT=false` in a realm repository,
+  `STRSPC_RELEASE_BRANCH` naming a branch that doesn't exist, and a gate that checks nothing.
+- `--check` and `--apply` need `GITHUB_TOKEN` or `GH_TOKEN` with access to the repository's Actions
+  variables; an owner other than SteerSpec must be listed in `STRSPC_TOKEN_OWNERS`. A failure to reach
+  GitHub exits 2.
+- The values come from the checkout's files, which a pull request can change: run `--apply` on the
+  default branch, not on a pull request's head.
+- Creating the organization ruleset is an org admin's step; `strspc ci gate` doesn't do it.
 
 ### Reusable workflows
 

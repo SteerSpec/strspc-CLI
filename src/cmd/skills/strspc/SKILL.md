@@ -83,5 +83,6 @@ output, and read the exit code rather than the text.
 - `strspc history <EUID>` and `strspc rule history <RULE-ID>` show how an entity's or a rule's text changed, from git.
 - `strspc refs` validates rule citations in text files such as agent prompts.
 - `strspc render rules/` renders entity JSON to Markdown.
-- `strspc ci init` writes GitHub workflows for CI.
+- `strspc ci init` writes GitHub workflows for CI; `strspc ci gate` prints, checks or sets the
+  repository variables of the trusted strspc gate.
 - `strspc standards` reports on the external standards a project's rules map to.
