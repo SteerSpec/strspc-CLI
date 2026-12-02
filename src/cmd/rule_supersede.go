@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -28,6 +29,7 @@ promote the new rule, which terminates it (STDRLM-013).
 
 When the superseded rule overrides an inherited rule, pass the same
 --overrides to keep the override in force (RUL-011); otherwise it lapses.
+A rule of a Standard Realm declares no overrides (STDRLM-022).
 
 In a Standard Realm, only a Published rule can be superseded (STDRLM-017), and
 the new rule keeps the clause and profiles of the rule it supersedes
@@ -49,10 +51,9 @@ Examples:
 			if body == "" {
 				return fmt.Errorf("--body is required")
 			}
-			overridesID, err := validateOverrides(overrides)
-			if err != nil {
-				return err
-			}
+			// entityops refuses a value that isn't a rule ID, and any value
+			// in a Standard Realm (STDRLM-022).
+			overridesID := strings.TrimSpace(overrides)
 
 			entityID, err := entityIDFromRuleID(ruleID)
 			if err != nil {
@@ -87,7 +88,7 @@ Examples:
 					}
 				}
 				var supersedeErr error
-				newRuleID, supersedeErr = entityops.SupersedeRuleWith(f, ruleID, body, addedBy, entityops.SupersedeOptions{Realm: realm})
+				newRuleID, supersedeErr = entityops.SupersedeRuleWith(f, ruleID, body, addedBy, entityops.SupersedeOptions{Realm: realm, Overrides: overridesID})
 				if supersedeErr != nil {
 					return supersedeErr
 				}
@@ -97,7 +98,7 @@ Examples:
 						clause, profiles = r.Clause, r.Profiles
 					}
 				}
-				return setOverrides(f, newRuleID, overridesID)
+				return nil
 			})
 			if err != nil {
 				return err

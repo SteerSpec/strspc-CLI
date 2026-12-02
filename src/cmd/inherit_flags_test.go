@@ -96,7 +96,7 @@ func TestRuleAddOverridesInvalid(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error")
 	}
-	testutil.AssertContains(t, err.Error(), "invalid --overrides")
+	testutil.AssertContains(t, err.Error(), "invalid overrides")
 	if n := len(loadEntityFile(t, dir, "SAVACCT").Rules); n != 0 {
 		t.Errorf("rule added despite invalid --overrides: %d rules", n)
 	}
@@ -256,7 +256,7 @@ func TestRuleSupersedeErrors(t *testing.T) {
 		want string
 	}{
 		{"no body", []string{"SAVACCT-001"}, "--body is required"},
-		{"bad overrides", []string{"SAVACCT-001", "--body", "b", "--overrides", "acct-5"}, "invalid --overrides"},
+		{"bad overrides", []string{"SAVACCT-001", "--body", "b", "--overrides", "acct-5"}, "invalid overrides"},
 		{"bad rule ID", []string{"savacct", "--body", "b"}, "savacct"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -270,17 +270,6 @@ func TestRuleSupersedeErrors(t *testing.T) {
 	}
 	if !bytes.Equal(readFiles(t, dir, "SAVACCT.json")["SAVACCT.json"], before["SAVACCT.json"]) {
 		t.Error("SAVACCT.json changed although every command failed")
-	}
-}
-
-func TestSetOverridesUnknownRule(t *testing.T) {
-	f := &entity.File{Rules: []entity.Rule{makeRule("SAVACCT-001", "D", "Cap", "github:alice")}}
-	err := setOverrides(f, "SAVACCT-002", "core:ACCT-005")
-	if err == nil || err.Error() != "rule SAVACCT-002 not found after it was added" {
-		t.Errorf("error = %v, want rule SAVACCT-002 not found", err)
-	}
-	if f.Rules[0].Overrides != nil {
-		t.Error("another rule was given the override")
 	}
 }
 
