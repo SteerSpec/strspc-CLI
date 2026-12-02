@@ -11,7 +11,7 @@ Back to the [README](../README.md).
 
 ```yaml
 rules:
-  - source: github://SteerSpec/strspc-rules@v1.28.0/rules/core   # bumped per rules release
+  - source: github://SteerSpec/strspc-rules@v1.29.0/rules/core   # bumped per rules release
     scope: global
   - source: ./rules/
     scope: global
@@ -38,14 +38,16 @@ refs:
 | `evaluator.endpoint` | Provider endpoint, subject to [endpoint safety](check.md#safety-and-configuration-checks) |
 | `evaluator.model`, `evaluator.effort` | Model and reasoning effort passed to the provider |
 | `cache.ttl` | How long evaluations and `@latest` lookups stay valid |
-| `evaluate_on` | Rule states sent to the evaluator; other states are skipped |
-| `fail_on` | Rule states whose violations fail the check; other violations are warnings |
+| `evaluate_on` | Rule states sent to the evaluator; other states are skipped. Absent, it is D, P and I (SPCFG-012); an empty list evaluates nothing |
+| `fail_on` | Rule states whose violations fail the check; other violations are warnings. Each must be in `evaluate_on`, since only an evaluated rule can be violated (SPCFG-013): otherwise `strspc check` exits 2, as do `rule verify`, `refs` and `standards`, and `strspc doctor` fails `config.states` |
 | `refs.coverage` | Coverage sets for `strspc refs`: every rule of `entities`, in `states` (D, P and I by default), must be cited by a file that `files` matches. See [coverage sets](validate.md#check-that-every-rule-is-cited) |
 
 > [!TIP]
 > Use `scope: global` for a local realm that governs your code, as the CLI's
-> [own config](../.strspc/config.yaml) does. `strspc realm init` suggests `scope: local`, which limits
-> the rules to files under `rules/`, and those are never evaluated.
+> [own config](../.strspc/config.yaml) does, and as `strspc init` and `strspc realm init` suggest.
+> `scope: local` limits the rules to files under the source's own directory (SPCFGSRC-005): for
+> `./rules/`, the rule files, which are never evaluated. A `local` source must be a directory of the
+> project (SPCFGSRC-006); `strspc doctor` warns about one that isn't.
 
 ## See how a project stands
 
@@ -62,7 +64,7 @@ Config: .strspc/config.yaml
   Cache TTL: 24h0m0s
 
 Sources:
-  - github://SteerSpec/strspc-rules@v1.28.0/rules/core (global): pinned, cached, 154 rule(s)
+  - github://SteerSpec/strspc-rules@v1.29.0/rules/core (global): pinned, cached, 154 rule(s)
   - ./rules/ (global): local, 13 rule(s)
 
 Rules: 167 total

@@ -38,7 +38,8 @@ clause of the standard: --clause names it (RUL-015, STDRLM-005), and --profiles
 lists the Realm's profiles the rule belongs to (RUL-016), which the Realm's
 manifest must declare (STDRLM-008) and every rule needs when it declares any
 (STDRLM-018). The rules of one clause in an entity share its profiles
-(STDRLM-009). Neither flag is allowed outside a Standard Realm (RUL-017). The
+(STDRLM-009). Neither flag is allowed outside a Standard Realm (RUL-017), and
+--overrides is refused in one (STDRLM-022). The
 Realm is the one of the nearest realm.json above the entity file, so a
 sub-realm's own.
 
@@ -57,10 +58,11 @@ Examples:
 			if body == "" {
 				return fmt.Errorf("--body is required")
 			}
-			overridesID, err := validateOverrides(overrides)
-			if err != nil {
-				return err
-			}
+			// entityops refuses a value that isn't a rule ID, and any value
+			// in a Standard Realm (STDRLM-022).
+			overridesID := strings.TrimSpace(overrides)
+
+			var err error
 
 			var target entityTarget
 			if subEntity != "" {
@@ -82,7 +84,7 @@ Examples:
 			if err := checkStandardFlags(cmd, realm, dir, target); err != nil {
 				return err
 			}
-			opts := entityops.AddRuleOptions{Clause: clause, Profiles: profiles, Realm: realm}
+			opts := entityops.AddRuleOptions{Clause: clause, Profiles: profiles, Realm: realm, Overrides: overridesID}
 
 			var newRuleID string
 			var oldVersion, version string
@@ -95,7 +97,7 @@ Examples:
 					return addErr
 				}
 				version = f.RuleSet.Version
-				return setOverrides(f, newRuleID, overridesID)
+				return nil
 			})
 			if err != nil {
 				return err

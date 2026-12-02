@@ -401,7 +401,7 @@ func TestRealmInitConfigAlreadyReferenced(t *testing.T) {
 	if err := os.MkdirAll(strspcDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	configContent := fmt.Sprintf("rules:\n  - source: %s\n", target)
+	configContent := fmt.Sprintf("rules:\n  - source: %s\n    scope: global\n", target)
 	if err := os.WriteFile(filepath.Join(strspcDir, "config.yaml"), []byte(configContent), 0o644); err != nil {
 		t.Fatal(err)
 	}

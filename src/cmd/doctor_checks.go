@@ -188,7 +188,7 @@ func doctorConfigChecks(env *doctorEnv) ([]doctorResult, *doctorProject) {
 	if _, err := buildSourceEntries(cfg); err != nil {
 		out = append(out, doctorOutcome(g, "scopes", "", doctorFail, err.Error(), "set each source's scope to local or global"))
 	} else {
-		out = append(out, doctorOutcome(g, "scopes", "", doctorPass, fmt.Sprintf("%d source(s)", len(cfg.Rules)), ""))
+		out = append(out, doctorScopesCheck(env, cfg))
 	}
 	out = append(out, doctorProviderCheck(env, cfg, project))
 	return out, project
@@ -246,7 +246,21 @@ func doctorStatesCheck(cfg *strspcConfig) doctorResult {
 			return doctorOutcome(g, "states", "", doctorFail, err.Error(), "fix "+f.name+" in .strspc/config.yaml")
 		}
 	}
-	return doctorOutcome(g, "states", "", doctorPass, "fail_on: "+orNotSet(strings.Join(normalizeStateCodes(cfg.FailOn), ", ")), "")
+	failOn := normalizeStateCodes(cfg.FailOn)
+	var evaluateOn []string // nil when the key is absent, as check reads it
+	if cfg.EvaluateOn != nil {
+		evaluateOn = normalizeStateCodes(cfg.EvaluateOn)
+	}
+	if err := checkFailOnEvaluated(failOn, evaluateOn); err != nil {
+		return doctorOutcome(g, "states", "", doctorFail, err.Error(),
+			"add the state to evaluate_on, or remove it from fail_on, in .strspc/config.yaml")
+	}
+	evaluated := orNone(effectiveEvaluateOn(evaluateOn))
+	if evaluateOn == nil {
+		evaluated += " (default)"
+	}
+	return doctorOutcome(g, "states", "", doctorPass,
+		"fail_on: "+orNotSet(strings.Join(failOn, ", "))+"; evaluate_on: "+evaluated, "")
 }
 
 // doctorProviderCheck configures the provider as `strspc check` would, with a
@@ -640,4 +654,44 @@ func doctorCICheck(env *doctorEnv) doctorResult {
 		}
 	}
 	return doctorOutcome(g, "ci", "", doctorInfo, "no workflow runs strspc check or strspc lint (strspc ci init writes one)", "strspc ci init")
+}
+
+// doctorScopesCheck warns about a rule source with scope local whose source
+// isn't a directory of the project: a github:// source, a path leaving it, or
+// one that isn't a directory. Local limits the rules to files under that
+// directory, so they apply to no file of the project (SPCFGSRC-006, a Draft
+// rule): a warning, never a failure.
+func doctorScopesCheck(env *doctorEnv, cfg *strspcConfig) doctorResult {
+	const g = "config"
+	var outside []string
+	for _, r := range cfg.Rules {
+		if r.Scope == "local" && !isProjectDir(env.cwd, r.Source) {
+			outside = append(outside, printableText(r.Source))
+		}
+	}
+	if len(outside) > 0 {
+		return doctorOutcome(g, "scopes", "", doctorWarn,
+			fmt.Sprintf("scope local on %s, which isn't a directory of the project, so its rules apply to no file (SPCFGSRC-006)", strings.Join(outside, ", ")),
+			"set scope: global on that source in .strspc/config.yaml")
+	}
+	return doctorOutcome(g, "scopes", "", doctorPass, fmt.Sprintf("%d source(s)", len(cfg.Rules)), "")
+}
+
+// isProjectDir reports whether source names a directory inside the project
+// at dir, looked up through an os.Root so neither .. nor a link leads out.
+func isProjectDir(dir, source string) bool {
+	if strings.TrimSpace(source) == "" || strings.HasPrefix(source, remote.Scheme) || filepath.IsAbs(source) {
+		return false // an empty source names no directory, not the project root
+	}
+	rel := filepath.Clean(filepath.FromSlash(source))
+	if !filepath.IsLocal(rel) {
+		return false
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = root.Close() }()
+	fi, err := root.Stat(rel)
+	return err == nil && fi.IsDir()
 }

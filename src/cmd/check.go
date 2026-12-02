@@ -243,7 +243,8 @@ func (r *checkRun) fail(code int, err error, diags ...result.Diagnostic) error {
 // schema before anything in it is used (a *configSchemaError when it doesn't
 // match), and normalises the settings used by the check. Structural problems
 // the check cannot work around (no rule source, unknown lifecycle state
-// codes) are configuration errors too.
+// codes, a fail_on state that evaluate_on leaves out) are configuration
+// errors too.
 func (r *checkRun) loadConfig() error {
 	cfg, err := loadStrspcConfig(r.ctx, r.cwd)
 	if err != nil {
@@ -283,8 +284,10 @@ func (r *checkRun) loadConfig() error {
 			return err
 		}
 	}
-
-	return nil
+	// The two lists alone decide SPCFG-013, so it is checked here, before
+	// the provider is built: a static-only run meets it too, and a missing
+	// API key doesn't hide it.
+	return checkFailOnEvaluated(r.failOn, r.evaluateOn)
 }
 
 // buildProvider decides between static-only and AI evaluation and constructs
@@ -1147,6 +1150,43 @@ func validateStateCodes(field string, codes []string) error {
 		}
 	}
 	return nil
+}
+
+// effectiveEvaluateOn returns the lifecycle states a run evaluates:
+// evaluateOn, or ruleeval.DefaultEvaluateStates when the key is absent (nil;
+// SPCFG-012). An explicit empty list stays empty and evaluates nothing.
+func effectiveEvaluateOn(evaluateOn []string) []string {
+	if evaluateOn == nil {
+		return ruleeval.DefaultEvaluateStates
+	}
+	return evaluateOn
+}
+
+// checkFailOnEvaluated refuses a fail_on state that the effective
+// evaluate_on leaves out (SPCFG-013): a violation is found only by
+// evaluating the rule, so such a state could never fail a run. Both lists
+// hold normalized, valid codes. The message mirrors ruleeval.New's, naming
+// the first missing state and both lists in lifecycle order.
+func checkFailOnEvaluated(failOn, evaluateOn []string) error {
+	evaluated := effectiveEvaluateOn(evaluateOn)
+	for _, s := range allStateCodes {
+		if slices.Contains(failOn, s) && !slices.Contains(evaluated, s) {
+			return fmt.Errorf("fail_on state %q is not in evaluate_on, so no violation of it can fail a run (fail_on %v, evaluate_on %v; SPCFG-013)",
+				s, lifecycleOrdered(failOn), lifecycleOrdered(evaluated))
+		}
+	}
+	return nil
+}
+
+// lifecycleOrdered returns the distinct codes of states in lifecycle order.
+func lifecycleOrdered(states []string) []string {
+	out := []string{}
+	for _, s := range allStateCodes {
+		if slices.Contains(states, s) {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // envEvaluatorEndpoint is the environment variable that opts in to a custom

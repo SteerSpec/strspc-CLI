@@ -12,7 +12,7 @@ import (
 
 // defaultCoreSource is the global rule source written by `strspc init`.
 // Bumped on every strspc-rules release so fresh projects pin the current core realm.
-const defaultCoreSource = "github://SteerSpec/strspc-rules@v1.28.0/rules/core"
+const defaultCoreSource = "github://SteerSpec/strspc-rules@v1.29.0/rules/core"
 
 // readmeURL is the only documentation link the CLI prints; steerspec.dev/docs
 // pages do not exist yet (CFG-002).
@@ -34,9 +34,10 @@ rules:
   - source: %[1]s
     scope: global
 
-  # Local rules (uncomment after strspc realm init)
+  # Local rules (uncomment after strspc realm init). global applies them to
+  # the whole project; local would limit them to files under ./rules/.
   # - source: ./rules/
-  #   scope: local
+  #   scope: global
 
 # AI evaluator settings
 evaluator:

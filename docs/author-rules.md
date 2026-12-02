@@ -251,8 +251,12 @@ strspc rule promote SAVACCT-001
 ## Realms and dependencies
 
 `strspc realm init` creates `realm.json` and vendors the schemas in `_schema/`
-([SPEC §2.8](https://github.com/SteerSpec/strspc-manager/blob/v1.47.1/docs/SPEC.md#28-realm)). Non-core
-realms should depend on `dev.steerspec.core`, as in the [quick start](../README.md#quick-start).
+([SPEC §2.8](https://github.com/SteerSpec/strspc-manager/blob/v1.47.1/docs/SPEC.md#28-realm)). A realm
+other than `dev.steerspec.core` and its sub-realms must depend on `dev.steerspec.core` (RLM-031), so
+`realm init` declares that dependency at the release it vendors the schemas from. It writes the same
+entry as `--dependency dev.steerspec.core@X.Y.Z=github://SteerSpec/strspc-rules@vX.Y.Z/rules/core`
+would, and its output names the release. A `--dependency` that names `dev.steerspec.core` is used instead.
+`realm add-subrealm` declares none: a sub-realm inherits its parent's (RLM-014).
 
 The schemas are copied unchanged from the `dev.steerspec.core` release tag in `strspc-rules`: the
 `--core-version` you pass, else the core dependency's version, else the latest release. Since core
@@ -356,7 +360,9 @@ neither (RUL-017), so superseding a code Realm's rule that carries them drops th
 and never Implemented (STDRLM-010): `rule promote` refuses Published → Implemented there, without
 verifying. Promoting such a fix to Published terminates the rule it supersedes in the same change
 (STDRLM-013), as `diff` expects (RD030). The clause and profiles of an existing Draft rule can't be changed: abandon
-it and add another.
+it and add another. A Standard Realm's rule declares no overrides (STDRLM-022): `rule add` and `rule supersede`
+refuse `--overrides` there, and `lint` reports a rule that has one as RL047, unless the rule is Abandoned,
+Retired or Terminated.
 
 `check` and `rule verify` never send a Standard Realm's rules to the AI provider (STDRLM-011), whether
 the Realm is a configured rule source or a dependency. Each skip is reported: as warning `RE005`, or as

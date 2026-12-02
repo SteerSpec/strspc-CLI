@@ -31,7 +31,8 @@ parent's.
 **Realm-level checks.** When the directory, or the file's directory, holds a `realm.json`, `lint` also runs
 the checks that need the Realm, as `realm validate` does: a `standard` note resolves against the
 standards declared around it (RL031), and the rules of a Standard Realm, or of a code Realm, meet the
-rules of their kind (RL033 to RL041, RL045). Each sub-realm is judged by its own manifest. A single
+rules of their kind (RL033 to RL041, RL045, RL047). A Standard Realm rule that declares `overrides` is
+RL047 (STDRLM-022), unless it is Abandoned, Retired or Terminated. Each sub-realm is judged by its own manifest. A single
 file gets only its own findings, and `--cross-ref` only those of the files directly in the directory. A
 directory without a `realm.json` isn't a Realm root and gets none of these checks.
 
@@ -155,8 +156,14 @@ come out with the others, in text, `--json` and `--format github`.
 - `files` globs are relative to the project root and follow the patterns above. A set reads its
   files whatever paths, `--include` and `--exclude` the scan is given, and they need not be
   Markdown. Ignored files (`.gitignore`), links and binary files don't count.
+- The Entity files and `realm.json` manifests of the local rule sources and their sub-realms don't
+  count either (SPCFGCOV-007): an Entity file names each rule it defines. They aren't read for the
+  set, so their own findings come only from the scan. Other files there, such as a README, count.
 - A glob that matches no file is a configuration error (exit 2): the set no longer reads what it
-  names. Fix or remove the glob.
+  names. Fix or remove the glob. A glob that matches only Entity files and manifests isn't: every
+  rule of the set is then RF008, and the message says those files don't count.
+- `states`, when given, lists at least one state (SPCFGCOV-004); `states: []` is a configuration
+  error (exit 2). Leave it out for D, P and I.
 - A set's files are checked for RF001 to RF007 too, even a file the scan doesn't select. A file
   that the scan and a set both read, or that two sets read, is checked once, so no finding is
   reported twice.
