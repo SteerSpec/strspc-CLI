@@ -87,13 +87,7 @@ func dependencyOrigin(origin *remote.Ref, source string) *remote.Ref {
 // One that can't be resolved is left to checkConsumed, which refuses whatever
 // was read from it.
 func (r *checkRun) validateDependencies(v *schemaValidator, source string, queue []depRealm) error {
-	cacheDir := filepath.Join(r.cwd, ".strspc", "cache")
-	seen := map[string]bool{}
-	for len(queue) > 0 {
-		d := queue[0]
-		queue = queue[1:]
-		walked := seen[d.realm.Dir]
-		seen[d.realm.Dir] = true
+	return r.walkDependencies(queue, func(d depRealm, walked bool) error {
 		if !walked {
 			if err := v.validateRealmTree(d.realm.Dir); err != nil {
 				return fmt.Errorf("validating a dependency: %w", err)
@@ -104,10 +98,35 @@ func (r *checkRun) validateDependencies(v *schemaValidator, source string, queue
 			return fmt.Errorf("checking a dependency: %w", err)
 		}
 		if walked {
-			continue
+			return nil
 		}
 		if err := v.indexRealm(source, d.realm.Dir, d.realm.Realm); err != nil {
 			return fmt.Errorf("indexing a dependency: %w", err)
+		}
+		return nil
+	}, nil)
+}
+
+// walkDependencies calls visit for each realm in queue, and for each of
+// their own dependencies that an `inherits` or an `extends` note in them
+// names, which it resolves as check does; walked is true when the realm's
+// directory was visited before. Each declaration of those own dependencies
+// is passed to declared, when not nil, with the realm declaring it and
+// whether it resolved. strspc sources --local walks the same dependencies
+// through here.
+func (r *checkRun) walkDependencies(queue []depRealm, visit func(d depRealm, walked bool) error, declared func(d depRealm, decl entity.RealmDep, resolved bool) error) error {
+	cacheDir := filepath.Join(r.cwd, ".strspc", "cache")
+	seen := map[string]bool{}
+	for len(queue) > 0 {
+		d := queue[0]
+		queue = queue[1:]
+		walked := seen[d.realm.Dir]
+		seen[d.realm.Dir] = true
+		if err := visit(d, walked); err != nil {
+			return err
+		}
+		if walked {
+			continue
 		}
 		var needed []entity.RealmDep
 		for _, decl := range d.realm.Realm.Dependencies {
@@ -131,6 +150,14 @@ func (r *checkRun) validateDependencies(v *schemaValidator, source string, queue
 				src = needed[i].Source
 			}
 			queue = append(queue, depRealm{next, dependencyOrigin(d.origin, src)})
+		}
+		if declared != nil {
+			for _, decl := range needed {
+				ok := slices.ContainsFunc(out.Dependencies, func(x *realmresolve.ResolvedRealm) bool { return x.Realm.Realm.ID == decl.RealmID })
+				if err := declared(d, decl, ok); err != nil {
+					return err
+				}
+			}
 		}
 	}
 	return nil

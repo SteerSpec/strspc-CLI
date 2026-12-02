@@ -178,6 +178,12 @@ type checkRun struct {
 	repoDir    string
 	diffSource diffSource
 	diff       string
+
+	// offline resolves the local sources only, for strspc sources --local:
+	// github:// sources and dependencies are never fetched, and the
+	// resolution errors that only say a remote realm wasn't fetched are
+	// left out (offlineResolutionError).
+	offline bool
 }
 
 func runCheck(ctx context.Context, out, errOut io.Writer, cwd string, o *checkOptions) error {
@@ -250,6 +256,13 @@ func (r *checkRun) loadConfig() error {
 	if err != nil {
 		return err
 	}
+	return r.useConfig(cfg)
+}
+
+// useConfig takes cfg, a parsed configuration, as the run's: the part of
+// loadConfig after the file is read and validated.
+func (r *checkRun) useConfig(cfg *strspcConfig) error {
+	var err error
 	r.cfg = cfg
 
 	r.entries, err = buildSourceEntries(cfg)
@@ -375,17 +388,20 @@ func (r *checkRun) resolveRules() error {
 // diagnostics are left in r.resolutionDiags for the caller to render.
 func (r *checkRun) resolveSources() error {
 	cacheDir := filepath.Join(r.cwd, ".strspc", "cache")
-	r.fetcher = newRemoteFetcher(cacheDir, r.ttl)
-
-	opts := []ruleresolve.Option{
-		ruleresolve.WithBaseDir(r.cwd),
-		ruleresolve.WithCacheDir(cacheDir),
-		ruleresolve.WithRemoteFetcher(r.fetcher),
+	entries := r.entries
+	opts := []ruleresolve.Option{ruleresolve.WithBaseDir(r.cwd)}
+	if r.offline {
+		// No cache and no fetcher: a github:// source is never read, so it
+		// is left out here and listed by its URL instead.
+		entries = slices.DeleteFunc(slices.Clone(entries), func(e ruleresolve.SourceEntry) bool { return !isLocalSource(e.Source) })
+	} else {
+		r.fetcher = newRemoteFetcher(cacheDir, r.ttl)
+		opts = append(opts, ruleresolve.WithCacheDir(cacheDir), ruleresolve.WithRemoteFetcher(r.fetcher))
+		if r.ttl > 0 {
+			opts = append(opts, ruleresolve.WithCacheTTL(r.ttl))
+		}
 	}
-	if r.ttl > 0 {
-		opts = append(opts, ruleresolve.WithCacheTTL(r.ttl))
-	}
-	resolver, err := ruleresolve.New(r.entries, opts...)
+	resolver, err := ruleresolve.New(entries, opts...)
 	if err != nil {
 		return fmt.Errorf("initializing resolver: %w", err)
 	}
@@ -401,6 +417,9 @@ func (r *checkRun) resolveSources() error {
 		diags = append(diags, r.resolveRealmDeps(cacheDir)...)
 	}
 
+	if r.offline {
+		diags = offlineDiagnostics(diags)
+	}
 	var fatal int
 	for _, d := range diags {
 		if d.Severity == result.Error {
@@ -494,6 +513,11 @@ func (r *checkRun) validateRuleSchemas() error {
 // a realm fetched from origin, or a local one when origin is nil. The extra
 // options come last, so they win.
 func (r *checkRun) realmResolver(cacheDir string, origin *remote.Ref, extra ...realmresolve.Option) *realmresolve.RealmResolver {
+	if r.offline {
+		// No cache directory and no fetcher: a github:// dependency fails
+		// to resolve (RR012) without a request.
+		return realmresolve.New()
+	}
 	opts := []realmresolve.Option{
 		realmresolve.WithCacheDir(cacheDir),
 		realmresolve.WithRemoteFetcher(r.fetcher),
@@ -588,6 +612,9 @@ func (r *checkRun) checkDependencySources() error {
 // for local sources, the cache directory for github:// ones (already
 // downloaded by the resolver, so this never hits the network).
 func (r *checkRun) sourceDir(e ruleresolve.SourceEntry) (string, error) {
+	if r.offline && !isLocalSource(e.Source) {
+		return "", nil
+	}
 	if strings.HasPrefix(e.Source, remote.Scheme) {
 		ref, err := remote.ParseGitHub(e.Source)
 		if err != nil {

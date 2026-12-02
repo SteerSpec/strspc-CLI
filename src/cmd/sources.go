@@ -1,0 +1,636 @@
+package cmd
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/spf13/cobra"
+
+	"github.com/SteerSpec/strspc-manager/src/entity"
+	"github.com/SteerSpec/strspc-manager/src/realmresolve"
+	"github.com/SteerSpec/strspc-manager/src/result"
+)
+
+// The kinds of path strspc sources --local lists.
+const (
+	sourceKindConfig     = "config"
+	sourceKindRuleSource = "rule_source"
+	sourceKindManifest   = "realm_manifest"
+	sourceKindSubRealm   = "sub_realm"
+	sourceKindDependency = "dependency"
+	sourceKindParent     = "parent_manifest"
+	sourceKindCache      = "cache"
+	sourceKindLink       = "link"
+	sourceKindRemote     = "remote"
+)
+
+// sourcePath is one path strspc would read.
+type sourcePath struct {
+	// Path is slash-separated and relative to the root when inside it,
+	// absolute otherwise; for kind remote, the github:// source.
+	Path string `json:"path"`
+	Kind string `json:"kind"`
+	// Origin is the path, as Path gives it, of the file that declared it:
+	// the config or a realm.json. For a link, the path read through it.
+	Origin string `json:"origin"`
+	// Exists is false for a path strspc looks for and reads when it is
+	// there: a parent realm.json that may list the realm as a sub-realm, or
+	// .strspc/cache.
+	Exists bool `json:"exists"`
+}
+
+// sourcesFor are the operations sources --local lists the reads of. check
+// and refs read the same local paths: both load the config, resolve its
+// sources and their realms through checkRun, and validate them.
+var sourcesFor = []string{"check", "refs"}
+
+func newSourcesCmd() *cobra.Command {
+	var (
+		local  bool
+		forOp  string
+		format string
+		from   string
+	)
+	cmd := &cobra.Command{
+		Use:   "sources",
+		Short: "List the local paths strspc check or refs would read",
+		Long: `List every local path strspc check (or strspc refs) reads to find its rules,
+resolved by the same code as those commands: .strspc/config.yaml, each local
+rule source, the realm.json of each realm and sub-realm under them, their local
+dependencies, the dependencies an inherits or extends note reaches, and the
+parent realm.json strspc looks for above each realm, or above a source that has
+none. A directory entry means everything under it; each link under it is listed
+with its target. Paths outside the root that strspc only looks for, such as a
+parent realm.json above it, aren't listed: a pull request can't change them. github:// sources and dependencies are listed with kind
+remote and never fetched: the command makes no network request.
+
+Each entry has a path (relative to the root when inside it, absolute otherwise),
+a kind (config, cache, rule_source, realm_manifest, sub_realm, dependency,
+parent_manifest, link, link_target, remote), the origin that declared it, and
+whether it exists. .strspc/cache is listed because check reads github://
+sources and cached evaluations from it when present. A link inside the root is
+listed with its target.
+
+--format json (the default) prints {"for": ..., "paths": [...]}. --format nul
+prints, for each entry, its path, kind, origin and exists (true or false), each
+followed by a NUL byte.
+
+It fails, printing nothing, when the resolution fails or is ambiguous: a source
+that doesn't exist, a path that leaves the root, a link out of it, a manifest
+with duplicate keys or keys that only match a field case-insensitively. The
+config isn't validated against its schema here, since that needs the network:
+strspc check does it.
+
+--for check (the default) or refs: both read the same paths today.
+--from resolves against another tree, such as a checkout of a pull request's
+base, as if run there.
+
+Examples:
+  strspc sources --local
+  strspc sources --local --for refs --format nul
+  strspc sources --local --from ../base`,
+		Args:          cobra.NoArgs,
+		SilenceUsage:  true,
+		SilenceErrors: true,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if !local {
+				return withExitCode(exitConfig, errors.New("only --local is supported: list the local paths with strspc sources --local"))
+			}
+			if !slices.Contains(sourcesFor, forOp) {
+				return withExitCode(exitConfig, fmt.Errorf("invalid --for %q: must be check or refs", printableText(forOp)))
+			}
+			if format != "json" && format != "nul" {
+				return withExitCode(exitConfig, fmt.Errorf("invalid --format %q: must be json or nul", printableText(format)))
+			}
+			root := from
+			if root == "" {
+				root = "."
+			}
+			paths, err := localSourcePaths(cmd.Context(), root)
+			if err != nil {
+				return withExitCode(exitConfig, err)
+			}
+			// Written whole, only once everything resolved: a failure
+			// prints nothing.
+			var buf bytes.Buffer
+			if format == "json" {
+				out := struct {
+					For   string       `json:"for"`
+					Paths []sourcePath `json:"paths"`
+				}{forOp, paths}
+				enc := json.NewEncoder(&buf)
+				enc.SetIndent("", "  ")
+				if err := enc.Encode(out); err != nil {
+					return withExitCode(exitOutput, err)
+				}
+			} else {
+				for _, p := range paths {
+					for _, f := range []string{p.Path, p.Kind, p.Origin, fmt.Sprint(p.Exists)} {
+						buf.WriteString(f)
+						buf.WriteByte(0)
+					}
+				}
+			}
+			if _, err := cmd.OutOrStdout().Write(buf.Bytes()); err != nil {
+				return withExitCode(exitOutput, err)
+			}
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&local, "local", false, "list the local paths (required)")
+	cmd.Flags().StringVar(&forOp, "for", "check", "the command whose reads to list: check or refs")
+	cmd.Flags().StringVar(&format, "format", "json", "output format: json or nul")
+	cmd.Flags().StringVar(&from, "from", "", "resolve against this tree instead of the working directory")
+	return cmd
+}
+
+// offlineDiagnostics drops from diags the errors of an offline resolution
+// that only say a remote realm wasn't fetched: RR012 for a github://
+// dependency, and RR013 for an inherits that goes through one. Any other
+// error stays, so the listing fails.
+func offlineDiagnostics(diags []result.Diagnostic) []result.Diagnostic {
+	remoteIDs := map[string]bool{}
+	for _, d := range diags {
+		if d.Code == "RR012" && strings.Contains(d.Path, "://") {
+			var id string
+			if _, err := fmt.Sscanf(d.Message, "dependency %q:", &id); err == nil {
+				remoteIDs[id] = true
+			}
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(diags), func(d result.Diagnostic) bool {
+		switch {
+		case d.Code == "RR012" && strings.Contains(d.Path, "://"):
+			return true
+		case d.Code == "RR013":
+			for id := range remoteIDs {
+				if strings.Contains(d.Message, "dependency "+id+" of realm ") && strings.HasSuffix(d.Message, "could not be resolved") {
+					return true
+				}
+			}
+		}
+		return false
+	})
+}
+
+// sourceLister collects the paths of one listing.
+type sourceLister struct {
+	root  string // absolute, links resolved
+	given string // absolute, as given: a link above the root stays
+
+	paths []sourcePath
+	seen  map[string]bool
+}
+
+// rel returns p as a listing shows it, and whether it is inside the root.
+func (l *sourceLister) rel(p string) (string, bool) {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return filepath.ToSlash(p), false
+	}
+	for _, root := range []string{l.root, l.given} {
+		r, err := filepath.Rel(root, abs)
+		if err == nil && r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator)) && !filepath.IsAbs(r) {
+			return filepath.ToSlash(r), true
+		}
+	}
+	return filepath.ToSlash(abs), false
+}
+
+// add lists the local path p. A path inside the root that a link leads to is
+// listed with the link; a link out of the root, or a declared path outside
+// it, is an error.
+func (l *sourceLister) add(p, kind, origin string, declared bool) error {
+	shown, inside := l.rel(p)
+	if !inside && declared {
+		return fmt.Errorf("%s %s is outside %s", kind, printableText(shown), printableText(l.root))
+	}
+	exists := true
+	if _, err := os.Lstat(p); err != nil {
+		if !errors.Is(err, os.ErrNotExist) || (kind != sourceKindParent && kind != sourceKindCache) {
+			return fmt.Errorf("%s %s: %w", kind, printableText(shown), err)
+		}
+		exists = false
+	}
+	if inside && exists {
+		if err := l.addLinks(shown); err != nil {
+			return err
+		}
+	}
+	key := shown + "\x00" + kind
+	if l.seen[key] {
+		return nil
+	}
+	l.seen[key] = true
+	l.paths = append(l.paths, sourcePath{Path: shown, Kind: kind, Origin: origin, Exists: exists})
+	return nil
+}
+
+// addLinks lists each link on the way from the root to p, which is inside
+// it, with the path it leads to. A link that leads out of the root is an
+// error: the gate couldn't restore what it reads.
+func (l *sourceLister) addLinks(shown string) error {
+	cur := l.root
+	for _, part := range strings.Split(filepath.FromSlash(shown), string(filepath.Separator)) {
+		cur = filepath.Join(cur, part)
+		fi, err := os.Lstat(cur)
+		if err != nil {
+			return fmt.Errorf("looking at %s: %w", printableText(cur), err)
+		}
+		if !isLinkOrJunction(cur, fi.Mode()) {
+			continue
+		}
+		target, err := filepath.EvalSymlinks(cur)
+		if err != nil {
+			return fmt.Errorf("following the link %s: %w", printableText(cur), err)
+		}
+		linkShown, _ := l.rel(cur)
+		targetShown, inside := l.rel(target)
+		if !inside {
+			return fmt.Errorf("the link %s leads out of %s, to %s", printableText(linkShown), printableText(l.root), printableText(targetShown))
+		}
+		for _, e := range []sourcePath{{linkShown, sourceKindLink, shown, true}, {targetShown, sourceKindLink + "_target", linkShown, true}} {
+			if key := e.Path + "\x00" + e.Kind; !l.seen[key] {
+				l.seen[key] = true
+				l.paths = append(l.paths, e)
+			}
+		}
+	}
+	return nil
+}
+
+func (l *sourceLister) addRemote(source, origin string) {
+	key := source + "\x00" + sourceKindRemote
+	if !l.seen[key] {
+		l.seen[key] = true
+		l.paths = append(l.paths, sourcePath{Path: source, Kind: sourceKindRemote, Origin: origin, Exists: true})
+	}
+}
+
+// addManifest lists dir/realm.json, after checking its keys, and its remote
+// dependencies.
+func (l *sourceLister) addManifest(dir string, rf *entity.RealmFile, origin string) (string, error) {
+	path := filepath.Join(dir, "realm.json")
+	if err := l.add(path, sourceKindManifest, origin, true); err != nil {
+		return "", err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("reading %s: %w", printableText(path), err)
+	}
+	shown, _ := l.rel(path)
+	if err := checkJSONKeys(data); err != nil {
+		return "", fmt.Errorf("%s: %w", printableText(shown), err)
+	}
+	if rf != nil {
+		for _, dep := range rf.Dependencies {
+			if !isLocalSource(dep.Source) {
+				l.addRemote(dep.Source, shown)
+			}
+		}
+	}
+	return shown, nil
+}
+
+// addParents lists the realm.json strspc looks for above the realm in dir:
+// one that lists it as a sub-realm chooses its schemas, and its standards
+// apply (entity.ParentRealm). Like schemaValidator.listingRealm, the look
+// goes up while each manifest lists the directory below it.
+func (l *sourceLister) addParents(dir, origin string) error {
+	v := newSchemaValidator(context.Background())
+	for depth := 0; depth < maxSubRealmDepth; depth++ {
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return nil
+		}
+		path := filepath.Join(parent, "realm.json")
+		if _, inside := l.rel(path); !inside {
+			return nil // a pull request can't change it
+		}
+		if err := l.addProbe(path, origin); err != nil {
+			return err
+		}
+		next, lists := v.listingRealm(dir)
+		if !lists {
+			return nil
+		}
+		dir = next
+	}
+	return nil
+}
+
+// addProbe lists path, a realm.json strspc reads when it is there, after
+// checking its keys.
+func (l *sourceLister) addProbe(path, origin string) error {
+	if err := l.add(path, sourceKindParent, origin, false); err != nil {
+		return err
+	}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("reading %s: %w", printableText(path), err)
+	}
+	if err := checkJSONKeys(data); err != nil {
+		shown, _ := l.rel(path)
+		return fmt.Errorf("%s: %w", printableText(shown), err)
+	}
+	return nil
+}
+
+// addGoverning lists the realm.json strspc looks for above dir, a local rule
+// source that holds none: the schemas of each entity file come from the
+// nearest manifest at or above its directory (realmDirOf). Those inside dir
+// are covered by dir's entry; those outside the root, which a pull request
+// can't change, aren't listed.
+func (l *sourceLister) addGoverning(dir, origin string) error {
+	if _, err := os.Lstat(filepath.Join(dir, "realm.json")); err == nil {
+		return nil
+	}
+	for d := filepath.Dir(dir); ; d = filepath.Dir(d) {
+		path := filepath.Join(d, "realm.json")
+		if _, inside := l.rel(path); !inside {
+			return nil
+		}
+		if err := l.addProbe(path, origin); err != nil {
+			return err
+		}
+		if _, err := os.Lstat(path); err == nil || filepath.Dir(d) == d {
+			return nil
+		}
+	}
+}
+
+// addLinksUnder lists each link below dir, a directory whose content strspc
+// reads, with its target; one that leads out of the root is an error. The
+// walk doesn't follow links: a directory link is listed, and its target is
+// then a directory entry of its own.
+func (l *sourceLister) addLinksUnder(dir string) error {
+	return filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return fmt.Errorf("walking %s: %w", printableText(dir), err)
+		}
+		if p == dir || d.Type()&fs.ModeSymlink == 0 {
+			return nil
+		}
+		shown, inside := l.rel(p)
+		if !inside {
+			return fmt.Errorf("%s is outside %s", printableText(shown), printableText(l.root))
+		}
+		return l.addLinks(shown)
+	})
+}
+
+// localSourcePaths lists what check reads under root to find its rules,
+// through the run check makes, offline.
+func localSourcePaths(ctx context.Context, root string) ([]sourcePath, error) {
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return nil, fmt.Errorf("resolving %s: %w", printableText(root), err)
+	}
+	given := abs
+	if abs, err = filepath.EvalSymlinks(abs); err != nil {
+		return nil, fmt.Errorf("resolving %s: %w", printableText(root), err)
+	}
+	l := &sourceLister{root: abs, given: given, seen: map[string]bool{}}
+
+	// The config, read and parsed as check reads it. Its schema needs the
+	// network; check validates it.
+	configPath := filepath.Join(abs, ".strspc", "config.yaml")
+	raw, err := readStrspcConfig(abs)
+	if err != nil {
+		return nil, err
+	}
+	if err := l.add(configPath, sourceKindConfig, "", true); err != nil {
+		return nil, err
+	}
+	cfg, err := parseStrspcConfig(raw)
+	if err != nil {
+		return nil, err
+	}
+	configShown, _ := l.rel(configPath)
+	// check reads github:// sources from this cache when they are there,
+	// and its evaluation cache: a tree that holds one chooses them.
+	if err := l.add(filepath.Join(abs, ".strspc", "cache"), sourceKindCache, configShown, true); err != nil {
+		return nil, err
+	}
+
+	r := &checkRun{ctx: ctx, out: io.Discard, errOut: io.Discard, cwd: abs, opts: checkOptions{format: formatHuman}, offline: true}
+	if err := r.useConfig(cfg); err != nil {
+		return nil, err
+	}
+	for _, e := range r.entries {
+		if !isLocalSource(e.Source) {
+			l.addRemote(e.Source, configShown)
+			continue
+		}
+		dir, err := r.sourceDir(e)
+		if err != nil {
+			return nil, fmt.Errorf("rule source %s: %w", printableText(e.Source), err)
+		}
+		if err := l.add(dir, sourceKindRuleSource, configShown, true); err != nil {
+			return nil, err
+		}
+		if err := l.addGoverning(dir, configShown); err != nil {
+			return nil, err
+		}
+	}
+	if err := r.resolveSources(); err != nil {
+		return nil, fmt.Errorf("%w: %s", err, resolutionSummary(r.resolutionDiags))
+	}
+	for _, rf := range r.resolved {
+		shown, inside := l.rel(rf.Path)
+		if !inside {
+			return nil, fmt.Errorf("rule file %s is outside %s", printableText(shown), printableText(abs))
+		}
+		if err := l.addLinks(shown); err != nil {
+			return nil, err
+		}
+	}
+
+	deps := map[string][]depRealm{}
+	// The manifest declaring each dependency, by realm ID, for its origin.
+	declaredBy := map[string]string{}
+	for _, source := range sortedKeys(r.realmTrees) {
+		t := r.realmTrees[source]
+		manifest, err := l.addManifest(t.dir, t.manifest, configShown)
+		if err != nil {
+			return nil, err
+		}
+		if err := l.addParents(t.dir, manifest); err != nil {
+			return nil, err
+		}
+		for _, dep := range t.manifest.Dependencies {
+			if _, ok := declaredBy[dep.RealmID]; !ok {
+				declaredBy[dep.RealmID] = manifest
+			}
+		}
+		for _, sub := range t.resolved.SubRealms {
+			if err := l.add(sub.Dir, sourceKindSubRealm, manifest, true); err != nil {
+				return nil, err
+			}
+			subManifest, err := l.addManifest(sub.Dir, sub.Realm, manifest)
+			if err != nil {
+				return nil, err
+			}
+			for _, dep := range sub.Realm.Dependencies {
+				if _, ok := declaredBy[dep.RealmID]; !ok {
+					declaredBy[dep.RealmID] = subManifest
+				}
+			}
+		}
+		deps[source] = sourceDependencies(source, t)
+	}
+	for _, source := range sortedKeys(deps) {
+		err := r.walkDependencies(deps[source], func(d depRealm, walked bool) error {
+			if walked {
+				return nil
+			}
+			return l.addDependency(d.realm, declaredBy[d.realm.Realm.Realm.ID])
+		}, func(d depRealm, decl entity.RealmDep, resolved bool) error {
+			from, _ := l.rel(filepath.Join(d.realm.Dir, "realm.json"))
+			if _, ok := declaredBy[decl.RealmID]; !ok {
+				declaredBy[decl.RealmID] = from
+			}
+			switch {
+			case !isLocalSource(decl.Source):
+				l.addRemote(decl.Source, from)
+			case !resolved:
+				return fmt.Errorf("dependency %s of %s, which an inherits or extends note names, doesn't resolve", printableText(decl.RealmID), printableText(from))
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	// Last: every directory whose content is read is known.
+	for _, p := range slices.Clone(l.paths) {
+		if p.Kind != sourceKindRuleSource && p.Kind != sourceKindSubRealm && p.Kind != sourceKindDependency {
+			continue
+		}
+		if err := l.addLinksUnder(filepath.Join(abs, filepath.FromSlash(p.Path))); err != nil {
+			return nil, err
+		}
+	}
+	return l.paths, nil
+}
+
+// addDependency lists a local dependency: its directory, its manifest, the
+// parent manifest looked for above it, and its sub-realms.
+func (l *sourceLister) addDependency(d *realmresolve.ResolvedRealm, origin string) error {
+	if err := l.add(d.Dir, sourceKindDependency, origin, true); err != nil {
+		return err
+	}
+	shown, _ := l.rel(d.Dir)
+	manifest, err := l.addManifest(d.Dir, d.Realm, shown)
+	if err != nil {
+		return err
+	}
+	for _, sub := range d.Realm.SubRealms {
+		// Read on demand by inheritance lookups (dependencySubManifests).
+		if isSubRealmName(sub) {
+			if err := l.add(filepath.Join(d.Dir, sub), sourceKindSubRealm, manifest, true); err != nil {
+				return err
+			}
+		}
+	}
+	return l.addParents(d.Dir, manifest)
+}
+
+// resolutionSummary is the error diagnostics of a failed resolution, on one
+// line.
+func resolutionSummary(diags []result.Diagnostic) string {
+	var msgs []string
+	for _, d := range diags {
+		if d.Severity == result.Error {
+			msgs = append(msgs, d.Code+" "+sanitizeLine(d.Message))
+		}
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// checkJSONKeys refuses JSON whose objects hold a key twice, or two keys
+// that encoding/json would take for one, or a key encoding/json would match
+// to a field of another spelling: an upper-case ASCII letter, or a letter
+// such as the Kelvin sign or the long s that folds to an ASCII one. strspc
+// reads manifests with encoding/json, which takes the last of duplicates and
+// matches keys case-insensitively; another reader wouldn't.
+func checkJSONKeys(data []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	var walk func() error
+	walk = func() error {
+		tok, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		switch tok {
+		case json.Delim('{'):
+			keys := map[string]string{}
+			for dec.More() {
+				kt, err := dec.Token()
+				if err != nil {
+					return err
+				}
+				k, _ := kt.(string)
+				if bad := foldedKey(k); bad != "" {
+					return fmt.Errorf("key %q %s", k, bad)
+				}
+				fold := strings.ToLower(k)
+				if prev, ok := keys[fold]; ok {
+					return fmt.Errorf("key %q is given twice (also as %q)", k, prev)
+				}
+				keys[fold] = k
+				if err := walk(); err != nil {
+					return err
+				}
+			}
+			_, err := dec.Token() // }
+			return err
+		case json.Delim('['):
+			for dec.More() {
+				if err := walk(); err != nil {
+					return err
+				}
+			}
+			_, err := dec.Token() // ]
+			return err
+		}
+		return nil
+	}
+	if err := walk(); err != nil {
+		return fmt.Errorf("refused: %w", err)
+	}
+	return nil
+}
+
+// foldedKey says why encoding/json could match k to a field of another
+// spelling, or "" when it can't.
+func foldedKey(k string) string {
+	for _, c := range k {
+		switch {
+		case c >= 'A' && c <= 'Z':
+			return "has an upper-case letter, which encoding/json matches to a lower-case field"
+		case c >= utf8.RuneSelf:
+			for f := unicode.SimpleFold(c); f != c; f = unicode.SimpleFold(f) {
+				if f < utf8.RuneSelf {
+					return fmt.Sprintf("holds %U, which encoding/json folds to %q", c, f)
+				}
+			}
+		}
+	}
+	return ""
+}

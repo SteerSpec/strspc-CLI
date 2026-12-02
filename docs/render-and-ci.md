@@ -146,6 +146,34 @@ jobs:
 | `strspc-check.yml` | `check`, or `check --static-only` without a key | `cache: true` only where every rule source is public: the cache stores explanations that fork PRs can restore |
 | `strspc-deps-bump.yml` | `realm dep upgrade`, then opens one pull request | Run it on a schedule; it never merges |
 
+### What strspc reads
+
+`strspc sources --local` lists every local path `check` (or `refs`, `--for refs`) reads to find its
+rules, through the same resolution as those commands, with no network request:
+
+```bash
+strspc sources --local                        # JSON: {"for": "check", "paths": [...]}
+strspc sources --local --format nul           # path, kind, origin, exists, each NUL-terminated
+strspc sources --local --from ../base         # resolve against another tree, such as the PR's base
+```
+
+- Each entry has a `path` (relative to the root, absolute outside it), a `kind` (`config`, `cache`,
+  `rule_source`, `realm_manifest`, `sub_realm`, `dependency`, `parent_manifest`, `link`,
+  `link_target`, `remote`), the `origin` that declared it, and whether it `exists`. A directory
+  entry covers everything under it.
+- It lists `.strspc/config.yaml`, `.strspc/cache` (check reads cached github:// sources from it), each
+  local rule source, the manifests of its realms and sub-realms, their local dependencies, the
+  dependencies an `inherits` or `extends` note reaches, and the parent `realm.json` looked for above
+  each realm, even when absent. `github://` sources and dependencies are listed as `remote`, never
+  fetched.
+- A link inside the root is listed with its target. It fails, printing nothing, on any resolution
+  error: a missing source or dependency, a path or link leaving the root, a manifest with a key given
+  twice or one that only matches case-insensitively (such as the Kelvin sign or the long s).
+- The config isn't validated against its schema, which needs the network; `check` does it.
+
+A trusted CI gate can run it on a checkout of the base, restore each listed path from the base, and
+fail when the pull request's own list differs.
+
 ### Manual steps
 
 Outside those workflows, run the CLI through the [setup action](../README.md#installation):
