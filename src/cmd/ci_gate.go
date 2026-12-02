@@ -99,7 +99,7 @@ var gateVars = []gateVar{
 	{
 		name: "STRSPC_RELEASE_BRANCH", def: "",
 		effective: func(v string) string { return v },
-		valid:     ciSafeValue.MatchString,
+		valid:     validBranchName,
 	},
 }
 
@@ -154,6 +154,25 @@ type gatePlan struct {
 	// ungated is true when the plan turns every job of the gate off: the
 	// repository has neither a realm nor a config. --apply refuses it.
 	ungated bool
+	// releaseBranch is the STRSPC_RELEASE_BRANCH opted into with
+	// --release-branch, "" for none.
+	releaseBranch string
+}
+
+// validBranchName reports whether b is a branch name strspc ci gate may set:
+// a safe value (ciSafeValue) that git accepts as a branch.
+func validBranchName(b string) bool {
+	if !ciSafeValue.MatchString(b) || strings.HasPrefix(b, "/") || strings.HasSuffix(b, "/") ||
+		strings.HasSuffix(b, ".lock") || strings.HasSuffix(b, ".") || strings.Contains(b, "..") ||
+		strings.Contains(b, "//") || strings.Contains(b, "@{") || strings.Contains(b, ":") || strings.Contains(b, "~") {
+		return false
+	}
+	for _, part := range strings.Split(b, "/") {
+		if strings.HasPrefix(part, ".") {
+			return false
+		}
+	}
+	return true
 }
 
 func (p *gatePlan) want(name string) *gateWant {
@@ -248,8 +267,9 @@ func realmID(dir, rulesPath string) string {
 
 // deriveGate derives the variables the repository at dir needs from its
 // callers and files. branchExists reports whether the repository has a
-// branch.
-func deriveGate(dir string, branchExists func(string) (bool, error)) (*gatePlan, error) {
+// branch. releaseBranch is the STRSPC_RELEASE_BRANCH the user opted into
+// (--release-branch), "" for none.
+func deriveGate(dir string, branchExists func(string) (bool, error), releaseBranch string) (*gatePlan, error) {
 	callers := gateCallers(dir)
 	plan := &gatePlan{rulesPath: ciDefaultRulesDir}
 	if v, _, ok := callerInput(callers, "path", reusableLint); ok && hasRealmManifest(dir, v) {
@@ -335,7 +355,13 @@ func deriveGate(dir string, branchExists func(string) (bool, error)) (*gatePlan,
 		keep("STRSPC_REQUIRE_EVALUATOR", hasConfig, "no caller passes require-evaluator: kept as set")
 	}
 
-	release := ""
+	// STRSPC_RELEASE_BRANCH skips the lifecycle diff on pull requests from
+	// the branch into main. It is safe only where the branch changes through
+	// pull requests alone, which the repository's files can't show, so it is
+	// never derived: it is set only on --release-branch, which --apply checks
+	// against the branch's rules. Without it, it is kept as set, and a
+	// develop that promotes into main is only suggested.
+	suggest := ""
 	hasDevelop, err := branchExists("develop")
 	if err != nil {
 		return nil, err
@@ -346,16 +372,21 @@ func deriveGate(dir string, branchExists func(string) (bool, error)) (*gatePlan,
 			return nil, err
 		}
 		if hasMain {
-			release = "develop"
+			suggest = "develop"
 		}
 	}
-	if release != "" {
-		// The README sets it only where the ruleset covers the branch,
-		// which the repository can't show: the note says so.
-		add("STRSPC_RELEASE_BRANCH", true, release, "develop promotes into main")
-		plan.notes = append(plan.notes, "set STRSPC_RELEASE_BRANCH=develop only if the organization ruleset covers develop, so it changes only through pull requests that were themselves diffed")
-	} else {
-		keep("STRSPC_RELEASE_BRANCH", true, "no develop branch that promotes into main: kept as set")
+	switch {
+	case releaseBranch != "":
+		add("STRSPC_RELEASE_BRANCH", true, releaseBranch, "--release-branch")
+		plan.releaseBranch = releaseBranch
+		plan.notes = append(plan.notes, "--apply sets STRSPC_RELEASE_BRANCH only once the GitHub API shows a pull_request rule on "+
+			printableText(releaseBranch)+"; set it by hand only after checking that")
+	case suggest != "":
+		keep("STRSPC_RELEASE_BRANCH", true, "kept as set; develop promotes into main: --release-branch develop sets it")
+		plan.notes = append(plan.notes, "STRSPC_RELEASE_BRANCH skips the lifecycle diff on pull requests from that branch into main. "+
+			"Pass --release-branch develop only if branch rules require a pull request to change develop; --apply checks that it does")
+	default:
+		keep("STRSPC_RELEASE_BRANCH", true, "kept as set; no develop branch that promotes into main")
 	}
 
 	for _, w := range plan.wants {
@@ -523,6 +554,32 @@ func (a *gateAPI) branchExists(branch string) (bool, error) {
 	return false, a.apiError("looking up branch "+branch+" of "+a.owner+"/"+a.repo, resp)
 }
 
+// branchRequiresPR reports whether the rules that apply to branch, those of
+// the repository's and its organization's rulesets, include a pull_request
+// rule: the branch then changes only through pull requests.
+func (a *gateAPI) branchRequiresPR(branch string) (bool, error) {
+	resp, err := a.do(http.MethodGet, a.path("/rules/branches/%s", branch), nil)
+	if err != nil {
+		return false, fmt.Errorf("reading the rules of branch %s: %w", printableText(branch), err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return false, a.apiError("reading the rules of branch "+printableText(branch), resp)
+	}
+	var rules []struct {
+		Type string `json:"type"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&rules); err != nil {
+		return false, fmt.Errorf("decoding the rules of branch %s: %w", printableText(branch), err)
+	}
+	return slices.ContainsFunc(rules, func(r struct {
+		Type string `json:"type"`
+	},
+	) bool {
+		return r.Type == "pull_request"
+	}), nil
+}
+
 // setVariable creates or updates a variable.
 func (a *gateAPI) setVariable(name, value string, exists bool) error {
 	method, path, want := http.MethodPost, a.path("/actions/variables"), http.StatusCreated
@@ -572,8 +629,9 @@ func shown(v string) string {
 
 func newCIGateCmd() *cobra.Command {
 	var (
-		apply, check bool
-		repo         string
+		apply, check  bool
+		repo          string
+		releaseBranch string
 	)
 	cmd := &cobra.Command{
 		Use:   "gate [path]",
@@ -582,7 +640,7 @@ func newCIGateCmd() *cobra.Command {
 strspc-required.yml, from the repository: its kind (a realm under the rules
 path, .strspc/config.yaml), the inputs its strspc-lint and strspc-check callers
 pass (path, core, refs, refs-allow-state, refs-exclude, require-evaluator,
-cli-version), and whether a develop branch promotes into main.
+cli-version).
 
 By default it prints them, with the gh variable set commands that set them; it
 never writes. --check reads the repository's variables and exits 1 when one
@@ -598,6 +656,13 @@ A variable no caller decides, such as STRSPC_CLI_VERSION when no caller pins a
 release, is kept as an admin set it: --check doesn't compare it and --apply
 doesn't touch it. --apply refuses to turn every job of the gate off.
 
+STRSPC_RELEASE_BRANCH skips the lifecycle diff on pull requests from that
+branch into main, so it is never derived: when develop promotes into main the
+command only suggests it. --release-branch <name> opts in; --apply then sets
+it only after the GitHub API shows a pull_request rule on that branch, and
+refuses otherwise. --apply never deletes it. --check also exits 1 when it is
+set to a branch that doesn't exist or that no pull_request rule covers.
+
 The values come from the files of the checkout, which a pull request can
 change: run --apply on the default branch, not on a pull request's head.
 
@@ -608,7 +673,8 @@ command doesn't create it. Setup: ` + gateSetupURL + `
 Examples:
   strspc ci gate
   strspc ci gate --check
-  strspc ci gate --apply --repo acme/specs`,
+  strspc ci gate --apply --repo acme/specs
+  strspc ci gate --apply --release-branch develop`,
 		Args:          cobra.MaximumNArgs(1),
 		SilenceUsage:  true,
 		SilenceErrors: true,
@@ -619,6 +685,9 @@ Examples:
 			}
 			if apply && check {
 				return fmt.Errorf("--apply and --check exclude each other: --check writes nothing")
+			}
+			if cmd.Flags().Changed("release-branch") && !validBranchName(releaseBranch) {
+				return withExitCode(exitConfig, fmt.Errorf("invalid --release-branch %q: must be a branch name", printableText(releaseBranch)))
 			}
 			if repo == "" {
 				var err error
@@ -631,7 +700,7 @@ Examples:
 			owner, name, _ := strings.Cut(repo, "/")
 			w := cmd.OutOrStdout()
 			if !apply && !check {
-				plan, err := deriveGate(dir, localBranchExists(dir))
+				plan, err := deriveGate(dir, localBranchExists(dir), releaseBranch)
 				if err != nil {
 					return withExitCode(exitConfig, err)
 				}
@@ -639,7 +708,7 @@ Examples:
 				return nil
 			}
 			api := &gateAPI{ctx: cmd.Context(), client: newGateClient(), owner: owner, repo: name, token: remote.TokenForOwner(owner)}
-			plan, err := deriveGate(dir, api.branchExists)
+			plan, err := deriveGate(dir, api.branchExists, releaseBranch)
 			if err != nil {
 				return withExitCode(exitConfig, err)
 			}
@@ -656,6 +725,7 @@ Examples:
 	cmd.Flags().BoolVar(&apply, "apply", false, "set the variables that differ, through the GitHub API")
 	cmd.Flags().BoolVar(&check, "check", false, "compare the repository's variables, writing nothing; exit 1 on a mismatch")
 	cmd.Flags().StringVar(&repo, "repo", "", "the repository, owner/name (default: origin's)")
+	cmd.Flags().StringVar(&releaseBranch, "release-branch", "", "set STRSPC_RELEASE_BRANCH to this branch; --apply first checks that a pull_request rule covers it")
 	return cmd
 }
 
@@ -737,6 +807,14 @@ func gateContradictions(api *gateAPI, plan *gatePlan, have map[string]string) ([
 		}
 		if !ok {
 			out = append(out, fmt.Sprintf("STRSPC_RELEASE_BRANCH names %s, which isn't a branch of the repository: a writer could create it and skip the lifecycle diff", printableText(b)))
+		} else {
+			covered, err := api.branchRequiresPR(b)
+			if err != nil {
+				return nil, err
+			}
+			if !covered {
+				out = append(out, fmt.Sprintf("STRSPC_RELEASE_BRANCH names %s, which no pull_request rule covers: a writer could push to it and skip the lifecycle diff", printableText(b)))
+			}
 		}
 	}
 	if eff("STRSPC_LINT") == "false" && eff("STRSPC_CHECK") == "false" && eff("STRSPC_REFS") == "false" {
@@ -765,9 +843,35 @@ func checkGate(w io.Writer, api *gateAPI, repo string, plan *gatePlan, have map[
 		len(mismatches), len(contradictions), printableText(repo))
 }
 
+// checkReleaseBranch returns why branch can't be the release branch, nil
+// when it can: it must exist and a pull_request rule must cover it, so it
+// changes only through pull requests that were themselves diffed.
+func checkReleaseBranch(api *gateAPI, branch string) error {
+	ok, err := api.branchExists(branch)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("%s isn't a branch of %s/%s", printableText(branch), api.owner, api.repo)
+	}
+	covered, err := api.branchRequiresPR(branch)
+	if err != nil {
+		return err
+	}
+	if !covered {
+		return fmt.Errorf("no pull_request rule covers %s, so a writer could push to it and skip the lifecycle diff: add it to a ruleset that requires pull requests first", printableText(branch))
+	}
+	return nil
+}
+
 func applyGate(w io.Writer, api *gateAPI, repo string, plan *gatePlan, have map[string]string) error {
 	if plan.ungated {
 		return withExitCode(exitConfig, fmt.Errorf("refusing to set the variables of %s: %s", printableText(repo), plan.notes[len(plan.notes)-1]))
+	}
+	if b := plan.releaseBranch; b != "" {
+		if err := checkReleaseBranch(api, b); err != nil {
+			return withExitCode(exitConfig, fmt.Errorf("refusing to set STRSPC_RELEASE_BRANCH=%s: %w", printableText(b), err))
+		}
 	}
 	changed := 0
 	for _, want := range plan.wants {

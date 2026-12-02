@@ -139,6 +139,7 @@ strspc ci gate                         # print the variables and the gh variable
 strspc ci gate --check                 # exit 1 when a variable doesn't match or contradicts the repository
 strspc ci gate --apply                 # set those that differ through the GitHub API, printing old → new
 strspc ci gate --repo acme/specs       # another repository than origin's
+strspc ci gate --apply --release-branch develop  # also set STRSPC_RELEASE_BRANCH, once rules cover develop
 ```
 
 - A realm under the rules path keeps `STRSPC_LINT` on and sets `STRSPC_RULES_PATH`, and the core realm
@@ -151,10 +152,13 @@ strspc ci gate --repo acme/specs       # another repository than origin's
 - A variable no caller decides, such as `STRSPC_CLI_VERSION` when no caller pins a release, is kept
   as an admin set it: `--check` doesn't compare it and `--apply` doesn't touch it. The variables are
   the admins', the workflows a pull request's.
-- `STRSPC_RELEASE_BRANCH=develop` when the repository has a `develop` branch and a `main` branch,
-  as branches of `origin`; `--check` and `--apply` ask GitHub. Set it only where the organization
-  ruleset covers `develop`, as the README says; `ci gate` can't see the ruleset and prints that
-  condition. Without `develop`, a value an admin set is kept.
+- `STRSPC_RELEASE_BRANCH` skips the lifecycle diff on pull requests from that branch into `main`, so
+  it is never derived. When `develop` and `main` exist (on `origin`, or through GitHub for `--check`
+  and `--apply`), `ci gate` suggests it and prints no command for it. `--release-branch <name>` opts
+  in: `--apply` then sets it only after GitHub's branch rules API shows a `pull_request` rule on that
+  branch, and exits 2 when none does, the branch doesn't exist, or the API can't tell. `--apply`
+  never deletes it, and without the flag never writes it. `--check` exits 1 when it names a branch
+  that doesn't exist or that no `pull_request` rule covers.
 - A value read from a workflow is set only when it is one `strspc-required.yml` accepts: a release
   version, a relative path with no `..`, `true` or `false`, rule states, or globs.
 - `--apply` deletes a variable whose default is wanted, and leaves alone one that already has the

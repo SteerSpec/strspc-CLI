@@ -55,11 +55,12 @@ func TestDeriveGateKinds(t *testing.T) {
 		config   bool
 		branches []string
 		wantSet  map[string]string
+		suggest  bool // develop promotes into main: suggested, never set
 		wantKind string
 	}{
 		{
 			name: "realm with config and develop", realm: true, config: true, branches: []string{"main", "develop"},
-			wantSet: map[string]string{"STRSPC_RELEASE_BRANCH": "develop"}, wantKind: ciKindRealm,
+			wantSet: map[string]string{}, wantKind: ciKindRealm, suggest: true,
 		},
 		{
 			name: "realm without config or develop", realm: true, branches: []string{"main"},
@@ -67,7 +68,7 @@ func TestDeriveGateKinds(t *testing.T) {
 		},
 		{
 			name: "consumer with develop", config: true, branches: []string{"main", "develop"},
-			wantSet: map[string]string{"STRSPC_LINT": "false", "STRSPC_RELEASE_BRANCH": "develop"}, wantKind: ciKindConsumer,
+			wantSet: map[string]string{"STRSPC_LINT": "false"}, wantKind: ciKindConsumer, suggest: true,
 		},
 		{
 			name: "consumer, develop without main", config: true, branches: []string{"develop"},
@@ -83,7 +84,7 @@ func TestDeriveGateKinds(t *testing.T) {
 			if tc.config {
 				writeConfig(t, dir)
 			}
-			p, err := deriveGate(dir, branches(tc.branches...))
+			p, err := deriveGate(dir, branches(tc.branches...), "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -104,12 +105,12 @@ func TestDeriveGateKinds(t *testing.T) {
 					t.Errorf("%s isn't kept: %+v", name, *p.want(name))
 				}
 			}
-			release := tc.wantSet["STRSPC_RELEASE_BRANCH"] != ""
-			if p.want("STRSPC_RELEASE_BRANCH").free == release {
+			// The release branch is never derived: without
+			// --release-branch it is kept, and develop is only suggested.
+			if !p.want("STRSPC_RELEASE_BRANCH").free {
 				t.Errorf("STRSPC_RELEASE_BRANCH = %+v", *p.want("STRSPC_RELEASE_BRANCH"))
 			}
-			// Setting the release branch says the ruleset must cover it.
-			if got := len(p.notes) == 1 && strings.Contains(p.notes[0], "only if the organization ruleset covers develop"); got != release {
+			if got := len(p.notes) == 1 && strings.Contains(p.notes[0], "--release-branch develop only if branch rules require a pull request"); got != tc.suggest {
 				t.Errorf("notes = %v", p.notes)
 			}
 			if p.ungated {
@@ -121,7 +122,7 @@ func TestDeriveGateKinds(t *testing.T) {
 
 // A repository with neither a realm nor a config isn't gated by anything.
 func TestDeriveGateNothingToGate(t *testing.T) {
-	p, err := deriveGate(t.TempDir(), branches())
+	p, err := deriveGate(t.TempDir(), branches(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +162,7 @@ func TestDeriveGateCallerInputs(t *testing.T) {
 	}
 	writeConfig(t, dir)
 	writeWorkflow(t, dir, "ci.yml", gateCallerYAML)
-	p, err := deriveGate(dir, branches("main"))
+	p, err := deriveGate(dir, branches("main"), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +186,7 @@ func TestDeriveGateCoreRealm(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "rules", "realm.json"), []byte(`{"realm":{"id":"`+coreRealmID+`"}}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	p, err := deriveGate(dir, branches())
+	p, err := deriveGate(dir, branches(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,7 +220,7 @@ func TestDeriveGateRefusals(t *testing.T) {
 			dir := t.TempDir()
 			writeConfig(t, dir)
 			writeWorkflow(t, dir, "ci.yml", tc.yaml)
-			_, err := deriveGate(dir, branches())
+			_, err := deriveGate(dir, branches(), "")
 			if err == nil {
 				t.Fatal("want an error")
 			}
@@ -338,8 +339,11 @@ type fakeVarsAPI struct {
 	mu       sync.Mutex
 	vars     map[string]string
 	branches []string
-	writes   []string
-	status   int // when set, every request fails with it
+	// prBranches are the branches a pull_request rule covers.
+	prBranches  []string
+	rulesStatus int // when set, the rules of a branch can't be read
+	writes      []string
+	status      int // when set, every request fails with it
 }
 
 func (f *fakeVarsAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -374,6 +378,17 @@ func (f *fakeVarsAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			body.Variables = append(body.Variables, v{n, f.vars[n]})
 		}
 		_ = json.NewEncoder(w).Encode(body)
+	case r.Method == http.MethodGet && strings.HasPrefix(p, base+"/rules/branches/"):
+		if f.rulesStatus != 0 {
+			w.WriteHeader(f.rulesStatus)
+			_, _ = io.WriteString(w, `{"message":"Server Error"}`)
+			return
+		}
+		if slices.Contains(f.prBranches, strings.TrimPrefix(p, base+"/rules/branches/")) {
+			_, _ = io.WriteString(w, `[{"type":"deletion"},{"type":"pull_request","parameters":{}}]`)
+			return
+		}
+		_, _ = io.WriteString(w, `[{"type":"deletion"}]`)
 	case r.Method == http.MethodGet && strings.HasPrefix(p, base+"/branches/"):
 		if slices.Contains(f.branches, strings.TrimPrefix(p, base+"/branches/")) {
 			_, _ = io.WriteString(w, `{}`)
@@ -425,7 +440,7 @@ func TestCIGateCheck(t *testing.T) {
 	writeConfig(t, dir)
 
 	// Matching: develop promotes into main.
-	f := &fakeVarsAPI{vars: map[string]string{"STRSPC_RELEASE_BRANCH": "develop", "STRSPC_CORE": "false", "OTHER": "x"}, branches: []string{"main", "develop"}}
+	f := &fakeVarsAPI{vars: map[string]string{"STRSPC_RELEASE_BRANCH": "develop", "STRSPC_CORE": "false", "OTHER": "x"}, branches: []string{"main", "develop"}, prBranches: []string{"develop"}}
 	startFakeVarsAPI(t, f)
 	out, err := runGate(t, dir, "--check")
 	if err != nil {
@@ -469,8 +484,9 @@ func TestCIGateApply(t *testing.T) {
 	// STRSPC_RELEASE_BRANCH=dev is patched, STRSPC_CORE=false already has
 	// the default's effect and stays.
 	f := &fakeVarsAPI{
-		vars:     map[string]string{"STRSPC_LINT": "false", "STRSPC_RELEASE_BRANCH": "dev", "STRSPC_CORE": "false"},
-		branches: []string{"main", "develop"},
+		vars:       map[string]string{"STRSPC_LINT": "false", "STRSPC_RELEASE_BRANCH": "develop", "STRSPC_CORE": "false"},
+		branches:   []string{"main", "develop"},
+		prBranches: []string{"develop"},
 	}
 	for i := range 40 { // more than one page
 		f.vars[fmt.Sprintf("OTHER_%02d", i)] = "x"
@@ -480,14 +496,13 @@ func TestCIGateApply(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	want := []string{"DELETE STRSPC_LINT", "POST STRSPC_CHECK=false", "PATCH STRSPC_RELEASE_BRANCH=develop"}
+	want := []string{"DELETE STRSPC_LINT", "POST STRSPC_CHECK=false"}
 	if fmt.Sprint(f.writes) != fmt.Sprint(want) {
 		t.Errorf("writes = %v, want %v", f.writes, want)
 	}
 	testutil.AssertContains(t, out, "STRSPC_CHECK: (unset) → false")
 	testutil.AssertContains(t, out, "STRSPC_LINT: false → (unset)")
-	testutil.AssertContains(t, out, "STRSPC_RELEASE_BRANCH: dev → develop")
-	testutil.AssertContains(t, out, "3 variable(s) of SteerSpec/demo changed")
+	testutil.AssertContains(t, out, "2 variable(s) of SteerSpec/demo changed")
 
 	// A second run finds nothing to change and writes nothing.
 	f.writes = nil
@@ -596,8 +611,9 @@ func TestCIGateKeepsWhatCallersDontSay(t *testing.T) {
 	writeRealmRepo(t, dir)
 	writeConfig(t, dir)
 	f := &fakeVarsAPI{
-		vars:     map[string]string{"STRSPC_REFS": "true", "STRSPC_REFS_EXCLUDE": "x/**", "STRSPC_CLI_VERSION": "1.40.0", "STRSPC_REQUIRE_EVALUATOR": "false", "STRSPC_RELEASE_BRANCH": "release"},
-		branches: []string{"main", "release"},
+		vars:       map[string]string{"STRSPC_REFS": "true", "STRSPC_REFS_EXCLUDE": "x/**", "STRSPC_CLI_VERSION": "1.40.0", "STRSPC_REQUIRE_EVALUATOR": "false", "STRSPC_RELEASE_BRANCH": "release"},
+		branches:   []string{"main", "release"},
+		prBranches: []string{"release"},
 	}
 	startFakeVarsAPI(t, f)
 	if out, err := runGate(t, dir, "--check"); err != nil {
@@ -624,5 +640,83 @@ func TestCIGateApplyRefusesToUngate(t *testing.T) {
 	testutil.AssertContains(t, err.Error(), "would check nothing")
 	if len(f.writes) != 0 {
 		t.Errorf("wrote %v", f.writes)
+	}
+}
+
+// STRSPC_RELEASE_BRANCH skips the lifecycle diff, so it is set only on
+// --release-branch, and only once a pull_request rule covers the branch.
+func TestCIGateReleaseBranch(t *testing.T) {
+	dir := t.TempDir()
+	writeRealmRepo(t, dir)
+	writeConfig(t, dir)
+	newFake := func() *fakeVarsAPI {
+		return &fakeVarsAPI{vars: map[string]string{}, branches: []string{"main", "develop", "next"}, prBranches: []string{"develop"}}
+	}
+
+	// Without the flag it is never written, even with develop and main.
+	f := newFake()
+	startFakeVarsAPI(t, f)
+	out, err := runGate(t, dir, "--apply")
+	if err != nil || len(f.writes) != 0 {
+		t.Fatalf("writes %v, err %v\n%s", f.writes, err, out)
+	}
+	testutil.AssertContains(t, out, "--release-branch develop only if")
+	if out, err := runGate(t, dir, "--check"); err != nil {
+		t.Errorf("--check with the variable unset: %v\n%s", err, out)
+	}
+
+	// Covered: written.
+	out, err = runGate(t, dir, "--apply", "--release-branch", "develop")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if fmt.Sprint(f.writes) != "[POST STRSPC_RELEASE_BRANCH=develop]" {
+		t.Errorf("writes = %v", f.writes)
+	}
+
+	// Uncovered, missing, or rules the API can't give: refused, nothing written.
+	for _, tc := range []struct {
+		branch, want string
+		rules        int
+	}{
+		{"next", "no pull_request rule covers next", 0},
+		{"gone", "gone isn't a branch", 0},
+		{"develop", "reading the rules of branch develop", http.StatusInternalServerError},
+	} {
+		f := newFake()
+		f.rulesStatus = tc.rules
+		startFakeVarsAPI(t, f)
+		_, err := runGate(t, dir, "--apply", "--release-branch", tc.branch)
+		if err == nil || exitCodeOf(err) != exitConfig {
+			t.Errorf("%s: want exit 2, got %v", tc.branch, err)
+			continue
+		}
+		testutil.AssertContains(t, err.Error(), tc.want)
+		if len(f.writes) != 0 {
+			t.Errorf("%s: wrote %v", tc.branch, f.writes)
+		}
+	}
+
+	// --check: set, but no pull_request rule covers it.
+	f = newFake()
+	f.vars["STRSPC_RELEASE_BRANCH"] = "next"
+	startFakeVarsAPI(t, f)
+	out, err = runGate(t, dir, "--check")
+	if err == nil || exitCodeOf(err) != exitViolations {
+		t.Fatalf("want exit 1, got %v\n%s", err, out)
+	}
+	testutil.AssertContains(t, out, "STRSPC_RELEASE_BRANCH names next, which no pull_request rule covers")
+
+	// --apply without the flag never deletes it, even uncovered.
+	out, err = runGate(t, dir, "--apply")
+	if err != nil || len(f.writes) != 0 {
+		t.Errorf("writes %v, err %v\n%s", f.writes, err, out)
+	}
+
+	// A name that isn't a branch is refused before anything is read.
+	for _, b := range []string{"-x", "a..b", "a b", "x.lock", "refs/heads/", ""} {
+		if _, err := runGate(t, dir, "--release-branch", b); err == nil {
+			t.Errorf("--release-branch %q was accepted", b)
+		}
 	}
 }
