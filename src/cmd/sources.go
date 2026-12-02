@@ -20,6 +20,7 @@ import (
 
 	"github.com/SteerSpec/strspc-manager/src/entity"
 	"github.com/SteerSpec/strspc-manager/src/realmresolve"
+	"github.com/SteerSpec/strspc-manager/src/remote"
 	"github.com/SteerSpec/strspc-manager/src/result"
 	"github.com/SteerSpec/strspc-manager/src/schema"
 )
@@ -121,7 +122,7 @@ Examples:
 			if root == "" {
 				root = "."
 			}
-			paths, err := localSourcePaths(cmd.Context(), root)
+			paths, err := localSourcePaths(cmd.Context(), root, forOp)
 			if err != nil {
 				return withExitCode(exitConfig, err)
 			}
@@ -166,7 +167,7 @@ Examples:
 func offlineDiagnostics(diags []result.Diagnostic) []result.Diagnostic {
 	remoteIDs := map[string]bool{}
 	for _, d := range diags {
-		if d.Code == "RR012" && strings.Contains(d.Path, "://") {
+		if isUnfetchedRemote(&d) {
 			var id string
 			if _, err := fmt.Sscanf(d.Message, "dependency %q:", &id); err == nil {
 				remoteIDs[id] = true
@@ -175,7 +176,7 @@ func offlineDiagnostics(diags []result.Diagnostic) []result.Diagnostic {
 	}
 	return slices.DeleteFunc(slices.Clone(diags), func(d result.Diagnostic) bool {
 		switch {
-		case d.Code == "RR012" && strings.Contains(d.Path, "://"):
+		case isUnfetchedRemote(&d):
 			return true
 		case d.Code == "RR013":
 			for id := range remoteIDs {
@@ -193,6 +194,13 @@ func offlineDiagnostics(diags []result.Diagnostic) []result.Diagnostic {
 // (openEvalCache), and the files evalcache creates next to it while
 // recovering a corrupt store.
 var evalCacheFiles = []string{"cache", evalCacheName, evalCacheName + ".recover.lock", evalCacheName + ".recover.tmp"}
+
+// isUnfetchedRemote reports whether d only says that a valid github://
+// dependency wasn't fetched. A malformed reference or another scheme stays
+// an error, as check refuses it.
+func isUnfetchedRemote(d *result.Diagnostic) bool {
+	return d.Code == "RR012" && strings.Contains(d.Path, "://") && checkRemoteSource(d.Path) == nil
+}
 
 // sourceLister collects the paths of one listing.
 type sourceLister struct {
@@ -253,6 +261,19 @@ func (l *sourceLister) add(p, kind, origin string, declared bool) error {
 // it, with the path it leads to. A link that leads out of the root is an
 // error: the gate couldn't restore what it reads.
 func (l *sourceLister) addLinks(shown string) error {
+	return l.addLinksAt(shown, 0)
+}
+
+// maxLinkHops bounds a chain of links, as the system bounds it.
+const maxLinkHops = 40
+
+// addLinksAt is addLinks for a path reached through depth links: each link
+// on the way is listed, then each link on the way to the path it names, so
+// every hop of a chain is listed, not only its first link and last target.
+func (l *sourceLister) addLinksAt(shown string, depth int) error {
+	if depth > maxLinkHops {
+		return fmt.Errorf("%s is reached through more than %d links", printableText(shown), maxLinkHops)
+	}
 	cur := l.root
 	for _, part := range strings.Split(filepath.FromSlash(shown), string(filepath.Separator)) {
 		cur = filepath.Join(cur, part)
@@ -276,6 +297,25 @@ func (l *sourceLister) addLinks(shown string) error {
 			if key := e.Path + "\x00" + e.Kind; !l.seen[key] {
 				l.seen[key] = true
 				l.paths = append(l.paths, e)
+			}
+		}
+		// The next hop: the path the link names, which may itself be, or
+		// go through, a link.
+		named, err := os.Readlink(cur)
+		if err != nil {
+			return fmt.Errorf("reading the link %s: %w", printableText(cur), err)
+		}
+		next, err := resolveLinkTarget(cur, named, runtime.GOOS == "windows")
+		if err != nil {
+			return fmt.Errorf("following the link %s: %w", printableText(cur), err)
+		}
+		nextShown, inside := l.rel(next)
+		if !inside {
+			return fmt.Errorf("the link %s names %s, outside %s", printableText(linkShown), printableText(nextShown), printableText(l.root))
+		}
+		if nextShown != targetShown {
+			if err := l.addLinksAt(nextShown, depth+1); err != nil {
+				return err
 			}
 		}
 	}
@@ -378,12 +418,28 @@ func sameLocation(a, b string) bool {
 	return a == b
 }
 
-func (l *sourceLister) addRemote(source, origin string) {
+func (l *sourceLister) addRemote(source, origin string) error {
+	if err := checkRemoteSource(source); err != nil {
+		return fmt.Errorf("%s, declared in %s: %w", printableText(source), printableText(origin), err)
+	}
 	key := source + "\x00" + sourceKindRemote
 	if !l.seen[key] {
 		l.seen[key] = true
 		l.paths = append(l.paths, sourcePath{Path: source, Kind: sourceKindRemote, Origin: origin, Exists: true})
 	}
+	return nil
+}
+
+// checkRemoteSource refuses a source that isn't local and isn't a github://
+// reference check would fetch: another scheme, or a malformed reference.
+func checkRemoteSource(source string) error {
+	if !strings.HasPrefix(source, remote.Scheme) {
+		return errors.New("unsupported source: only local paths and github:// references are read")
+	}
+	if _, err := remote.ParseGitHub(source); err != nil {
+		return fmt.Errorf("malformed github:// reference: %w", err)
+	}
+	return nil
 }
 
 // addManifest lists dir/realm.json, after checking its keys, and its remote
@@ -407,7 +463,9 @@ func (l *sourceLister) addManifest(dir string, rf *entity.RealmFile, origin stri
 	if rf != nil {
 		for _, dep := range rf.Dependencies {
 			if !isLocalSource(dep.Source) {
-				l.addRemote(dep.Source, shown)
+				if err := l.addRemote(dep.Source, shown); err != nil {
+					return "", err
+				}
 			}
 		}
 	}
@@ -540,7 +598,7 @@ func (l *sourceLister) addLinksUnder(dir string) error {
 
 // localSourcePaths lists what check reads under root to find its rules,
 // through the run check makes, offline.
-func localSourcePaths(ctx context.Context, root string) ([]sourcePath, error) {
+func localSourcePaths(ctx context.Context, root, forOp string) ([]sourcePath, error) {
 	abs, err := filepath.Abs(root)
 	if err != nil {
 		return nil, fmt.Errorf("resolving %s: %w", printableText(root), err)
@@ -579,7 +637,11 @@ func localSourcePaths(ctx context.Context, root string) ([]sourcePath, error) {
 	// (newRemoteFetcher), and reuses the verdicts of .strspc/cache.db
 	// (openEvalCache), whose bbolt store also uses the files next to it: a
 	// tree that holds any of them chooses what check reads or decides.
-	for _, name := range evalCacheFiles {
+	cacheFiles := evalCacheFiles
+	if forOp == "refs" {
+		cacheFiles = evalCacheFiles[:1] // refs opens no evaluation cache
+	}
+	for _, name := range cacheFiles {
 		if err := l.add(filepath.Join(abs, ".strspc", name), sourceKindCache, configShown, true); err != nil {
 			return nil, err
 		}
@@ -591,7 +653,9 @@ func localSourcePaths(ctx context.Context, root string) ([]sourcePath, error) {
 	}
 	for _, e := range r.entries {
 		if !isLocalSource(e.Source) {
-			l.addRemote(e.Source, configShown)
+			if err := l.addRemote(e.Source, configShown); err != nil {
+				return nil, err
+			}
 			continue
 		}
 		dir, err := r.sourceDir(e)
@@ -657,6 +721,14 @@ func localSourcePaths(ctx context.Context, root string) ([]sourcePath, error) {
 				return nil
 			}
 			return l.addDependency(d.realm, declaredBy[d.realm.Realm.Realm.ID])
+		}, func(d depRealm, res *result.Result) error {
+			// check leaves these to checkConsumed; the listing fails on any
+			// that isn't only an unfetched remote.
+			if msg := resolutionSummary(offlineDiagnostics(res.Diagnostics)); msg != "" {
+				from, _ := l.rel(d.realm.Dir)
+				return fmt.Errorf("resolving the dependencies of %s: %s", printableText(from), msg)
+			}
+			return nil
 		}, func(d depRealm, decl entity.RealmDep, resolved bool) error {
 			from, _ := l.rel(filepath.Join(d.realm.Dir, "realm.json"))
 			if _, ok := declaredBy[decl.RealmID]; !ok {
@@ -664,7 +736,7 @@ func localSourcePaths(ctx context.Context, root string) ([]sourcePath, error) {
 			}
 			switch {
 			case !isLocalSource(decl.Source):
-				l.addRemote(decl.Source, from)
+				return l.addRemote(decl.Source, from)
 			case !resolved:
 				return fmt.Errorf("dependency %s of %s, which an inherits or extends note names, doesn't resolve", printableText(decl.RealmID), printableText(from))
 			}
@@ -674,12 +746,27 @@ func localSourcePaths(ctx context.Context, root string) ([]sourcePath, error) {
 			return nil, err
 		}
 	}
-	// Last: every directory whose content is read is known.
-	for _, p := range slices.Clone(l.paths) {
-		if p.Kind != sourceKindRuleSource && p.Kind != sourceKindSubRealm && p.Kind != sourceKindDependency {
+	// Last: every directory whose content is read is known. A link target
+	// that is a directory is read like the one linked to it, and sweeping
+	// may add more: the list is walked as it grows.
+	swept := map[string]bool{}
+	for i := 0; i < len(l.paths); i++ {
+		p := l.paths[i]
+		dir := filepath.Join(abs, filepath.FromSlash(p.Path))
+		switch p.Kind {
+		case sourceKindRuleSource, sourceKindSubRealm, sourceKindDependency:
+		case sourceKindLink + "_target":
+			if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+				continue
+			}
+		default:
 			continue
 		}
-		if err := l.addLinksUnder(filepath.Join(abs, filepath.FromSlash(p.Path))); err != nil {
+		if swept[p.Path] {
+			continue
+		}
+		swept[p.Path] = true
+		if err := l.addLinksUnder(dir); err != nil {
 			return nil, err
 		}
 	}
@@ -697,15 +784,40 @@ func (l *sourceLister) addDependency(d *realmresolve.ResolvedRealm, origin strin
 	if err != nil {
 		return err
 	}
-	for _, sub := range d.Realm.SubRealms {
-		// Read on demand by inheritance lookups (dependencySubManifests).
-		if isSubRealmName(sub) {
-			if err := l.add(filepath.Join(d.Dir, sub), sourceKindSubRealm, manifest, true); err != nil {
-				return err
-			}
-		}
+	if err := l.addSubRealms(d.Dir, d.Realm, manifest, 0); err != nil {
+		return err
 	}
 	return l.addParents(d.Dir, manifest)
+}
+
+// addSubRealms lists the sub-realms rf, the manifest of the realm in dir,
+// declares, and theirs, as check validates a dependency's tree
+// (validateRealmTree): each directory and manifest, which must load.
+func (l *sourceLister) addSubRealms(dir string, rf *entity.RealmFile, origin string, depth int) error {
+	if len(rf.SubRealms) > 0 && depth >= maxSubRealmDepth {
+		return fmt.Errorf("sub-realms of %s are nested more than %d deep", printableText(origin), maxSubRealmDepth)
+	}
+	for _, name := range rf.SubRealms {
+		if !isSubRealmName(name) {
+			return fmt.Errorf("%s lists sub-realm %q, which is not the name of a directory next to it", printableText(origin), printableText(name))
+		}
+		subDir := filepath.Join(dir, name)
+		if err := l.add(subDir, sourceKindSubRealm, origin, true); err != nil {
+			return err
+		}
+		srf, err := entity.LoadRealm(filepath.Join(subDir, "realm.json"))
+		if err != nil {
+			return fmt.Errorf("sub-realm %s of %s: %w", printableText(name), printableText(origin), err)
+		}
+		subManifest, err := l.addManifest(subDir, srf, origin)
+		if err != nil {
+			return err
+		}
+		if err := l.addSubRealms(subDir, srf, subManifest, depth+1); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // resolutionSummary is the error diagnostics of a failed resolution, on one

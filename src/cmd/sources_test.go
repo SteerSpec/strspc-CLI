@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/SteerSpec/strspc-CLI/src/internal/testutil"
+	"github.com/SteerSpec/strspc-manager/src/result"
 	"github.com/SteerSpec/strspc-manager/src/ruleeval"
 )
 
@@ -111,12 +112,13 @@ func TestSourcesLocalProject(t *testing.T) {
 		t.Error("the cache is said to exist")
 	}
 
-	// refs reads the same.
+	// refs reads the same, but no evaluation cache.
 	refs, _, err := runSources(t, "--from", dir, "--for", "refs")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if refs.For != "refs" || !slices.Equal(refs.Paths, got.Paths) {
+	want := slices.DeleteFunc(slices.Clone(got.Paths), func(p sourcePath) bool { return strings.HasPrefix(p.Path, ".strspc/cache.db") })
+	if refs.For != "refs" || !slices.Equal(refs.Paths, want) {
 		t.Errorf("refs lists %+v", refs.Paths)
 	}
 }
@@ -130,6 +132,43 @@ func TestSourcesLocalCoversWhatCheckReads(t *testing.T) {
 		"extends": func(t *testing.T, dir string) {
 			body := withNote(inheritEntityJSON("EXT", "", "", inheritRule{id: "EXT-001", state: "P"}), "EXT-001", "extends", "dev.lib:ACCT-001")
 			writeInheritFile(t, filepath.Join(dir, "rules"), "EXT", body)
+		},
+		"dependency sub-realm": func(t *testing.T, dir string) {
+			writeText(t, filepath.Join(dir, "lib", "realm.json"), `{"$schema": "./_schema/realm.v1.schema.json",
+  "realm": {"id": "dev.lib", "title": "t", "version": "1.0.0"}, "sub_realms": ["core"],
+  "dependencies": [{"realm_id": "dev.base", "version": "1.0.0", "source": "../base/"}]}`)
+			writeText(t, filepath.Join(dir, "lib", "core", "realm.json"), `{"$schema": "../_schema/realm.v1.schema.json",
+  "realm": {"id": "dev.lib.core", "title": "t", "version": "1.0.0"}}`)
+			writeInheritEntity(t, filepath.Join(dir, "lib", "core"), "LCORE", "", inheritRule{id: "LCORE-001", state: "P"})
+		},
+		"config through a chain of links": func(t *testing.T, dir string) {
+			if runtime.GOOS == "windows" {
+				t.Skip("symbolic links need privileges on Windows")
+			}
+			cfg := filepath.Join(dir, ".strspc", "config.yaml")
+			data, err := os.ReadFile(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeText(t, filepath.Join(dir, "ci", "real.yaml"), string(data))
+			if err := os.Symlink("real.yaml", filepath.Join(dir, "ci", "hop.yaml")); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(cfg); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(filepath.Join("..", "ci", "hop.yaml"), cfg); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"source through a directory link": func(t *testing.T, dir string) {
+			if runtime.GOOS == "windows" {
+				t.Skip("symbolic links need privileges on Windows")
+			}
+			if err := os.Symlink("rules", filepath.Join(dir, "rules-link")); err != nil {
+				t.Fatal(err)
+			}
+			writeRawCheckConfig(t, dir, "rules:\n  - source: ./rules-link/\n    scope: local\nevaluator:\n  provider: \"null\"\n")
 		},
 		"parent manifest": func(t *testing.T, dir string) {
 			writeText(t, filepath.Join(dir, "realm.json"), `{"$schema": "./_schema/realm.v1.schema.json", "realm": {"id": "dev.top", "title": "t", "version": "1.0.0"}, "sub_realms": ["rules"]}`)
@@ -178,6 +217,13 @@ func TestSourcesLocalCoversWhatCheckReads(t *testing.T) {
 					return nil
 				}
 				corrupted = append(corrupted, rel)
+				// A link is replaced, not written through: writing through
+				// it would change its target, which may be listed.
+				if d.Type()&fs.ModeSymlink != 0 {
+					if err := os.Remove(p); err != nil {
+						return err
+					}
+				}
 				return os.WriteFile(p, []byte("{not json"), 0o644)
 			})
 			if err != nil {
@@ -815,5 +861,126 @@ func TestSourcesLocalValidatesAgainstSchemas(t *testing.T) {
 				t.Errorf("err = %v", err)
 			}
 		})
+	}
+}
+
+// A source or dependency that isn't local must be a github:// reference
+// check would fetch: another scheme or a malformed one is refused, as check
+// refuses it.
+func TestSourcesLocalRefusesBadRemotes(t *testing.T) {
+	for name, setup := range map[string]func(t *testing.T, dir string){
+		"config, another scheme": func(t *testing.T, dir string) {
+			writeRawCheckConfig(t, dir, "rules:\n  - source: https://example.com/rules\n    scope: global\n  - source: ./rules/\n    scope: local\n")
+		},
+		"config, malformed github": func(t *testing.T, dir string) {
+			writeRawCheckConfig(t, dir, "rules:\n  - source: github://acme\n    scope: global\n  - source: ./rules/\n    scope: local\n")
+		},
+		"manifest, malformed github": func(t *testing.T, dir string) {
+			writeText(t, filepath.Join(dir, "rules", "realm.json"), `{"$schema": "./_schema/realm.v1.schema.json",
+  "realm": {"id": "dev.app", "title": "t", "version": "1.0.0"}, "sub_realms": ["web"],
+  "dependencies": [{"realm_id": "dev.lib", "version": "1.0.0", "source": "../lib/"}, {"realm_id": "dev.x", "version": "1.0.0", "source": "github://acme"}]}`)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := setupSourcesProject(t)
+			setup(t, dir)
+			if _, out, err := runSources(t, "--from", dir); err == nil || out != "" {
+				t.Errorf("accepted: %v\n%s", err, out)
+			}
+		})
+	}
+	if isUnfetchedRemote(&result.Diagnostic{Code: "RR012", Path: "github://acme"}) {
+		t.Error("a malformed reference passes for an unfetched remote")
+	}
+	if !isUnfetchedRemote(&result.Diagnostic{Code: "RR012", Path: "github://acme/specs@v1.0.0/rules"}) {
+		t.Error("a valid reference isn't an unfetched remote")
+	}
+}
+
+// Every hop of a chain of links is listed.
+func TestSourcesLocalLinkChain(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symbolic links need privileges on Windows")
+	}
+	dir := setupSourcesProject(t)
+	cfg := filepath.Join(dir, ".strspc", "config.yaml")
+	data, err := os.ReadFile(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeText(t, filepath.Join(dir, "ci", "real.yaml"), string(data))
+	if err := os.Symlink("real.yaml", filepath.Join(dir, "ci", "hop.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("..", "ci", "hop.yaml"), cfg); err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := runSources(t, "--from", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []struct{ path, kind string }{
+		{".strspc/config.yaml", sourceKindLink},
+		{"ci/hop.yaml", sourceKindLink},
+		{"ci/real.yaml", sourceKindLink + "_target"},
+	} {
+		if !listsPath(got.Paths, want.path, want.kind) {
+			t.Errorf("missing %s %s: %+v", want.kind, want.path, got.Paths)
+		}
+	}
+	// A hop that leaves the root fails the listing.
+	if err := os.Remove(filepath.Join(dir, "ci", "hop.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(t.TempDir(), "real.yaml")
+	writeText(t, out, string(data))
+	if err := os.Symlink(out, filepath.Join(dir, "ci", "hop.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	if _, stdout, err := runSources(t, "--from", dir); err == nil || stdout != "" {
+		t.Errorf("a chain leaving the root was accepted: %v\n%s", err, stdout)
+	}
+}
+
+// A dependency's sub-realms are listed with their manifests, which are
+// checked like the others.
+func TestSourcesLocalDependencySubRealms(t *testing.T) {
+	dir := setupSourcesProject(t)
+	writeText(t, filepath.Join(dir, "lib", "realm.json"), `{"$schema": "./_schema/realm.v1.schema.json",
+  "realm": {"id": "dev.lib", "title": "t", "version": "1.0.0"}, "sub_realms": ["core"],
+  "dependencies": [{"realm_id": "dev.base", "version": "1.0.0", "source": "../base/"}]}`)
+	writeText(t, filepath.Join(dir, "lib", "core", "realm.json"), `{"$schema": "../_schema/realm.v1.schema.json",
+  "realm": {"id": "dev.lib.core", "title": "t", "version": "1.0.0"}}`)
+	got, _, err := runSources(t, "--from", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !listsPath(got.Paths, "lib/core", sourceKindSubRealm) || !listsPath(got.Paths, "lib/core/realm.json", sourceKindManifest) {
+		t.Errorf("%+v", got.Paths)
+	}
+	writeText(t, filepath.Join(dir, "lib", "core", "realm.json"), `{"$schema": "../_schema/realm.v1.schema.json",
+  "realm": {"id": "dev.lib.core", "title": "t", "version": "1.0.0", "\u212aind": "standard"}}`)
+	if _, out, err := runSources(t, "--from", dir); err == nil || out != "" {
+		t.Errorf("a folded key in a dependency sub-realm was accepted: %v\n%s", err, out)
+	}
+	if err := os.RemoveAll(filepath.Join(dir, "lib", "core")); err != nil {
+		t.Fatal(err)
+	}
+	if _, out, err := runSources(t, "--from", dir); err == nil || out != "" {
+		t.Errorf("a missing dependency sub-realm was accepted: %v\n%s", err, out)
+	}
+}
+
+// A diagnostic of resolving a dependency's own dependencies fails the
+// listing, unless it only says a remote wasn't fetched.
+func TestSourcesLocalDependencyDiagnostics(t *testing.T) {
+	dir := setupSourcesProject(t)
+	// base holds ACCT too: resolving lib's dependencies reports the clash.
+	writeInheritEntity(t, filepath.Join(dir, "base"), "ACCT", "", inheritRule{id: "ACCT-009", state: "P"})
+	if _, out, err := runSources(t, "--from", dir); err == nil || out != "" {
+		t.Errorf("a dependency's resolution error was dropped: %v\n%s", err, out)
 	}
 }

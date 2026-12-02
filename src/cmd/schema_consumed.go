@@ -15,6 +15,7 @@ import (
 	"github.com/SteerSpec/strspc-manager/src/inherit"
 	"github.com/SteerSpec/strspc-manager/src/realmresolve"
 	"github.com/SteerSpec/strspc-manager/src/remote"
+	"github.com/SteerSpec/strspc-manager/src/result"
 )
 
 // The resolvers read and parse rule files themselves and don't hand over the
@@ -104,7 +105,7 @@ func (r *checkRun) validateDependencies(v *schemaValidator, source string, queue
 			return fmt.Errorf("indexing a dependency: %w", err)
 		}
 		return nil
-	}, nil)
+	}, nil, nil)
 }
 
 // walkDependencies calls visit for each realm in queue, and for each of
@@ -114,7 +115,9 @@ func (r *checkRun) validateDependencies(v *schemaValidator, source string, queue
 // is passed to declared, when not nil, with the realm declaring it and
 // whether it resolved. strspc sources --local walks the same dependencies
 // through here.
-func (r *checkRun) walkDependencies(queue []depRealm, visit func(d depRealm, walked bool) error, declared func(d depRealm, decl entity.RealmDep, resolved bool) error) error {
+func (r *checkRun) walkDependencies(queue []depRealm, visit func(d depRealm, walked bool) error,
+	diagnosed func(d depRealm, res *result.Result) error, declared func(d depRealm, decl entity.RealmDep, resolved bool) error,
+) error {
 	cacheDir := filepath.Join(r.cwd, ".strspc", "cache")
 	seen := map[string]bool{}
 	for len(queue) > 0 {
@@ -140,9 +143,14 @@ func (r *checkRun) walkDependencies(queue []depRealm, visit func(d depRealm, wal
 		// All at once: each Resolve walks the whole realm.
 		only := *d.realm.Realm
 		only.Dependencies, only.SubRealms = needed, nil
-		out, _ := r.realmResolver(cacheDir, d.origin).Resolve(r.ctx, &only, d.realm.Dir)
+		out, res := r.realmResolver(cacheDir, d.origin).Resolve(r.ctx, &only, d.realm.Dir)
 		if err := r.ctx.Err(); err != nil {
 			return fmt.Errorf("resolving further dependencies: %w", err)
+		}
+		if diagnosed != nil {
+			if err := diagnosed(d, res); err != nil {
+				return err
+			}
 		}
 		for _, next := range out.Dependencies {
 			var src string
