@@ -19,6 +19,7 @@ import (
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 
+	"github.com/SteerSpec/strspc-manager/src/entity"
 	"github.com/SteerSpec/strspc-manager/src/remote"
 )
 
@@ -270,31 +271,34 @@ func callerConflicts(callers []gateCaller, input string, reusables ...string) er
 }
 
 // realmID returns the id of the realm.json under rulesPath in dir, "" when
-// there is none or it can't be read.
-func realmID(dir, rulesPath string) string {
+// there is none. A manifest that can't be read or doesn't match its schema
+// is an error: STRSPC_CORE isn't guessed.
+func realmID(ctx context.Context, dir, rulesPath string) (string, error) {
 	if !hasRealmManifest(dir, rulesPath) {
-		return ""
+		return "", nil
 	}
-	data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rulesPath), "realm.json"))
+	path := filepath.Join(dir, filepath.FromSlash(rulesPath), "realm.json")
+	data, err := os.ReadFile(path)
 	if err != nil {
-		return ""
+		return "", fmt.Errorf("reading %s: %w", printableText(path), err)
 	}
-	var m struct {
-		Realm struct {
-			ID string `json:"id"`
-		} `json:"realm"`
+	// SEC-006: the manifest is checked against its schema before its ID is
+	// used to choose STRSPC_CORE.
+	if err := newSchemaValidator(ctx).validateRealmManifest(path, data); err != nil {
+		return "", fmt.Errorf("validating the realm manifest: %w", err)
 	}
-	if json.Unmarshal(data, &m) != nil {
-		return ""
+	rf, err := entity.ParseRealm(data)
+	if err != nil {
+		return "", fmt.Errorf("reading %s: %w", printableText(path), err)
 	}
-	return m.Realm.ID
+	return rf.Realm.ID, nil
 }
 
 // deriveGate derives the variables the repository at dir needs from its
 // callers and files. branchExists reports whether the repository has a
 // branch. releaseBranch is the STRSPC_RELEASE_BRANCH the user opted into
 // (--release-branch), "" for none.
-func deriveGate(dir string, branchExists func(string) (bool, error), releaseBranch string) (*gatePlan, error) {
+func deriveGate(ctx context.Context, dir string, branchExists func(string) (bool, error), releaseBranch string) (*gatePlan, error) {
 	callers := gateCallers(dir)
 	for _, in := range []struct {
 		name      string
@@ -334,7 +338,11 @@ func deriveGate(dir string, branchExists func(string) (bool, error), releaseBran
 
 	add("STRSPC_RULES_PATH", realm, plan.rulesPath, "the realm directory")
 	core, why := "false", "not the core realm"
-	if realmID(dir, plan.rulesPath) == coreRealmID {
+	id, err := realmID(ctx, dir, plan.rulesPath)
+	if err != nil {
+		return nil, err
+	}
+	if id == coreRealmID {
 		core, why = "true", "realm.json is the core realm"
 	} else if v, p, ok := callerInput(callers, "core", reusableLint); ok && v == "true" {
 		core, why = "true", p+" passes core: true"
@@ -740,7 +748,7 @@ Examples:
 			owner, name, _ := strings.Cut(repo, "/")
 			w := cmd.OutOrStdout()
 			if !apply && !check {
-				plan, err := deriveGate(dir, localBranchExists(dir), releaseBranch)
+				plan, err := deriveGate(cmd.Context(), dir, localBranchExists(dir), releaseBranch)
 				if err != nil {
 					return withExitCode(exitConfig, err)
 				}
@@ -748,7 +756,7 @@ Examples:
 				return nil
 			}
 			api := &gateAPI{ctx: cmd.Context(), client: newGateClient(), owner: owner, repo: name, token: remote.TokenForOwner(owner)}
-			plan, err := deriveGate(dir, api.branchExists, releaseBranch)
+			plan, err := deriveGate(cmd.Context(), dir, api.branchExists, releaseBranch)
 			if err != nil {
 				return withExitCode(exitConfig, err)
 			}

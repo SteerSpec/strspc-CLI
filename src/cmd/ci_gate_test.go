@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -79,12 +80,12 @@ func TestDeriveGateKinds(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			if tc.realm {
-				writeRealmRepo(t, dir)
+				writeGateRealm(t, dir)
 			}
 			if tc.config {
 				writeConfig(t, dir)
 			}
-			p, err := deriveGate(dir, branches(tc.branches...), "")
+			p, err := deriveGate(context.Background(), dir, branches(tc.branches...), "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -122,7 +123,7 @@ func TestDeriveGateKinds(t *testing.T) {
 
 // A repository with neither a realm nor a config isn't gated by anything.
 func TestDeriveGateNothingToGate(t *testing.T) {
-	p, err := deriveGate(t.TempDir(), branches(), "")
+	p, err := deriveGate(context.Background(), t.TempDir(), branches(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,12 +158,12 @@ func TestDeriveGateCallerInputs(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, "specs"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "specs", "realm.json"), []byte(`{"realm":{"id":"dev.example.app"}}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "specs", "realm.json"), []byte(validGateManifest("dev.example.app")), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	writeConfig(t, dir)
 	writeWorkflow(t, dir, "ci.yml", gateCallerYAML)
-	p, err := deriveGate(dir, branches("main"), "")
+	p, err := deriveGate(context.Background(), dir, branches("main"), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,10 +184,10 @@ func TestDeriveGateCoreRealm(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, "rules"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "rules", "realm.json"), []byte(`{"realm":{"id":"`+coreRealmID+`"}}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "rules", "realm.json"), []byte(`{"$schema": "./_schema/realm.v1.schema.json", "realm": {"id": "`+coreRealmID+`", "title": "Core", "version": "1.29.0"}}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	p, err := deriveGate(dir, branches(), "")
+	p, err := deriveGate(context.Background(), dir, branches(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,7 +231,7 @@ func TestDeriveGateRefusals(t *testing.T) {
 			dir := t.TempDir()
 			writeConfig(t, dir)
 			writeWorkflow(t, dir, "ci.yml", tc.yaml)
-			_, err := deriveGate(dir, branches(), "")
+			_, err := deriveGate(context.Background(), dir, branches(), "")
 			if err == nil {
 				t.Fatal("want an error")
 			}
@@ -283,7 +284,7 @@ func TestGitHubRemote(t *testing.T) {
 
 func TestCIGatePrint(t *testing.T) {
 	dir := t.TempDir()
-	writeRealmRepo(t, dir)
+	writeGateRealm(t, dir)
 	writeWorkflow(t, dir, "ci.yml", strings.Replace(gateCallerYAML, "path: specs/", "path: rules/", 1))
 	out, err := testutil.ExecuteCommand(NewRootCmd(), "ci", "gate", dir, "--repo", "acme/specs")
 	if err != nil {
@@ -446,7 +447,7 @@ func runGate(t *testing.T, dir string, args ...string) (string, error) {
 
 func TestCIGateCheck(t *testing.T) {
 	dir := t.TempDir()
-	writeRealmRepo(t, dir)
+	writeGateRealm(t, dir)
 	writeConfig(t, dir)
 
 	// Matching: develop promotes into main.
@@ -489,7 +490,7 @@ func TestCIGateCheck(t *testing.T) {
 
 func TestCIGateApply(t *testing.T) {
 	dir := t.TempDir()
-	writeRealmRepo(t, dir)
+	writeGateRealm(t, dir)
 	// No config, so STRSPC_CHECK=false is wanted. STRSPC_LINT=false must go,
 	// STRSPC_RELEASE_BRANCH=dev is patched, STRSPC_CORE=false already has
 	// the default's effect and stays.
@@ -531,7 +532,7 @@ func TestCIGateApply(t *testing.T) {
 
 func TestCIGateAPIErrors(t *testing.T) {
 	dir := t.TempDir()
-	writeRealmRepo(t, dir)
+	writeGateRealm(t, dir)
 	f := &fakeVarsAPI{vars: map[string]string{}, status: http.StatusUnauthorized}
 	startFakeVarsAPI(t, f)
 	_, err := runGate(t, dir, "--check")
@@ -618,7 +619,7 @@ func TestCIUpdateReplacesOldNotice(t *testing.T) {
 // silent caller neither fails --check nor makes --apply touch them.
 func TestCIGateKeepsWhatCallersDontSay(t *testing.T) {
 	dir := t.TempDir()
-	writeRealmRepo(t, dir)
+	writeGateRealm(t, dir)
 	writeConfig(t, dir)
 	f := &fakeVarsAPI{
 		vars:       map[string]string{"STRSPC_REFS": "true", "STRSPC_REFS_EXCLUDE": "x/**", "STRSPC_CLI_VERSION": "1.40.0", "STRSPC_REQUIRE_EVALUATOR": "false", "STRSPC_RELEASE_BRANCH": "release"},
@@ -657,7 +658,7 @@ func TestCIGateApplyRefusesToUngate(t *testing.T) {
 // --release-branch, and only once a pull_request rule covers the branch.
 func TestCIGateReleaseBranch(t *testing.T) {
 	dir := t.TempDir()
-	writeRealmRepo(t, dir)
+	writeGateRealm(t, dir)
 	writeConfig(t, dir)
 	newFake := func() *fakeVarsAPI {
 		return &fakeVarsAPI{vars: map[string]string{}, branches: []string{"main", "develop", "next"}, prBranches: []string{"develop"}}
@@ -728,5 +729,39 @@ func TestCIGateReleaseBranch(t *testing.T) {
 		if _, err := runGate(t, dir, "--release-branch", b); err == nil {
 			t.Errorf("--release-branch %q was accepted", b)
 		}
+	}
+}
+
+// SEC-006: a realm.json that fails its schema is refused, not read for its ID.
+func TestDeriveGateRefusesInvalidManifest(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "rules"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "rules", "realm.json"), []byte(`{"realm": {"id": "`+coreRealmID+`"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := deriveGate(context.Background(), dir, branches(), ""); err == nil || !strings.Contains(err.Error(), "validating the realm manifest") {
+		t.Errorf("err = %v", err)
+	}
+	_, err := testutil.ExecuteCommand(NewRootCmd(), "ci", "gate", dir, "--repo", "acme/specs")
+	if err == nil || exitCodeOf(err) != exitConfig {
+		t.Errorf("want exit 2, got %v", err)
+	}
+}
+
+// validGateManifest is a realm.json that matches its schema.
+func validGateManifest(id string) string {
+	return `{"$schema": "./_schema/realm.v1.schema.json", "realm": {"id": "` + id + `", "title": "T", "version": "1.0.0"}}`
+}
+
+// writeGateRealm writes a valid rules/realm.json under dir.
+func writeGateRealm(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(dir, "rules"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "rules", "realm.json"), []byte(validGateManifest("dev.example.app")), 0o644); err != nil {
+		t.Fatal(err)
 	}
 }
