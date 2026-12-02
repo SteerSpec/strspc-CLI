@@ -58,7 +58,13 @@ strspc rule terminate CFG-001                                                  #
 strspc entity add CFGIO --parent CFG --title "Config I/O"
 strspc rule add CFG --sub-entity CFGIO --body "Writes MUST be atomic." --added-by github:alice
 strspc entity rehash --all                                     # fix hashes after a bulk import
+strspc entity rehash --all --check                             # in CI: exit 1 if any hash is stale
 ```
+
+`entity rehash --check` writes nothing: it lists each hash `entity rehash` would rewrite, a null one
+included, naming the file, the Entity (`RST > RSTVRS` for one contained in `RST`, at any depth) and the
+stored and computed hash, and exits 1 when there is any. Until `lint` reports a stale hash on a
+contained Entity (it checks only the file's own Entity, as RL011), run it in CI next to `lint`.
 
 **`diff` refuses an edit to a Published rule.** Commit the promotion, then change the rule's text
 by hand: `strspc diff` against the commit exits 1 with RD002. Editing the file by hand also leaves

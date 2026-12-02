@@ -107,7 +107,7 @@ full data model.
 | `strspc note add` | Attach a typed note to a rule |
 | `strspc note update` | Revise a note in place; notes are never removed |
 | `strspc entity add` | Add a sub-entity under an existing entity |
-| `strspc entity rehash` | Recompute null or stale `rule_set.hash` values |
+| `strspc entity rehash` | Recompute null or stale `rule_set.hash` values; `--check` only reports them |
 | `strspc entity standards add\|update\|remove\|list` | Declare the external standards an entity cites |
 | `strspc completion` | Generate a shell completion script (bash, fish, powershell, zsh) |
 | `strspc version` | Show version, commit, build info, licence and site |
