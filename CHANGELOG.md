@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.50.0](https://github.com/SteerSpec/strspc-CLI/compare/v1.49.0...v1.50.0) (2026-12-02)
+
+
+### Features
+
+* **config:** refuse a fail_on state that evaluate_on leaves out (SPCFG-013) ([#445](https://github.com/SteerSpec/strspc-CLI/issues/445)) ([fcd6977](https://github.com/SteerSpec/strspc-CLI/commit/fcd6977a053358ce52845f6d8a64ec10e2d5e4e3))
+* **realm:** realm init declares the dev.steerspec.core dependency it vendors schemas from ([#446](https://github.com/SteerSpec/strspc-CLI/issues/446)) ([3c99b0e](https://github.com/SteerSpec/strspc-CLI/commit/3c99b0e7af49c581cbd6de999be7c9d0c71c854c))
+* **refs:** rule files don't count toward a coverage set (SPCFGCOV-007) ([#447](https://github.com/SteerSpec/strspc-CLI/issues/447)) ([bad187e](https://github.com/SteerSpec/strspc-CLI/commit/bad187e8f5756dca03b16f86e675c4bac835f26a))
+* **rule:** refuse --overrides in a Standard Realm through strspc-manager v1.65.0 ([#448](https://github.com/SteerSpec/strspc-CLI/issues/448)) ([37801fd](https://github.com/SteerSpec/strspc-CLI/commit/37801fdecac4b821425945054f48a1798d61c2b0))
+
+
+### Bug Fixes
+
+* **init:** suggest scope global for a project's own rules ([#444](https://github.com/SteerSpec/strspc-CLI/issues/444)) ([bf84939](https://github.com/SteerSpec/strspc-CLI/commit/bf849391f1361fea827994ce6cbbd39a108c5b8e))
+
 ## [1.49.0](https://github.com/SteerSpec/strspc-CLI/compare/v1.48.0...v1.49.0) (2026-11-29)
 
 
