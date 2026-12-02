@@ -259,7 +259,7 @@ func (l *sourceLister) addLinks(shown string) error {
 		if !isLinkOrJunction(cur, fi.Mode()) {
 			continue
 		}
-		target, err := filepath.EvalSymlinks(cur)
+		target, err := linkTarget(cur)
 		if err != nil {
 			return fmt.Errorf("following the link %s: %w", printableText(cur), err)
 		}
@@ -276,6 +276,49 @@ func (l *sourceLister) addLinks(shown string) error {
 		}
 	}
 	return nil
+}
+
+// linkTarget returns the path the link or junction at link leads to, with
+// every link on the way resolved. filepath.EvalSymlinks leaves a Windows
+// junction (a mount point) as it is, so the link itself is read with
+// os.Readlink, which reads both. A target that is still reached through a
+// link or junction, or is the link itself, is an error: what strspc reads
+// through it can't be told for certain.
+func linkTarget(link string) (string, error) {
+	t, err := os.Readlink(link)
+	if err != nil {
+		return "", err
+	}
+	t = strings.TrimPrefix(t, `\??\`) // the NT namespace prefix of a mount point
+	if !filepath.IsAbs(t) {
+		t = filepath.Join(filepath.Dir(link), t)
+	}
+	final, err := filepath.EvalSymlinks(t)
+	if err != nil {
+		return "", err
+	}
+	if final, err = filepath.Abs(final); err != nil {
+		return "", err
+	}
+	if filepath.Clean(final) == filepath.Clean(link) {
+		return "", errors.New("it leads to itself")
+	}
+	vol := filepath.VolumeName(final)
+	cur := vol + string(filepath.Separator)
+	for _, part := range strings.Split(strings.TrimPrefix(final[len(vol):], string(filepath.Separator)), string(filepath.Separator)) {
+		if part == "" {
+			continue
+		}
+		cur = filepath.Join(cur, part)
+		fi, err := os.Lstat(cur)
+		if err != nil {
+			return "", err
+		}
+		if isLinkOrJunction(cur, fi.Mode()) {
+			return "", fmt.Errorf("its target %s is reached through another link or junction", printableText(final))
+		}
+	}
+	return final, nil
 }
 
 func (l *sourceLister) addRemote(source, origin string) {

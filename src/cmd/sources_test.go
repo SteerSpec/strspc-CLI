@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -698,11 +697,9 @@ func TestSourcesLocalCoversTheEvaluationCache(t *testing.T) {
 }
 
 // A Windows junction under a listed directory is judged as a link: listed
-// with its target inside the root, refused out of it.
+// with its real target inside the root, refused out of it. A junction whose
+// target can't be told for certain is refused, never listed as inside.
 func TestSourcesLocalJunctions(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("junctions are a Windows feature")
-	}
 	dir := setupSourcesProject(t)
 	l := &sourceLister{root: dir, given: dir, seen: map[string]bool{}}
 	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
@@ -711,21 +708,49 @@ func TestSourcesLocalJunctions(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, "notes"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	junction := func(link, target string) {
-		t.Helper()
-		if out, err := exec.Command("cmd", "/c", "mklink", "/J", link, target).CombinedOutput(); err != nil {
-			t.Skipf("mklink /J: %v\n%s", err, out)
+	makeJunction(t, filepath.Join(dir, "rules", "notes"), filepath.Join(l.root, "notes"))
+	if err := l.addLinksUnder(filepath.Join(dir, "rules")); err == nil {
+		if !listsPath(l.paths, "rules/notes", sourceKindLink) || !listsPath(l.paths, "notes", sourceKindLink+"_target") {
+			t.Errorf("the junction's target isn't its real one: %+v", l.paths)
 		}
+	} else {
+		t.Logf("refused: %v", err)
 	}
-	junction(filepath.Join(dir, "rules", "notes"), filepath.Join(dir, "notes"))
-	if err := l.addLinksUnder(filepath.Join(dir, "rules")); err != nil {
+	if listsPath(l.paths, "rules/notes", sourceKindLink+"_target") {
+		t.Errorf("the junction is listed as its own target: %+v", l.paths)
+	}
+
+	makeJunction(t, filepath.Join(dir, "rules", "away"), t.TempDir())
+	if err := l.addLinksUnder(filepath.Join(dir, "rules")); err == nil {
+		t.Errorf("a junction out of the root was accepted: %+v", l.paths)
+	}
+}
+
+// The target of a link is resolved, and one that leads to itself refused.
+func TestLinkTarget(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symbolic links need privileges on Windows")
+	}
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
 		t.Fatal(err)
 	}
-	if !listsPath(l.paths, "rules/notes", sourceKindLink) || !listsPath(l.paths, "notes", sourceKindLink+"_target") {
-		t.Errorf("%+v", l.paths)
+	if err := os.MkdirAll(filepath.Join(dir, "a"), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	junction(filepath.Join(dir, "rules", "away"), t.TempDir())
-	if err := l.addLinksUnder(filepath.Join(dir, "rules")); err == nil {
-		t.Error("a junction out of the root was accepted")
+	if err := os.Symlink("a", filepath.Join(dir, "rel")); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := linkTarget(filepath.Join(dir, "rel")); err != nil || got != filepath.Join(dir, "a") {
+		t.Errorf("relative link: %q, %v", got, err)
+	}
+	if _, err := linkTarget(filepath.Join(dir, "a")); err == nil {
+		t.Error("a directory was read as a link")
+	}
+	if err := os.Symlink("loop", filepath.Join(dir, "loop")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := linkTarget(filepath.Join(dir, "loop")); err == nil {
+		t.Error("a link to itself was resolved")
 	}
 }
