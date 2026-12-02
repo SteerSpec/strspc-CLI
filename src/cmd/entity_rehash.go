@@ -180,9 +180,10 @@ and the single-file form fails. Useful after bulk imports or hand edits.
 included, with the file, the Entity ("RST > RSTVRS" for an Entity contained in
 RST, at any depth), and the stored and computed hash, and exits 1 when there is
 any, 0 when all are current. A contained Entity's hash is computed over its own
-JSON with every hash in it taken as null. Use it in CI: lint checks only the hash of each file's own Entity, not
-those of the Entities it contains. realm.json is not an entity file: realm
-rehash keeps its hash.
+JSON, as rehash writes it, with every hash in it taken as null. lint reports a
+wrong hash on any Entity, contained ones included, as RL011, but skips a null
+one; --check fails on it too, since rehash would fill it. realm.json is not an
+entity file: realm rehash keeps its hash.
 
 Examples:
   strspc entity rehash MYE
