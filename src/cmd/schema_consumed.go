@@ -15,6 +15,7 @@ import (
 	"github.com/SteerSpec/strspc-manager/src/inherit"
 	"github.com/SteerSpec/strspc-manager/src/realmresolve"
 	"github.com/SteerSpec/strspc-manager/src/remote"
+	"github.com/SteerSpec/strspc-manager/src/result"
 )
 
 // The resolvers read and parse rule files themselves and don't hand over the
@@ -87,13 +88,7 @@ func dependencyOrigin(origin *remote.Ref, source string) *remote.Ref {
 // One that can't be resolved is left to checkConsumed, which refuses whatever
 // was read from it.
 func (r *checkRun) validateDependencies(v *schemaValidator, source string, queue []depRealm) error {
-	cacheDir := filepath.Join(r.cwd, ".strspc", "cache")
-	seen := map[string]bool{}
-	for len(queue) > 0 {
-		d := queue[0]
-		queue = queue[1:]
-		walked := seen[d.realm.Dir]
-		seen[d.realm.Dir] = true
+	return r.walkDependencies(queue, func(d depRealm, walked bool) error {
 		if !walked {
 			if err := v.validateRealmTree(d.realm.Dir); err != nil {
 				return fmt.Errorf("validating a dependency: %w", err)
@@ -104,12 +99,50 @@ func (r *checkRun) validateDependencies(v *schemaValidator, source string, queue
 			return fmt.Errorf("checking a dependency: %w", err)
 		}
 		if walked {
-			continue
+			return nil
 		}
 		if err := v.indexRealm(source, d.realm.Dir, d.realm.Realm); err != nil {
 			return fmt.Errorf("indexing a dependency: %w", err)
 		}
+		return nil
+	}, nil, nil)
+}
+
+// walkDependencies calls visit for each realm in queue, and for each of
+// their own dependencies that an `inherits` or an `extends` note in them
+// names, which it resolves as check does; walked is true when the realm's
+// directory was visited before. Each declaration of those own dependencies
+// is passed to declared, when not nil, with the realm declaring it and
+// whether it resolved. strspc sources --local walks the same dependencies
+// through here.
+func (r *checkRun) walkDependencies(queue []depRealm, visit func(d depRealm, walked bool) error,
+	diagnosed func(d depRealm, res *result.Result) error, declared func(d depRealm, decl entity.RealmDep, resolved bool) error,
+) error {
+	cacheDir := filepath.Join(r.cwd, ".strspc", "cache")
+	seen := map[string]bool{}
+	for len(queue) > 0 {
+		d := queue[0]
+		queue = queue[1:]
+		walked := seen[d.realm.Dir]
+		seen[d.realm.Dir] = true
+		if err := visit(d, walked); err != nil {
+			return err
+		}
+		if walked {
+			continue
+		}
 		var needed []entity.RealmDep
+		if r.offline {
+			// The offline resolution can't fetch a remote dependency; one
+			// check couldn't fetch either is refused here, not passed on.
+			for _, decl := range d.realm.Realm.Dependencies {
+				if !isLocalSource(decl.Source) {
+					if err := checkRemoteSource(decl.Source); err != nil {
+						return withExitCode(exitConfig, fmt.Errorf("dependency %s of %s: %w", printableText(decl.RealmID), printableText(d.realm.Realm.Realm.ID), err))
+					}
+				}
+			}
+		}
 		for _, decl := range d.realm.Realm.Dependencies {
 			if refersTo(d.realm.Entities, decl.RealmID) {
 				needed = append(needed, decl)
@@ -121,9 +154,14 @@ func (r *checkRun) validateDependencies(v *schemaValidator, source string, queue
 		// All at once: each Resolve walks the whole realm.
 		only := *d.realm.Realm
 		only.Dependencies, only.SubRealms = needed, nil
-		out, _ := r.realmResolver(cacheDir, d.origin).Resolve(r.ctx, &only, d.realm.Dir)
+		out, res := r.realmResolver(cacheDir, d.origin).Resolve(r.ctx, &only, d.realm.Dir)
 		if err := r.ctx.Err(); err != nil {
 			return fmt.Errorf("resolving further dependencies: %w", err)
+		}
+		if diagnosed != nil {
+			if err := diagnosed(d, res); err != nil {
+				return err
+			}
 		}
 		for _, next := range out.Dependencies {
 			var src string
@@ -131,6 +169,14 @@ func (r *checkRun) validateDependencies(v *schemaValidator, source string, queue
 				src = needed[i].Source
 			}
 			queue = append(queue, depRealm{next, dependencyOrigin(d.origin, src)})
+		}
+		if declared != nil {
+			for _, decl := range needed {
+				ok := slices.ContainsFunc(out.Dependencies, func(x *realmresolve.ResolvedRealm) bool { return x.Realm.Realm.ID == decl.RealmID })
+				if err := declared(d, decl, ok); err != nil {
+					return err
+				}
+			}
 		}
 	}
 	return nil

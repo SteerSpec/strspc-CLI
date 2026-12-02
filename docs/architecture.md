@@ -84,6 +84,7 @@ full data model.
 | `strspc explain` | Explain a diagnostic code, or list all of them with `--list` |
 | `strspc skill` | Print the embedded agent skill for using strspc, or write it to `.claude/skills/strspc/SKILL.md` with `--install` |
 | `strspc sync` | Resolve and cache the rule sources in `.strspc/config.yaml` |
+| `strspc sources --local` | List the local paths `check` and `refs` read to find their rules, without fetching |
 | `strspc schema` | Show, fetch, update or clear the [schema cache](reference.md#schema-cache) |
 | `strspc render` | Convert entity JSON files to Markdown or normalized JSON |
 | `strspc realm init` | Scaffold a new Realm directory |
