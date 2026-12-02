@@ -244,6 +244,31 @@ func callerInput(callers []gateCaller, input string, reusables ...string) (value
 	return "", "", false
 }
 
+// callerConflicts returns an error when two callers of one of reusables give
+// input different values, neither an expression: the gate runs once, so it
+// can't match both, and picking one would depend on file and job order.
+func callerConflicts(callers []gateCaller, input string, reusables ...string) error {
+	var first, firstPath string
+	for _, c := range callers {
+		if !slices.Contains(reusables, c.reusable) {
+			continue
+		}
+		v, has := c.with[input]
+		if !has || isExpression(v) {
+			continue
+		}
+		v = strings.ReplaceAll(strings.TrimSpace(v), " ", "")
+		switch {
+		case firstPath == "":
+			first, firstPath = v, c.path
+		case v != first:
+			return fmt.Errorf("the callers pass different %s inputs (%s in %s, %s in %s): make them agree, then rerun",
+				input, printableText(first), printableText(firstPath), printableText(v), printableText(c.path))
+		}
+	}
+	return nil
+}
+
 // realmID returns the id of the realm.json under rulesPath in dir, "" when
 // there is none or it can't be read.
 func realmID(dir, rulesPath string) string {
@@ -271,6 +296,21 @@ func realmID(dir, rulesPath string) string {
 // (--release-branch), "" for none.
 func deriveGate(dir string, branchExists func(string) (bool, error), releaseBranch string) (*gatePlan, error) {
 	callers := gateCallers(dir)
+	for _, in := range []struct {
+		name      string
+		reusables []string
+	}{
+		{"path", []string{reusableLint}},
+		{"core", []string{reusableLint}},
+		{"refs", []string{reusableLint, reusableCheck}},
+		{"refs-allow-state", []string{reusableLint, reusableCheck}},
+		{"refs-exclude", []string{reusableLint, reusableCheck}},
+		{"require-evaluator", []string{reusableCheck}},
+	} {
+		if err := callerConflicts(callers, in.name, in.reusables...); err != nil {
+			return nil, err
+		}
+	}
 	plan := &gatePlan{rulesPath: ciDefaultRulesDir}
 	if v, _, ok := callerInput(callers, "path", reusableLint); ok && hasRealmManifest(dir, v) {
 		plan.rulesPath = v

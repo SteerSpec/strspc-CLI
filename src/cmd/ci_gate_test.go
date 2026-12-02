@@ -210,6 +210,16 @@ func TestDeriveGateRefusals(t *testing.T) {
 			"jobs:\n  a:\n    uses: SteerSpec/.github/.github/workflows/strspc-check.yml@v1\n    with:\n      refs: true\n      refs-exclude: \"$(id)\"\n",
 			"STRSPC_REFS_EXCLUDE would be",
 		},
+		"callers that disagree on refs": {
+			"jobs:\n  a:\n    uses: SteerSpec/.github/.github/workflows/strspc-lint.yml@v1\n    with:\n      refs: true\n" +
+				"  b:\n    uses: SteerSpec/.github/.github/workflows/strspc-check.yml@v1\n    with:\n      refs: false\n      require-evaluator: ${{ vars.X }}\n",
+			"different refs inputs",
+		},
+		"callers that disagree on the evaluator": {
+			"jobs:\n  a:\n    uses: SteerSpec/.github/.github/workflows/strspc-check.yml@v1\n    with:\n      require-evaluator: true\n" +
+				"  b:\n    uses: SteerSpec/.github/.github/workflows/strspc-check.yml@v1\n    with:\n      require-evaluator: false\n",
+			"different require-evaluator inputs",
+		},
 		"an allow-state that isn't one": {
 			"jobs:\n  a:\n    uses: SteerSpec/.github/.github/workflows/strspc-check.yml@v1\n    with:\n      refs: true\n      refs-allow-state: Q\n",
 			"STRSPC_REFS_ALLOW_STATE would be",
