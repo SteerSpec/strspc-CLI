@@ -33,9 +33,14 @@ const (
 	sourceKindSubRealm   = "sub_realm"
 	sourceKindDependency = "dependency"
 	sourceKindParent     = "parent_manifest"
-	sourceKindCache      = "cache"
-	sourceKindLink       = "link"
-	sourceKindRemote     = "remote"
+	// sourceKindDepProbe is the realm.json of a local dependency, or of a
+	// sub-realm of one, that check reads to find further local dependencies
+	// before resolving (checkDependencySources), whether or not anything
+	// names the dependency, and whether or not the file is there.
+	sourceKindDepProbe = "dependency_manifest"
+	sourceKindCache    = "cache"
+	sourceKindLink     = "link"
+	sourceKindRemote   = "remote"
 )
 
 // sourcePath is one path strspc would read.
@@ -80,7 +85,7 @@ remote and never fetched: the command makes no network request.
 
 Each entry has a path (relative to the root when inside it, absolute otherwise),
 a kind (config, cache, rule_source, realm_manifest, sub_realm, dependency,
-parent_manifest, link, link_target, remote), the origin that declared it, and
+dependency_manifest, parent_manifest, link, link_target, remote), the origin that declared it, and
 whether it exists. Kind cache covers .strspc/cache, from which check reads
 github:// sources when they are there, and .strspc/cache.db, the evaluation
 cache whose verdicts check reuses, with the files its store creates next to it
@@ -238,7 +243,7 @@ func (l *sourceLister) add(p, kind, origin string, declared bool) error {
 	}
 	exists := true
 	if _, err := os.Lstat(p); err != nil {
-		if !errors.Is(err, os.ErrNotExist) || (kind != sourceKindParent && kind != sourceKindCache) {
+		if !errors.Is(err, os.ErrNotExist) || (kind != sourceKindParent && kind != sourceKindCache && kind != sourceKindDepProbe) {
 			return fmt.Errorf("%s %s: %w", kind, printableText(shown), err)
 		}
 		exists = false
@@ -400,6 +405,13 @@ func resolveLinkTarget(link, t string, onWindows bool) (string, error) {
 		return "", fmt.Errorf("its target %s is rooted, drive-relative, a volume or a UNC path", printableText(t))
 	}
 	return filepath.Join(filepath.Dir(link), t), nil
+}
+
+// samePathAs reports whether a and b are the same absolute path.
+func samePathAs(a, b string) bool {
+	x, err1 := filepath.Abs(a)
+	y, err2 := filepath.Abs(b)
+	return err1 == nil && err2 == nil && sameLocation(x, y)
 }
 
 // isDriveAbsolute reports whether p is a Windows path such as C:\x.
@@ -717,6 +729,35 @@ func localSourcePaths(ctx context.Context, root, forOp string) ([]sourcePath, er
 			}
 		}
 		deps[source] = sourceDependencies(source, t)
+	}
+	// Before resolving, check walks every local dependency of each source
+	// realm and of its sub-realms, transitively, reading each realm.json
+	// it finds to refuse a bad source further on (checkDependencySources).
+	// Those manifests are read whatever names the dependency, so they are
+	// listed whatever names it; the files are only read, not validated.
+	seenDeps := &dirSet{}
+	for _, source := range sortedKeys(r.realmTrees) {
+		t := r.realmTrees[source]
+		var probeErr error
+		err := walkDependencySources(t.dir, t.manifest, seenDeps, func(manifest, origin string) {
+			if probeErr != nil {
+				return
+			}
+			if samePathAs(manifest, filepath.Join(t.dir, "realm.json")) {
+				return
+			}
+			if shown, _ := l.rel(manifest); l.seen[shown+"\x00"+sourceKindManifest] {
+				return // a source sub-realm's, listed already
+			}
+			originShown, _ := l.rel(origin)
+			probeErr = l.add(manifest, sourceKindDepProbe, originShown, true)
+		})
+		if probeErr != nil {
+			return nil, probeErr
+		}
+		if err != nil {
+			return nil, fmt.Errorf("source %s: %w", printableText(source), err)
+		}
 	}
 	for _, source := range sortedKeys(deps) {
 		err := r.walkDependencies(deps[source], func(d depRealm, walked bool) error {

@@ -172,6 +172,12 @@ func TestSourcesLocalCoversWhatCheckReads(t *testing.T) {
 			}
 			writeRawCheckConfig(t, dir, "rules:\n  - source: ./rules-link/\n    scope: local\nevaluator:\n  provider: \"null\"\n")
 		},
+		"unused local dependency of a dependency": func(t *testing.T, dir string) {
+			writeRealmManifest(t, filepath.Join(dir, "lib"), "dev.lib",
+				`{"realm_id": "dev.base", "version": "1.0.0", "source": "../base/"}`,
+				`{"realm_id": "dev.extra", "version": "1.0.0", "source": "../extra/"}`)
+			writeRealmManifest(t, filepath.Join(dir, "extra"), "dev.extra")
+		},
 		"parent manifest": func(t *testing.T, dir string) {
 			writeText(t, filepath.Join(dir, "realm.json"), `{"$schema": "./_schema/realm.v1.schema.json", "realm": {"id": "dev.top", "title": "t", "version": "1.0.0"}, "sub_realms": ["rules"]}`)
 		},
@@ -1038,5 +1044,49 @@ func TestSourcesLocalUnusedDependencyOfDependency(t *testing.T) {
 	writeInheritEntity(t, filepath.Join(dir, "rules"), "AUSE", "dev.lib:LUSE", inheritRule{id: "AUSE-001", state: "P"})
 	if _, out, err := runSources(t, "--from", dir); err == nil || out != "" {
 		t.Errorf("a needed bad dependency was accepted: %v\n%s", err, out)
+	}
+}
+
+// Before resolving, check reads the realm.json of every local dependency,
+// transitively, whatever names it (checkDependencySources): a dependency of
+// a dependency that nothing inherits from is listed by its manifest, present
+// or not, and what that manifest says changes check's outcome.
+func TestSourcesLocalUnusedLocalDependencyOfDependency(t *testing.T) {
+	dir := setupSourcesProject(t)
+	writeRealmManifest(t, filepath.Join(dir, "lib"), "dev.lib",
+		`{"realm_id": "dev.base", "version": "1.0.0", "source": "../base/"}`,
+		`{"realm_id": "dev.extra", "version": "1.0.0", "source": "../extra/"}`)
+	writeRealmManifest(t, filepath.Join(dir, "extra"), "dev.extra")
+	got, _, err := runSources(t, "--from", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(got.Paths, func(p sourcePath) bool { return p.Path == "extra/realm.json" })
+	if i < 0 || got.Paths[i].Kind != sourceKindDepProbe || !got.Paths[i].Exists || got.Paths[i].Origin != "lib/realm.json" {
+		t.Fatalf("extra/realm.json: %+v", got.Paths)
+	}
+	if listsPath(got.Paths, "extra", sourceKindDependency) {
+		t.Errorf("listed the whole of extra, of which check reads the manifest only: %+v", got.Paths)
+	}
+	if out, err := runCheckCmd(t, dir, "--static-only", "--no-cache"); err != nil {
+		t.Fatalf("check: %v\n%s", err, out)
+	}
+	// check reads it: a source it refuses there fails check.
+	writeRealmManifest(t, filepath.Join(dir, "extra"), "dev.extra", `{"realm_id": "dev.bad", "version": "1.0.0", "source": "..\\\\bad"}`)
+	if _, err := runCheckCmd(t, dir, "--static-only", "--no-cache"); err == nil {
+		t.Error("check doesn't read extra/realm.json: it shouldn't be listed")
+	}
+
+	// Absent, it is still listed, as check looks for it.
+	if err := os.RemoveAll(filepath.Join(dir, "extra")); err != nil {
+		t.Fatal(err)
+	}
+	got, _, err = runSources(t, "--from", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i = slices.IndexFunc(got.Paths, func(p sourcePath) bool { return p.Path == "extra/realm.json" })
+	if i < 0 || got.Paths[i].Exists {
+		t.Errorf("absent extra/realm.json: %+v", got.Paths)
 	}
 }
