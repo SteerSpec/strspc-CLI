@@ -145,7 +145,7 @@ func runRefs(ctx context.Context, out, errOut io.Writer, cwd string, paths []str
 		}
 		res.Diagnostics = append(res.Diagnostics, checker.CheckText(printableText(f), data).Diagnostics...)
 	}
-	coverage, err := runRefsCoverage(cwd, checker, project.coverage, checked)
+	coverage, err := runRefsCoverage(cwd, checker, project.coverage, checked, project.ruleFiles)
 	if err != nil {
 		return withExitCode(exitConfig, err)
 	}
@@ -190,6 +190,10 @@ type refsProject struct {
 	sources   []rulerefs.Source
 	standards []string
 	coverage  []refsCoverageSet
+	// ruleFiles are the Entity files and realm.json manifests of the local
+	// rule sources and their sub-realms, as slash paths relative to cwd:
+	// they don't count toward a coverage set (SPCFGCOV-007).
+	ruleFiles map[string]bool
 }
 
 // loadRefsProject reads the configuration and resolves its sources, as
@@ -285,7 +289,50 @@ func loadRefsProject(ctx context.Context, errOut io.Writer, cwd string, coverage
 			}
 		}
 	}
-	return &refsProject{sources: sources, standards: standards, coverage: sets}, nil
+	return &refsProject{sources: sources, standards: standards, coverage: sets, ruleFiles: refsRuleFiles(cwd, r)}, nil
+}
+
+// refsRuleFiles returns the Entity files and realm.json manifests of the
+// local rule sources of r and of their sub-realms, as the resolution found
+// them, as slash paths relative to cwd. A path outside cwd is left out: no
+// glob of a coverage set can match it.
+func refsRuleFiles(cwd string, r *checkRun) map[string]bool {
+	base, err := filepath.Abs(cwd)
+	if err != nil {
+		return nil
+	}
+	files := make(map[string]bool)
+	add := func(p string) {
+		abs, err := filepath.Abs(p)
+		if err != nil {
+			return
+		}
+		if rel, err := filepath.Rel(base, abs); err == nil && filepath.IsLocal(rel) {
+			files[filepath.ToSlash(rel)] = true
+		}
+	}
+	for _, rf := range r.resolved {
+		if isLocalSource(rf.Origin.Source) {
+			add(rf.Path)
+		}
+	}
+	for _, e := range r.entries {
+		t := r.realmTrees[e.Source]
+		if t == nil || !isLocalSource(e.Source) {
+			continue
+		}
+		add(filepath.Join(t.dir, "realm.json"))
+		if t.resolved == nil {
+			continue
+		}
+		for _, sub := range t.resolved.SubRealms {
+			add(filepath.Join(sub.Dir, "realm.json"))
+			for _, p := range sub.EUIDs {
+				add(p)
+			}
+		}
+	}
+	return files
 }
 
 // writeRefsNotices writes resolution diagnostics, which stay out of the citation

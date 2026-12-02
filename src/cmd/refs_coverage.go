@@ -53,6 +53,11 @@ func buildRefsCoverage(entries []refsCoverageConfig) ([]refsCoverageSet, error) 
 		if len(set.files) == 0 {
 			return nil, fmt.Errorf("%s in .strspc/config.yaml: files must list at least one glob", set.field)
 		}
+		// states: [] decodes to an empty list, an absent key to nil: only the
+		// absent key means the default (SPCFGCOV-004, SPCFGCOV-006).
+		if e.States != nil && len(e.States) == 0 {
+			return nil, fmt.Errorf("%s in .strspc/config.yaml: states must list at least one state, or be left out for D, P and I (SPCFGCOV-004)", set.field)
+		}
 		set.states = normalizeStateCodes(e.States)
 		if err := validateStateCodes(set.field+".states", set.states); err != nil {
 			return nil, err
@@ -69,7 +74,12 @@ func buildRefsCoverage(entries []refsCoverageConfig) ([]refsCoverageSet, error) 
 // slash paths already judged, is not reported again; runRefsCoverage adds the
 // files it judges to checked. A glob that matches no file is a configuration
 // error, since the set would no longer read what it names.
-func runRefsCoverage(cwd string, checker *rulerefs.Checker, sets []refsCoverageSet, checked map[string]bool) ([]result.Diagnostic, error) {
+//
+// An Entity file or a realm.json in ruleFiles doesn't count (SPCFGCOV-007):
+// it names each rule it defines. It isn't read for the set, so its findings
+// stay with the main scan. A glob that matches only such files isn't an
+// error: every rule is then uncited, and RF008 says why.
+func runRefsCoverage(cwd string, checker *rulerefs.Checker, sets []refsCoverageSet, checked, ruleFiles map[string]bool) ([]result.Diagnostic, error) {
 	if len(sets) == 0 {
 		return nil, nil
 	}
@@ -84,15 +94,24 @@ func runRefsCoverage(cwd string, checker *rulerefs.Checker, sets []refsCoverageS
 
 	var diags []result.Diagnostic
 	for _, set := range sets {
-		var files []string
+		var files, onlyRuleFiles []string
 		for _, g := range set.files {
-			n := len(files)
+			n, skipped := len(files), 0
 			for _, f := range listed {
-				if refsGlobMatch([]string{g}, f) {
-					files = append(files, f)
+				if !refsGlobMatch([]string{g}, f) {
+					continue
 				}
+				if ruleFiles[f] {
+					skipped++
+					continue
+				}
+				files = append(files, f)
 			}
-			if len(files) == n {
+			switch {
+			case len(files) > n:
+			case skipped > 0:
+				onlyRuleFiles = append(onlyRuleFiles, printableText(g))
+			default:
 				return nil, fmt.Errorf("%s in .strspc/config.yaml: no file matches %q", set.field, printableText(g))
 			}
 		}
@@ -122,9 +141,13 @@ func runRefsCoverage(cwd string, checker *rulerefs.Checker, sets []refsCoverageS
 		for i, g := range set.files {
 			globs[i] = printableText(g)
 		}
+		hint := ""
+		if len(onlyRuleFiles) > 0 {
+			hint = fmt.Sprintf(" (%s matches only Entity files and realm.json, which don't count: SPCFGCOV-007)", strings.Join(onlyRuleFiles, ", "))
+		}
 		for _, d := range res.Diagnostics {
 			d.Path = refsConfigPath
-			d.Message += ": " + strings.Join(globs, ", ")
+			d.Message += ": " + strings.Join(globs, ", ") + hint
 			diags = append(diags, d)
 		}
 	}
