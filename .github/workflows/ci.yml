@@ -45,9 +45,9 @@ jobs:
           # every run and has timed out repeatedly; `make lint` verifies locally.
           verify: false
 
-  # Dogfood: the released CLI validates this repository's realm and
-  # evaluates the change through the org-wide reusable workflows
-  # (SteerSpec/.github). Without ANTHROPIC_API_KEY the check is static-only.
+  # Dogfood: the released CLI validates this repository's realm through the
+  # org-wide reusable workflows (SteerSpec/.github). The check here is
+  # static-only: the org strspc-gate evaluates each change, once.
   # Rule lifecycle moves one step per PR into develop. A release (the
   # same-repository develop -> main PR, and the resulting push to main)
   # aggregates those steps, which rulediff reads as skipped states (RD003), so
@@ -77,8 +77,6 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    secrets:
-      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
 
   setup-action:
     # Smoke test for the composite action other repositories install the
