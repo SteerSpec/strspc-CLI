@@ -382,6 +382,13 @@ func realmHasDependencies(dir, rulesPath string) bool {
 	return json.Unmarshal(data, &m) == nil && len(m.Dependencies) > 0
 }
 
+// errNotRegularWorkflow and errUnreadableWorkflow refuse an existing check
+// workflow ci init --force can't read safely.
+var (
+	errNotRegularWorkflow = errors.New("is not a regular file")
+	errUnreadableWorkflow = fmt.Errorf("can't be read, or is larger than %d bytes", maxWorkflowFile)
+)
+
 // isGatedCheckWorkflow reports whether the check workflow in dir is one ci
 // init --gated wrote: it carries gatedKeyNotice and passes no API key. It is
 // read through an os.Root, so a link out of dir is never followed; a file
@@ -400,14 +407,24 @@ func isGatedCheckWorkflow(dir string) (bool, error) {
 	if err := checkCIDest(dir, rel, true); err != nil {
 		return false, fmt.Errorf("checking %s: %w", rel, err) // a link on the way: refused, as the write would be
 	}
-	data, err := root.ReadFile(rel)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return false, nil
-		}
-		return false, fmt.Errorf("reading %s: %w", filepath.Join(dir, rel), err)
+	// As ci update reads it (readManagedWorkflows): a regular file only, so
+	// a FIFO or a device can't block the run, and no more than
+	// maxWorkflowFile. Either is refused, as --force would overwrite it.
+	slash := workflowsDir + "/" + reusableCheck
+	fi, err := root.Lstat(slash)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return false, nil
+	case err != nil:
+		return false, fmt.Errorf("looking at %s: %w", filepath.Join(dir, rel), err)
+	case !fi.Mode().IsRegular():
+		return false, fmt.Errorf("%s %w", filepath.Join(dir, rel), errNotRegularWorkflow)
 	}
-	wf, err := parseCIWorkflow(filepath.ToSlash(rel), data)
+	data, ok := readWorkflow(root, slash)
+	if !ok {
+		return false, fmt.Errorf("%s %w", filepath.Join(dir, rel), errUnreadableWorkflow)
+	}
+	wf, err := parseCIWorkflow(slash, data)
 	if err != nil || wf == nil || wf.Reusable != reusableCheck {
 		return false, nil //nolint:nilerr // not a workflow ci init wrote: not gated
 	}

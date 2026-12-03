@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -292,5 +293,39 @@ func TestCIGateCheckKeyedCaller(t *testing.T) {
 		if strings.Contains(out, "contradiction: ") != wantFail {
 			t.Errorf("gated=%v, print mode:\n%s", gated, out)
 		}
+	}
+}
+
+// The existing check workflow is read only when it is a regular file, and no
+// more than maxWorkflowFile of it: a FIFO or an oversized file is refused, so
+// ci init --force can neither block nor read without bound.
+func TestCIInitForceGatedReadsBounded(t *testing.T) {
+	wfPath := func(dir string) string { return filepath.Join(dir, ".github", "workflows", "strspc-check.yml") }
+
+	dir := ciInitRepo(t, false, "--gated")
+	big := readFile(t, wfPath(dir)) + "# " + strings.Repeat("x", maxWorkflowFile) + "\n"
+	if err := os.WriteFile(wfPath(dir), []byte(big), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := isGatedCheckWorkflow(dir); !errors.Is(err, errUnreadableWorkflow) {
+		t.Errorf("oversized: err = %v", err)
+	}
+	_, err := testutil.ExecuteCommand(NewRootCmd(), "ci", "init", dir, "--kind", "consumer", "--force")
+	if err == nil || !strings.Contains(err.Error(), "reading the existing check workflow") {
+		t.Errorf("ci init --force on an oversized workflow: %v", err)
+	}
+
+	if runtime.GOOS == "windows" {
+		return // no FIFOs
+	}
+	dir = ciInitRepo(t, false, "--gated")
+	if err := os.Remove(wfPath(dir)); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscallMkfifo(wfPath(dir)); err != nil {
+		t.Skipf("mkfifo: %v", err)
+	}
+	if _, err := isGatedCheckWorkflow(dir); !errors.Is(err, errNotRegularWorkflow) {
+		t.Errorf("FIFO: err = %v", err)
 	}
 }
