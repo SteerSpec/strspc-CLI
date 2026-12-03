@@ -246,7 +246,7 @@ Examples:
 			keptGated := false
 			if kind == ciKindConsumer && force && !gated && !cmd.Flags().Changed("gated") {
 				if keptGated, err = isGatedCheckWorkflow(targetDir); err != nil {
-					return err
+					return fmt.Errorf("reading the existing check workflow: %w", err)
 				}
 				gated = keptGated
 			}
@@ -398,7 +398,7 @@ func isGatedCheckWorkflow(dir string) (bool, error) {
 	defer func() { _ = root.Close() }()
 	rel := filepath.Join(".github", "workflows", reusableCheck)
 	if err := checkCIDest(dir, rel, true); err != nil {
-		return false, err // a link on the way: refused, as the write would be
+		return false, fmt.Errorf("checking %s: %w", rel, err) // a link on the way: refused, as the write would be
 	}
 	data, err := root.ReadFile(rel)
 	if err != nil {
