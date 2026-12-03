@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/SteerSpec/strspc-CLI/src/internal/testutil"
 )
@@ -327,5 +328,104 @@ func TestCIInitForceGatedReadsBounded(t *testing.T) {
 	}
 	if _, err := isGatedCheckWorkflow(dir); !errors.Is(err, errNotRegularWorkflow) {
 		t.Errorf("FIFO: err = %v", err)
+	}
+}
+
+// withTimeout runs f, failing the test if it doesn't return in time: a FIFO
+// must be refused, not waited on.
+func withTimeout(t *testing.T, what string, f func()) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f()
+	}()
+	select {
+	case <-done:
+	case <-time.After(20 * time.Second):
+		t.Fatalf("%s hung on a FIFO", what)
+	}
+}
+
+// A FIFO where ci init --force would write is refused at once, whatever
+// --gated says: it isn't opened for a blocking write nor truncated.
+func TestCIInitForceRefusesFIFODestination(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no FIFOs on Windows")
+	}
+	for _, flags := range [][]string{{"--gated"}, {"--gated=false"}, nil} {
+		dir := ciInitRepo(t, false, "--gated")
+		wf := filepath.Join(dir, ".github", "workflows", "strspc-check.yml")
+		if err := os.Remove(wf); err != nil {
+			t.Fatal(err)
+		}
+		if err := syscallMkfifo(wf); err != nil {
+			t.Skipf("mkfifo: %v", err)
+		}
+		var err error
+		withTimeout(t, "ci init --force "+strings.Join(flags, " "), func() {
+			_, err = testutil.ExecuteCommand(NewRootCmd(), append([]string{"ci", "init", dir, "--kind", "consumer", "--force"}, flags...)...)
+		})
+		if !errors.Is(err, errNotRegularWorkflow) {
+			t.Errorf("%v: err = %v, want errNotRegularWorkflow", flags, err)
+		}
+		if fi, lerr := os.Lstat(wf); lerr != nil || fi.Mode()&os.ModeNamedPipe == 0 {
+			t.Errorf("%v: the FIFO was replaced: %v %v", flags, fi, lerr)
+		}
+	}
+}
+
+// The shared workflow reader judges the opened handle: a FIFO is refused at
+// once, a regular file is read, and ci update skips a FIFO without hanging.
+func TestReadWorkflowFIFO(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no FIFOs on Windows")
+	}
+	dir := ciInitRepo(t, false)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	if _, err := readWorkflowFile(root, workflowsDir+"/strspc-check.yml"); err != nil {
+		t.Fatalf("a regular workflow: %v", err)
+	}
+	wf := filepath.Join(dir, ".github", "workflows", "strspc-check.yml")
+	if err := os.Remove(wf); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscallMkfifo(wf); err != nil {
+		t.Skipf("mkfifo: %v", err)
+	}
+	withTimeout(t, "readWorkflowFile", func() {
+		_, err = readWorkflowFile(root, workflowsDir+"/strspc-check.yml")
+	})
+	if !errors.Is(err, errNotRegularWorkflow) {
+		t.Errorf("FIFO: err = %v", err)
+	}
+	withTimeout(t, "ci update", func() {
+		_, _ = testutil.ExecuteCommand(NewRootCmd(), "ci", "update", dir)
+	})
+}
+
+// A forced write over a regular file replaces its content, shorter or not.
+func TestWriteCIFileForceTruncates(t *testing.T) {
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	if err := os.WriteFile(filepath.Join(dir, "w.yml"), []byte(strings.Repeat("old\n", 100)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeCIFile(root, "w.yml", "new\n", true); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, filepath.Join(dir, "w.yml")); got != "new\n" {
+		t.Errorf("content = %q", got)
+	}
+	if err := writeCIFile(root, "w.yml", "x", false); err == nil {
+		t.Error("an existing file was overwritten without force")
 	}
 }

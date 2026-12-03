@@ -411,18 +411,12 @@ func isGatedCheckWorkflow(dir string) (bool, error) {
 	// a FIFO or a device can't block the run, and no more than
 	// maxWorkflowFile. Either is refused, as --force would overwrite it.
 	slash := workflowsDir + "/" + reusableCheck
-	fi, err := root.Lstat(slash)
+	data, err := readWorkflowFile(root, slash)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return false, nil
 	case err != nil:
-		return false, fmt.Errorf("looking at %s: %w", filepath.Join(dir, rel), err)
-	case !fi.Mode().IsRegular():
-		return false, fmt.Errorf("%s %w", filepath.Join(dir, rel), errNotRegularWorkflow)
-	}
-	data, ok := readWorkflow(root, slash)
-	if !ok {
-		return false, fmt.Errorf("%s %w", filepath.Join(dir, rel), errUnreadableWorkflow)
+		return false, fmt.Errorf("%s: %w", filepath.Join(dir, rel), err)
 	}
 	wf, err := parseCIWorkflow(slash, data)
 	if err != nil || wf == nil || wf.Reusable != reusableCheck {
@@ -535,20 +529,50 @@ func checkCIDest(targetDir, rel string, force bool) error {
 
 // writeCIFile creates path inside root exclusively unless force is set, in
 // which case it truncates an existing file.
+//
+// With force, the file is opened without truncating and without blocking
+// (openNoBlock), and truncated only once the opened handle is known to be a
+// regular file: a FIFO there would otherwise block the open for good, and a
+// device be written to. Either is refused with errNotRegularWorkflow.
 func writeCIFile(root *os.Root, path, content string, force bool) error {
-	flags := os.O_WRONLY | os.O_CREATE
-	if force {
-		flags |= os.O_TRUNC
-	} else {
-		flags |= os.O_EXCL
+	if !force {
+		f, err := root.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if err != nil {
+			return fmt.Errorf("creating %s: %w", path, err)
+		}
+		return writeAndClose(f, content)
 	}
-	f, err := root.OpenFile(path, flags, 0o644)
+	f, err := root.OpenFile(path, os.O_WRONLY|os.O_CREATE|openNoBlock, 0o644)
 	if err != nil {
-		return err
+		if isNoReader(err) {
+			return fmt.Errorf("%s %w", path, errNotRegularWorkflow)
+		}
+		return fmt.Errorf("opening %s: %w", path, err)
 	}
+	fi, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return fmt.Errorf("looking at %s: %w", path, err)
+	}
+	if !fi.Mode().IsRegular() {
+		_ = f.Close()
+		return fmt.Errorf("%s %w", path, errNotRegularWorkflow)
+	}
+	if err := f.Truncate(0); err != nil {
+		_ = f.Close()
+		return fmt.Errorf("truncating %s: %w", path, err)
+	}
+	return writeAndClose(f, content)
+}
+
+// writeAndClose writes content to f, at its start, and closes it.
+func writeAndClose(f *os.File, content string) error {
 	if _, err := f.WriteString(content); err != nil {
 		_ = f.Close()
-		return err
+		return fmt.Errorf("writing %s: %w", f.Name(), err)
 	}
-	return f.Close()
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("closing %s: %w", f.Name(), err)
+	}
+	return nil
 }
