@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -61,16 +62,37 @@ func readWorkflowFiles(dir string) []workflowFile {
 }
 
 func readWorkflow(root *os.Root, path string) ([]byte, bool) {
-	f, err := root.Open(path)
+	data, err := readWorkflowFile(root, path)
+	return data, err == nil
+}
+
+// readWorkflowFile reads the workflow at path below root: opened without
+// blocking (openNoBlock), so a FIFO can't hang the read, then judged on the
+// opened handle, so nothing can be swapped in between. A file that isn't
+// regular is errNotRegularWorkflow; one that can't be read, or is larger
+// than maxWorkflowFile, errUnreadableWorkflow; one that isn't there wraps
+// fs.ErrNotExist.
+func readWorkflowFile(root *os.Root, path string) ([]byte, error) {
+	f, err := root.OpenFile(path, os.O_RDONLY|openNoBlock, 0)
 	if err != nil {
-		return nil, false
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("opening %s: %w", path, err)
+		}
+		return nil, fmt.Errorf("opening %s: %w: %w", path, errUnreadableWorkflow, err)
 	}
 	defer func() { _ = f.Close() }()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("looking at %s: %w: %w", path, errUnreadableWorkflow, err)
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s %w", path, errNotRegularWorkflow)
+	}
 	data, err := io.ReadAll(io.LimitReader(f, maxWorkflowFile+1))
 	if err != nil || len(data) > maxWorkflowFile {
-		return nil, false
+		return nil, fmt.Errorf("%s %w", path, errUnreadableWorkflow)
 	}
-	return data, true
+	return data, nil
 }
 
 // Reusable workflows of SteerSpec/.github that ci init's files call.
@@ -139,6 +161,9 @@ type ciWorkflow struct {
 	// OldNotice reports whether it carries the notice an earlier ci init
 	// wrote instead (prHeadNoticeV1), which doesn't name strspc-required.yml.
 	OldNotice bool
+	// Gated reports whether a check workflow carries the note ci init --gated
+	// writes in place of the API key (gatedKeyNotice).
+	Gated bool
 }
 
 // parseCIWorkflow reads the workflow at path, whose content is data, back into
@@ -197,6 +222,7 @@ func parseCIWorkflow(path string, data []byte) (*ciWorkflow, error) {
 		lf := bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
 		wf.Notice = bytes.Contains(lf, []byte(prHeadNotice))
 		wf.OldNotice = !wf.Notice && bytes.Contains(lf, []byte(prHeadNoticeV1))
+		wf.Gated = name == reusableCheck && bytes.Contains(lf, []byte(gatedKeyNotice))
 		if b := slices.Concat(doc.On.Push.Branches, doc.On.PullRequest.Branches); len(b) > 0 {
 			wf.Branch = b[0]
 		}

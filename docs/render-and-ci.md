@@ -83,6 +83,11 @@ strspc ci init --dry-run  # print the files instead of writing them
   lints entities and checks lifecycle transitions on pull requests, in strict mode.
 - **Consumer repo**: `.strspc/config.yaml` plus `.github/workflows/strspc-check.yml`. Without an
   `ANTHROPIC_API_KEY` secret the job runs structural checks only.
+- **Gated consumer** (`--gated`): in a repository the [trusted gate](#trusted-gate) covers, the gate's
+  check job evaluates each pull request with the key. `--gated` writes a check workflow that passes no
+  key, so a change is evaluated, and billed, once; the workflow says so in place of the key.
+  `ci update` keeps it keyless, `doctor` reports it as intended, and `ci gate` notes a check caller
+  that still passes a key.
 - Both workflows run on `pull_request`, from the pull request's own head, so the pull request they gate
   can change or delete them. Their header says so, and how to make them a gate: require
   SteerSpec/.github's `strspc-required.yml` in an organization ruleset (see
@@ -98,7 +103,8 @@ strspc ci init --dry-run  # print the files instead of writing them
   pin another ref of `SteerSpec/.github`.
 - If a file exists, including a config from `strspc init`, the command exits 1, also with `--dry-run`.
   `--force` regenerates every file from the flags given, so repeat any pins and re-add any rule
-  sources you added by hand.
+  sources you added by hand. A check workflow `--gated` wrote stays keyless under `--force`, flag or
+  not, and `ci init` says so; pass `--gated=false` with `--force` to put the key back.
 
 `strspc ci update` brings the workflows `ci init` wrote up to date, so a template change such as the
 pull request notice reaches a repository without repeating its flags:
@@ -165,6 +171,11 @@ strspc ci gate --apply --release-branch develop  # also set STRSPC_RELEASE_BRANC
   wanted effect. It refuses to turn every job off, for a repository with neither a realm nor a
   config. `--check` also reports `STRSPC_LINT=false` in a realm repository,
   `STRSPC_RELEASE_BRANCH` naming a branch that doesn't exist, and a gate that checks nothing.
+- A `strspc-check.yml` caller that passes an API key, while the gate's check job runs (the repository
+  has `.strspc/config.yaml`), is a contradiction: the gate evaluates the same pull request, so each
+  change is evaluated, and billed, twice. `--check` exits 1 on it and the default mode prints it.
+  `--apply` sets the variables, prints it and exits 1. Fix it with
+  `strspc ci init --kind consumer --gated --force`, or drop the key secret by hand.
 - `--check` and `--apply` need `GITHUB_TOKEN` or `GH_TOKEN` with access to the repository's Actions
   variables; an owner other than SteerSpec must be listed in `STRSPC_TOKEN_OWNERS`. A failure to reach
   GitHub exits 2.
