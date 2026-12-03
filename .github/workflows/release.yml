@@ -17,6 +17,12 @@ on:
     tags:
       - "v*"
 
+# One release run at a time, none cancelled: two tags pushed close together
+# must not interleave their publishing and cask pushes.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 permissions:
   contents: write
   # Build provenance: setup-strspc verifies the archives against it.
@@ -109,7 +115,9 @@ jobs:
           fi
       # After publishing: the cask's URLs point at the release's assets, which
       # a draft doesn't serve. It is the cask attached above, read back from
-      # the release, so a re-run pushes the same one.
+      # the release, so a re-run pushes the same one. Only the latest
+      # published release pushes it: an older tag's run, or a re-run of one,
+      # never rolls the tap back.
       - name: Update the Homebrew cask
         env:
           GH_TOKEN: ${{ github.token }}
@@ -118,6 +126,11 @@ jobs:
           TAP: SteerSpec/homebrew-tap
           TAP_PATH: Casks/strspc.rb
         run: |
+          latest="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
+          if [ "$latest" != "$TAG" ]; then
+            echo "::notice::$TAG is not the latest release ($latest): the cask is left as it is."
+            exit 0
+          fi
           dir="$(mktemp -d)"
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern strspc.rb --dir "$dir"
           export GH_TOKEN="$TAP_TOKEN"

@@ -37,6 +37,9 @@ after step 4, is published without a current cask). Re-run the failed run: on a 
 fills it again, replacing its assets, and the release is attested and published; on a published
 release, the build steps are skipped and only the cask is pushed again, from the `strspc.rb` asset.
 Each step can run twice: publishing a published release and pushing an unchanged cask do nothing.
+Release runs are serialized (`concurrency: release`) and never cancelled, and the cask is pushed only
+by the run of the latest published release, so an older tag's run, re-run later, never rolls the tap
+back.
 Don't delete the tag: the `release-tags-immutable` ruleset refuses it, and release-please counts the
 draft, which carries the tag, as the release.
 
