@@ -2,7 +2,9 @@ package cmd
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -197,8 +199,9 @@ evaluates each pull request, so the repository's own check stays structural
 and a change is evaluated, and billed, once.
 
 Existing files are never overwritten without --force, which regenerates them
-from the flags given: repeat --cli-version to keep a pinned release, and
---gated to keep the key out.
+from the flags given: repeat --cli-version to keep a pinned release. A check
+workflow --gated wrote stays keyless under --force; --gated=false puts the key
+back.
 
 Examples:
   strspc ci init
@@ -235,7 +238,18 @@ Examples:
 			if branch == "" {
 				branch = detectDefaultBranch(targetDir)
 			}
+			var err error
 			depsBump := kind == "realm" && !noDepsBump && realmHasDependencies(targetDir, rulesPath)
+			// --gated sticks: --force keeps a keyless gated check workflow
+			// keyless unless --gated=false is given, so regenerating doesn't
+			// bring the double billing back.
+			keptGated := false
+			if kind == ciKindConsumer && force && !gated && !cmd.Flags().Changed("gated") {
+				if keptGated, err = isGatedCheckWorkflow(targetDir); err != nil {
+					return fmt.Errorf("reading the existing check workflow: %w", err)
+				}
+				gated = keptGated
+			}
 			files := ciFiles(kind, rulesPath, rulesSource, workflowRef, branch, cliVersion, depsBump, gated)
 
 			for _, f := range files {
@@ -250,7 +264,6 @@ Examples:
 				if err := os.MkdirAll(targetDir, 0o755); err != nil {
 					return fmt.Errorf("creating %s: %w", targetDir, err)
 				}
-				var err error
 				if root, err = os.OpenRoot(targetDir); err != nil {
 					return fmt.Errorf("opening %s: %w", targetDir, err)
 				}
@@ -282,6 +295,10 @@ Examples:
 			if !dryRun && depsBump {
 				writeln(w)
 				writeln(w, descStyle.Render("Add a STRSPC_GITHUB_TOKEN repository secret (contents and pull-requests write) so dependency bump pull requests trigger checks."))
+			}
+			if keptGated {
+				writeln(w)
+				writeln(w, descStyle.Render("Kept the check workflow keyless, as ci init --gated wrote it: pass --gated=false with --force to put the API key back."))
 			}
 			if !dryRun && kind == "consumer" {
 				writeln(w)
@@ -363,6 +380,53 @@ func realmHasDependencies(dir, rulesPath string) bool {
 		Dependencies []json.RawMessage `json:"dependencies"`
 	}
 	return json.Unmarshal(data, &m) == nil && len(m.Dependencies) > 0
+}
+
+// errNotRegularWorkflow and errUnreadableWorkflow refuse an existing check
+// workflow ci init --force can't read safely.
+var (
+	errNotRegularWorkflow = errors.New("is not a regular file")
+	errUnreadableWorkflow = fmt.Errorf("can't be read, or is larger than %d bytes", maxWorkflowFile)
+)
+
+// isGatedCheckWorkflow reports whether the check workflow in dir is one ci
+// init --gated wrote: it carries gatedKeyNotice and passes no API key. It is
+// read through an os.Root, so a link out of dir is never followed; a file
+// that isn't there, isn't a regular file reached inside dir, or isn't a
+// workflow ci init wrote, isn't gated.
+func isGatedCheckWorkflow(dir string) (bool, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		return false, fmt.Errorf("opening %s: %w", dir, err)
+	}
+	defer func() { _ = root.Close() }()
+	rel := filepath.Join(".github", "workflows", reusableCheck)
+	if err := checkCIDest(dir, rel, true); err != nil {
+		return false, fmt.Errorf("checking %s: %w", rel, err) // a link on the way: refused, as the write would be
+	}
+	// As ci update reads it (readManagedWorkflows): a regular file only, so
+	// a FIFO or a device can't block the run, and no more than
+	// maxWorkflowFile. Either is refused, as --force would overwrite it.
+	slash := workflowsDir + "/" + reusableCheck
+	data, err := readWorkflowFile(root, slash)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return false, nil
+	case err != nil:
+		return false, fmt.Errorf("%s: %w", filepath.Join(dir, rel), err)
+	}
+	wf, err := parseCIWorkflow(slash, data)
+	if err != nil || wf == nil || wf.Reusable != reusableCheck {
+		return false, nil //nolint:nilerr // not a workflow ci init wrote: not gated
+	}
+	if slices.ContainsFunc(wf.Secrets, func(s string) bool { return s != "STRSPC_GITHUB_TOKEN" }) {
+		return false, nil
+	}
+	lf := strings.ReplaceAll(string(data), "\r\n", "\n")
+	return strings.Contains(lf, gatedKeyNotice), nil
 }
 
 // ciFiles returns the files to write for a repository kind. An empty
@@ -465,20 +529,50 @@ func checkCIDest(targetDir, rel string, force bool) error {
 
 // writeCIFile creates path inside root exclusively unless force is set, in
 // which case it truncates an existing file.
+//
+// With force, the file is opened without truncating and without blocking
+// (openNoBlock), and truncated only once the opened handle is known to be a
+// regular file: a FIFO there would otherwise block the open for good, and a
+// device be written to. Either is refused with errNotRegularWorkflow.
 func writeCIFile(root *os.Root, path, content string, force bool) error {
-	flags := os.O_WRONLY | os.O_CREATE
-	if force {
-		flags |= os.O_TRUNC
-	} else {
-		flags |= os.O_EXCL
+	if !force {
+		f, err := root.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if err != nil {
+			return fmt.Errorf("creating %s: %w", path, err)
+		}
+		return writeAndClose(f, content)
 	}
-	f, err := root.OpenFile(path, flags, 0o644)
+	f, err := root.OpenFile(path, os.O_WRONLY|os.O_CREATE|openNoBlock, 0o644)
 	if err != nil {
-		return err
+		if isNoReader(err) {
+			return fmt.Errorf("%s %w", path, errNotRegularWorkflow)
+		}
+		return fmt.Errorf("opening %s: %w", path, err)
 	}
+	fi, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return fmt.Errorf("looking at %s: %w", path, err)
+	}
+	if !fi.Mode().IsRegular() {
+		_ = f.Close()
+		return fmt.Errorf("%s %w", path, errNotRegularWorkflow)
+	}
+	if err := f.Truncate(0); err != nil {
+		_ = f.Close()
+		return fmt.Errorf("truncating %s: %w", path, err)
+	}
+	return writeAndClose(f, content)
+}
+
+// writeAndClose writes content to f, at its start, and closes it.
+func writeAndClose(f *os.File, content string) error {
 	if _, err := f.WriteString(content); err != nil {
 		_ = f.Close()
-		return err
+		return fmt.Errorf("writing %s: %w", f.Name(), err)
 	}
-	return f.Close()
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("closing %s: %w", f.Name(), err)
+	}
+	return nil
 }

@@ -155,6 +155,10 @@ type gatePlan struct {
 	// ungated is true when the plan turns every job of the gate off: the
 	// repository has neither a realm nor a config. --apply refuses it.
 	ungated bool
+	// problems are what the repository's files do wrong under the gate,
+	// whatever its variables: --check fails on them, --apply sets the
+	// variables and then fails, and the default mode prints them.
+	problems []string
 	// releaseBranch is the STRSPC_RELEASE_BRANCH opted into with
 	// --release-branch, "" for none.
 	releaseBranch string
@@ -400,9 +404,9 @@ func deriveGate(ctx context.Context, dir string, branchExists func(string) (bool
 	}
 	if hasConfig {
 		if p := keyedCheckCaller(callers); p != "" {
-			plan.notes = append(plan.notes, p+" passes an API key to strspc-check.yml: where it runs on pull_request, the gate's check job "+
-				"evaluates the same pull request, so each change is evaluated, and billed, twice. Leave the key to the gate: "+
-				"strspc ci init --kind consumer --gated --force for a workflow ci init wrote, or drop the key secret by hand.")
+			plan.problems = append(plan.problems, printableText(p)+" passes an API key to strspc-check.yml while the gate's check job runs: "+
+				"where it runs on pull_request, the gate evaluates the same pull request, so each change is evaluated, and billed, twice. "+
+				"Leave the key to the gate: strspc ci init --kind consumer --gated --force for a workflow ci init wrote, or drop the key secret by hand.")
 		}
 	}
 	if v, p, ok := callerInput(callers, "require-evaluator", reusableCheck); ok {
@@ -729,8 +733,10 @@ cli-version).
 By default it prints them, with the gh variable set commands that set them; it
 never writes. --check reads the repository's variables and exits 1 when one
 doesn't match, or contradicts the repository (STRSPC_LINT=false in a realm
-repository, STRSPC_RELEASE_BRANCH naming a branch that doesn't exist); it
-writes nothing. --apply sets the variables that differ through the GitHub API,
+repository, STRSPC_RELEASE_BRANCH naming a branch that doesn't exist, a
+strspc-check.yml caller passing an API key while the gate's check job runs,
+so each change is billed twice); it writes nothing. The default mode prints
+that last one too, and --apply sets the variables, then exits 1 on it. --apply sets the variables that differ through the GitHub API,
 and deletes one whose default is wanted, printing each change; a variable that
 already matches is left alone. --check and --apply need GITHUB_TOKEN or
 GH_TOKEN with access to the repository's Actions variables, and an owner other
@@ -853,6 +859,10 @@ func printGatePlan(w io.Writer, repo string, plan *gatePlan) {
 		writeln(w)
 		writeln(w, descStyle.Render("Note: "+n))
 	}
+	for _, p := range plan.problems {
+		writeln(w)
+		writeln(w, "contradiction: "+p)
+	}
 	writeln(w)
 	writeln(w, descStyle.Render("strspc ci gate --apply sets them, --check compares them. The organization ruleset that requires strspc-required.yml is an org admin's step: "+gateSetupURL))
 }
@@ -904,7 +914,7 @@ func gateContradictions(api *gateAPI, plan *gatePlan, have map[string]string) ([
 	if eff("STRSPC_LINT") == "false" && eff("STRSPC_CHECK") == "false" && eff("STRSPC_REFS") == "false" {
 		out = append(out, "STRSPC_LINT and STRSPC_CHECK are false and STRSPC_REFS isn't true: the gate checks nothing")
 	}
-	return out, nil
+	return append(out, plan.problems...), nil
 }
 
 func checkGate(w io.Writer, api *gateAPI, repo string, plan *gatePlan, have map[string]string) error {
@@ -990,6 +1000,14 @@ func applyGate(w io.Writer, api *gateAPI, repo string, plan *gatePlan, have map[
 	}
 	for _, n := range plan.notes {
 		writeln(w, descStyle.Render("Note: "+n))
+	}
+	// The variables are right to set; what the files do wrong still fails
+	// the run, once they are set.
+	for _, p := range plan.problems {
+		writeln(w, "contradiction: "+p)
+	}
+	if len(plan.problems) > 0 {
+		return withExitCode(exitViolations, fmt.Errorf("%d contradiction(s) in the files of %s: the variables are set, fix the files", len(plan.problems), printableText(repo)))
 	}
 	return nil
 }
