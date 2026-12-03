@@ -14,7 +14,9 @@
         { "type": "test", "section": "Tests", "hidden": true }
       ],
       "bump-minor-pre-major": true,
-      "bump-patch-for-minor-pre-major": true
+      "bump-patch-for-minor-pre-major": true,
+      "draft": true,
+      "force-tag-creation": true
     }
   }
 }

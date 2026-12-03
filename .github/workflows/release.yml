@@ -1,5 +1,17 @@
 name: Release
 
+# release-please creates each release as a draft and pushes its tag itself
+# ("draft" and "force-tag-creation" in release-please-config.json), with the
+# steerspec-sync App token, so the tag push runs this workflow. goreleaser
+# uploads the assets to that draft, they are attested, and only then is the
+# release published: assets can't be added to a published release once
+# immutable releases are on. The Homebrew cask is pushed last, as its URLs
+# point at the release's assets, which a draft doesn't serve.
+#
+# Re-running a failed run is safe: a draft is filled again (its assets
+# replaced), and once the release is published the build steps are skipped and
+# only what follows publishing runs. See docs/releases.md.
+
 on:
   push:
     tags:
@@ -18,10 +30,26 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+      - name: Find the release of the tag
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          # A draft, release-please's, is filled. With no release yet,
+          # goreleaser creates one as a draft. A published one means an
+          # earlier run of this tag got that far: the build is skipped.
+          if draft="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null)"; then
+            echo "published=$([ "$draft" = "false" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          else
+            echo "published=false" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-go@v7
+        if: steps.release.outputs.published != 'true'
         with:
           go-version-file: go.mod
       - name: Require all or none of the macOS signing secrets
+        if: steps.release.outputs.published != 'true'
         env:
           MACOS_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}
           MACOS_SIGN_PASSWORD: ${{ secrets.MACOS_SIGN_PASSWORD }}
@@ -37,13 +65,16 @@ jobs:
             echo "::error::Only $set of 5 MACOS_* signing secrets are set; set all or none."
             exit 1
           fi
+      # Uploads to release-please's draft (release.use_existing_draft) and
+      # leaves it a draft (release.draft); writes the cask to dist/ without
+      # pushing it (homebrew_casks.skip_upload).
       - uses: goreleaser/goreleaser-action@v7
+        if: steps.release.outputs.published != 'true'
         with:
           version: latest
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           MACOS_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}
           MACOS_SIGN_PASSWORD: ${{ secrets.MACOS_SIGN_PASSWORD }}
           MACOS_NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
@@ -52,8 +83,54 @@ jobs:
       # Attest the archives and the checksum manifest so consumers can verify
       # who built them (gh attestation verify), not just that they are intact.
       - uses: actions/attest-build-provenance@v4
+        if: steps.release.outputs.published != 'true'
         with:
           subject-path: |
             dist/*.tar.gz
             dist/*.zip
             dist/*_checksums.txt
+      # The cask goreleaser generated for these archives, kept with the
+      # release so a re-run after publishing can still push it.
+      - name: Attach the Homebrew cask to the draft
+        if: steps.release.outputs.published != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release upload "$TAG" dist/homebrew/Casks/strspc.rb --repo "$GITHUB_REPOSITORY" --clobber
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [ "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = "true" ]; then
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
+          else
+            echo "$TAG is already published."
+          fi
+      # After publishing: the cask's URLs point at the release's assets, which
+      # a draft doesn't serve. It is the cask attached above, read back from
+      # the release, so a re-run pushes the same one.
+      - name: Update the Homebrew cask
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          TAP: SteerSpec/homebrew-tap
+          TAP_PATH: Casks/strspc.rb
+        run: |
+          dir="$(mktemp -d)"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern strspc.rb --dir "$dir"
+          export GH_TOKEN="$TAP_TOKEN"
+          sha="$(gh api "repos/$TAP/contents/$TAP_PATH" --jq .sha 2>/dev/null || true)"
+          current="$(gh api "repos/$TAP/contents/$TAP_PATH" -H "Accept: application/vnd.github.raw" 2>/dev/null || true)"
+          if [ "$current" = "$(cat "$dir/strspc.rb")" ]; then
+            echo "The cask is already up to date."
+            exit 0
+          fi
+          args=(-X PUT "repos/$TAP/contents/$TAP_PATH"
+            -f message="Brew cask update for strspc-CLI version $TAG"
+            -f content="$(base64 -w0 "$dir/strspc.rb")")
+          if [ -n "$sha" ]; then
+            args+=(-f sha="$sha")
+          fi
+          gh api "${args[@]}" --jq .commit.html_url

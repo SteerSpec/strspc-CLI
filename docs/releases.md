@@ -10,7 +10,35 @@ Releases are automated with
    reads.
 2. Merging `develop` into `main`, with a merge commit to keep the conventional commits, triggers a
    release pull request.
-3. Merging that pull request creates a tag, and the tag triggers goreleaser.
+3. Merging that pull request creates the release as a draft and pushes its tag, and the tag
+   triggers goreleaser (`.github/workflows/release.yml`).
+
+### How a release is published
+
+release-please creates each release as a draft and pushes its tag itself (`"draft"` and
+`"force-tag-creation"` in `release-please-config.json`), with the steerspec-sync App's token: a
+tag pushed with `GITHUB_TOKEN` wouldn't start a workflow. The `Release` workflow then:
+
+1. builds the archives with goreleaser and uploads them, `diagnostics.json` and the checksums to
+   that draft, keeping release-please's notes (`release.use_existing_draft` in `.goreleaser.yml`);
+2. attests the archives and the checksums (`attest-build-provenance`);
+3. attaches the Homebrew cask goreleaser generated, `strspc.rb`, to the draft;
+4. publishes the release (`gh release edit --draft=false`);
+5. pushes the cask to `SteerSpec/homebrew-tap`. Its URLs point at the release's assets, which a
+   draft doesn't serve, so this comes last.
+
+Until step 4 the release is a draft: it isn't `latest`, so `setup-strspc`, `strspc doctor` and
+anything else that resolves the latest release keep the previous one, and its assets aren't
+downloadable without access to the repository. Assets can't be added to a release once it is
+published and immutable, which is why everything is uploaded first.
+
+**If the workflow fails**, the tag exists and the release stays a draft (or, if the failure came
+after step 4, is published without a current cask). Re-run the failed run: on a draft, goreleaser
+fills it again, replacing its assets, and the release is attested and published; on a published
+release, the build steps are skipped and only the cask is pushed again, from the `strspc.rb` asset.
+Each step can run twice: publishing a published release and pushing an unchanged cask do nothing.
+Don't delete the tag: the `release-tags-immutable` ruleset refuses it, and release-please counts the
+draft, which carries the tag, as the release.
 
 > [!IMPORTANT]
 > Promote `develop` before merging a release pull request. release-please stops reading at the last
