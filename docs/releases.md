@@ -24,8 +24,8 @@ tag pushed with `GITHUB_TOKEN` wouldn't start a workflow. The `Release` workflow
 2. attests the archives and the checksums (`attest-build-provenance`);
 3. attaches the Homebrew cask goreleaser generated, `strspc.rb`, to the draft;
 4. publishes the release (`gh release edit --draft=false`);
-5. pushes the cask to `SteerSpec/homebrew-tap`. Its URLs point at the release's assets, which a
-   draft doesn't serve, so this comes last.
+5. in a separate job, pushes the cask of the latest published release to `SteerSpec/homebrew-tap`.
+   Its URLs point at the release's assets, which a draft doesn't serve, so this comes last.
 
 Until step 4 the release is a draft: it isn't `latest`, so `setup-strspc`, `strspc doctor` and
 anything else that resolves the latest release keep the previous one, and its assets aren't
@@ -37,9 +37,13 @@ after step 4, is published without a current cask). Re-run the failed run: on a 
 fills it again, replacing its assets, and the release is attested and published; on a published
 release, the build steps are skipped and only the cask is pushed again, from the `strspc.rb` asset.
 Each step can run twice: publishing a published release and pushing an unchanged cask do nothing.
-Release runs are serialized (`concurrency: release`) and never cancelled, and the cask is pushed only
-by the run of the latest published release, so an older tag's run, re-run later, never rolls the tap
-back.
+The release job's concurrency group is per tag: runs of different tags never wait on or cancel each
+other, and re-runs of one tag run one at a time, never cancelled. The cask job, in its own group,
+always pushes the cask of the latest published release, whichever tag started it, and skips when that
+release has no `strspc.rb` (releases before this flow). Any run of it brings the tap to the latest
+release, so one the group drops while pending changes nothing, and an older tag's run never rolls the
+tap back. It writes the cask at the sha it read, so a concurrent change fails the push instead of
+being overwritten.
 Don't delete the tag: the `release-tags-immutable` ruleset refuses it, and release-please counts the
 draft, which carries the tag, as the release.
 

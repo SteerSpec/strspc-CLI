@@ -5,8 +5,8 @@ name: Release
 # steerspec-sync App token, so the tag push runs this workflow. goreleaser
 # uploads the assets to that draft, they are attested, and only then is the
 # release published: assets can't be added to a published release once
-# immutable releases are on. The Homebrew cask is pushed last, as its URLs
-# point at the release's assets, which a draft doesn't serve.
+# immutable releases are on. The homebrew job then pushes the cask of the
+# latest published release, as its URLs point at assets a draft doesn't serve.
 #
 # Re-running a failed run is safe: a draft is filled again (its assets
 # replaced), and once the release is published the build steps are skipped and
@@ -17,21 +17,21 @@ on:
     tags:
       - "v*"
 
-# One release run at a time, none cancelled: two tags pushed close together
-# must not interleave their publishing and cask pushes.
-concurrency:
-  group: release
-  cancel-in-progress: false
-
-permissions:
-  contents: write
-  # Build provenance: setup-strspc verifies the archives against it.
-  id-token: write
-  attestations: write
+permissions: {}
 
 jobs:
-  goreleaser:
+  release:
     runs-on: ubuntu-latest
+    # Per tag: runs of different tags never wait on, nor cancel, each other;
+    # only re-runs of one tag are serialized, and none is cancelled.
+    concurrency:
+      group: release-${{ github.ref_name }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      # Build provenance: setup-strspc verifies the archives against it.
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v7
         with:
@@ -113,35 +113,51 @@ jobs:
           else
             echo "$TAG is already published."
           fi
-      # After publishing: the cask's URLs point at the release's assets, which
-      # a draft doesn't serve. It is the cask attached above, read back from
-      # the release, so a re-run pushes the same one. Only the latest
-      # published release pushes it: an older tag's run, or a re-run of one,
-      # never rolls the tap back.
+
+  # After publishing: the cask's URLs point at the release's assets, which a
+  # draft doesn't serve. The job pushes the cask of the latest published
+  # release, whichever tag started it, so any run of it brings the tap to the
+  # latest release: a pending run the group drops changes nothing, and an
+  # older tag's run, or a re-run of one, never rolls the tap back.
+  homebrew:
+    needs: release
+    runs-on: ubuntu-latest
+    concurrency:
+      group: homebrew-tap
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    steps:
       - name: Update the Homebrew cask
         env:
           GH_TOKEN: ${{ github.token }}
           TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-          TAG: ${{ github.ref_name }}
           TAP: SteerSpec/homebrew-tap
           TAP_PATH: Casks/strspc.rb
         run: |
           latest="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
-          if [ "$latest" != "$TAG" ]; then
-            echo "::notice::$TAG is not the latest release ($latest): the cask is left as it is."
+          if ! gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.assets[].name' | grep -qx strspc.rb; then
+            echo "::notice::The latest release, $latest, has no strspc.rb asset: the cask is left as it is."
             exit 0
           fi
           dir="$(mktemp -d)"
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern strspc.rb --dir "$dir"
+          gh release download "$latest" --repo "$GITHUB_REPOSITORY" --pattern strspc.rb --dir "$dir"
           export GH_TOKEN="$TAP_TOKEN"
-          sha="$(gh api "repos/$TAP/contents/$TAP_PATH" --jq .sha 2>/dev/null || true)"
-          current="$(gh api "repos/$TAP/contents/$TAP_PATH" -H "Accept: application/vnd.github.raw" 2>/dev/null || true)"
+          # One read gives the content and the sha it is at: the PUT names that
+          # sha, so a change made in between fails it (409) instead of being
+          # overwritten.
+          sha=""
+          current=""
+          if resp="$(gh api "repos/$TAP/contents/$TAP_PATH" 2>/dev/null)"; then
+            sha="$(jq -r .sha <<<"$resp")"
+            current="$(jq -r .content <<<"$resp" | base64 -d)"
+          fi
           if [ "$current" = "$(cat "$dir/strspc.rb")" ]; then
-            echo "The cask is already up to date."
+            echo "The cask is already that of $latest."
             exit 0
           fi
           args=(-X PUT "repos/$TAP/contents/$TAP_PATH"
-            -f message="Brew cask update for strspc-CLI version $TAG"
+            -f message="Brew cask update for strspc-CLI version $latest"
             -f content="$(base64 -w0 "$dir/strspc.rb")")
           if [ -n "$sha" ]; then
             args+=(-f sha="$sha")
