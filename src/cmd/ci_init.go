@@ -2,7 +2,9 @@ package cmd
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -197,8 +199,9 @@ evaluates each pull request, so the repository's own check stays structural
 and a change is evaluated, and billed, once.
 
 Existing files are never overwritten without --force, which regenerates them
-from the flags given: repeat --cli-version to keep a pinned release, and
---gated to keep the key out.
+from the flags given: repeat --cli-version to keep a pinned release. A check
+workflow --gated wrote stays keyless under --force; --gated=false puts the key
+back.
 
 Examples:
   strspc ci init
@@ -235,7 +238,18 @@ Examples:
 			if branch == "" {
 				branch = detectDefaultBranch(targetDir)
 			}
+			var err error
 			depsBump := kind == "realm" && !noDepsBump && realmHasDependencies(targetDir, rulesPath)
+			// --gated sticks: --force keeps a keyless gated check workflow
+			// keyless unless --gated=false is given, so regenerating doesn't
+			// bring the double billing back.
+			keptGated := false
+			if kind == ciKindConsumer && force && !gated && !cmd.Flags().Changed("gated") {
+				if keptGated, err = isGatedCheckWorkflow(targetDir); err != nil {
+					return err
+				}
+				gated = keptGated
+			}
 			files := ciFiles(kind, rulesPath, rulesSource, workflowRef, branch, cliVersion, depsBump, gated)
 
 			for _, f := range files {
@@ -250,7 +264,6 @@ Examples:
 				if err := os.MkdirAll(targetDir, 0o755); err != nil {
 					return fmt.Errorf("creating %s: %w", targetDir, err)
 				}
-				var err error
 				if root, err = os.OpenRoot(targetDir); err != nil {
 					return fmt.Errorf("opening %s: %w", targetDir, err)
 				}
@@ -282,6 +295,10 @@ Examples:
 			if !dryRun && depsBump {
 				writeln(w)
 				writeln(w, descStyle.Render("Add a STRSPC_GITHUB_TOKEN repository secret (contents and pull-requests write) so dependency bump pull requests trigger checks."))
+			}
+			if keptGated {
+				writeln(w)
+				writeln(w, descStyle.Render("Kept the check workflow keyless, as ci init --gated wrote it: pass --gated=false with --force to put the API key back."))
 			}
 			if !dryRun && kind == "consumer" {
 				writeln(w)
@@ -363,6 +380,42 @@ func realmHasDependencies(dir, rulesPath string) bool {
 		Dependencies []json.RawMessage `json:"dependencies"`
 	}
 	return json.Unmarshal(data, &m) == nil && len(m.Dependencies) > 0
+}
+
+// isGatedCheckWorkflow reports whether the check workflow in dir is one ci
+// init --gated wrote: it carries gatedKeyNotice and passes no API key. It is
+// read through an os.Root, so a link out of dir is never followed; a file
+// that isn't there, isn't a regular file reached inside dir, or isn't a
+// workflow ci init wrote, isn't gated.
+func isGatedCheckWorkflow(dir string) (bool, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		return false, fmt.Errorf("opening %s: %w", dir, err)
+	}
+	defer func() { _ = root.Close() }()
+	rel := filepath.Join(".github", "workflows", reusableCheck)
+	if err := checkCIDest(dir, rel, true); err != nil {
+		return false, err // a link on the way: refused, as the write would be
+	}
+	data, err := root.ReadFile(rel)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		return false, fmt.Errorf("reading %s: %w", filepath.Join(dir, rel), err)
+	}
+	wf, err := parseCIWorkflow(filepath.ToSlash(rel), data)
+	if err != nil || wf == nil || wf.Reusable != reusableCheck {
+		return false, nil //nolint:nilerr // not a workflow ci init wrote: not gated
+	}
+	if slices.ContainsFunc(wf.Secrets, func(s string) bool { return s != "STRSPC_GITHUB_TOKEN" }) {
+		return false, nil
+	}
+	lf := strings.ReplaceAll(string(data), "\r\n", "\n")
+	return strings.Contains(lf, gatedKeyNotice), nil
 }
 
 // ciFiles returns the files to write for a repository kind. An empty
