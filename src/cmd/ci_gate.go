@@ -203,7 +203,7 @@ func gateCallers(dir string) []gateCaller {
 			Jobs map[string]struct {
 				Uses    string         `yaml:"uses"`
 				With    map[string]any `yaml:"with"`
-				Secrets map[string]any `yaml:"secrets"`
+				Secrets any            `yaml:"secrets"`
 			} `yaml:"jobs"`
 		}
 		if yaml.Unmarshal(f.data, &wf) != nil {
@@ -223,7 +223,7 @@ func gateCallers(dir string) []gateCaller {
 			for k, v := range job.With {
 				with[k] = scalarString(v)
 			}
-			out = append(out, gateCaller{path: f.path, reusable: name, with: with, secrets: sortedKeys(job.Secrets)})
+			out = append(out, gateCaller{path: f.path, reusable: name, with: with, secrets: callerSecrets(job.Secrets)})
 		}
 	}
 	return out
@@ -459,8 +459,24 @@ func deriveGate(ctx context.Context, dir string, branchExists func(string) (bool
 	return plan, nil
 }
 
+// callerSecrets returns the secrets a job passes to a reusable workflow: the
+// names of a secrets: mapping, or "inherit" for secrets: inherit, which
+// passes every secret the caller sees, the evaluator key included.
+func callerSecrets(v any) []string {
+	switch s := v.(type) {
+	case map[string]any:
+		return sortedKeys(s)
+	case string:
+		if s == "inherit" {
+			return []string{"inherit"}
+		}
+	}
+	return nil
+}
+
 // keyedCheckCaller returns the file of the first strspc-check.yml caller that
-// passes a secret other than STRSPC_GITHUB_TOKEN, an evaluator API key, or "".
+// passes a secret other than STRSPC_GITHUB_TOKEN, an evaluator API key, or
+// inherits them all; "" when none does.
 func keyedCheckCaller(callers []gateCaller) string {
 	for _, c := range callers {
 		if c.reusable == reusableCheck && slices.ContainsFunc(c.secrets, func(s string) bool { return s != "STRSPC_GITHUB_TOKEN" }) {

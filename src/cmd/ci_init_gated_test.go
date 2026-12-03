@@ -140,3 +140,38 @@ func TestDeriveGateNotesKeyedCheck(t *testing.T) {
 		t.Errorf("note without a check job: %q", p.notes)
 	}
 }
+
+// secrets: inherit passes the key too, and must not hide the caller: its
+// inputs still count, and the note is still printed.
+func TestDeriveGateSecretsInherit(t *testing.T) {
+	dir := t.TempDir()
+	writeConfig(t, dir)
+	writeWorkflow(t, dir, "ci.yml", "jobs:\n  check:\n    uses: SteerSpec/.github/.github/workflows/strspc-check.yml@v1\n"+
+		"    with:\n      cli-version: 1.48.0\n    secrets: inherit\n")
+	p, err := deriveGate(context.Background(), dir, branches("main"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if set, _ := wantsOf(t, p); set["STRSPC_CLI_VERSION"] != "1.48.0" {
+		t.Errorf("the inherit caller's inputs were dropped: set = %v", set)
+	}
+	if !strings.Contains(strings.Join(p.notes, "\n"), "billed, twice") {
+		t.Errorf("no double-billing note for secrets: inherit; notes: %q", p.notes)
+	}
+}
+
+func TestCallerSecrets(t *testing.T) {
+	for _, c := range []struct {
+		in   any
+		want string
+	}{
+		{map[string]any{"B": 1, "A": 2}, "A,B"},
+		{"inherit", "inherit"},
+		{"other", ""},
+		{nil, ""},
+	} {
+		if got := strings.Join(callerSecrets(c.in), ","); got != c.want {
+			t.Errorf("callerSecrets(%v) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
