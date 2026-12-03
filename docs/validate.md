@@ -39,7 +39,17 @@ directory without a `realm.json` isn't a Realm root and gets none of these check
 **Citations of Draft rules.** A Published or Implemented rule whose body cites a Draft rule of its
 Realm tree is RL046, an error (RULST-013): it entered Published citing a rule that may still change.
 It compares rules across files, so `lint --cross-ref` and `realm validate --recursive` report it;
-`lint` file by file and `realm validate` without `--recursive` don't.
+`lint` file by file and `realm validate` without `--recursive` don't. A note on a Published or
+Implemented rule that cites a Draft rule of its Realm tree is RL048 (NTE-045), reported the same
+way: unlike the rule's body, a note can change after the rule is published. It is an Info while
+NTE-045 is Draft in the pinned core, also under `--strict`.
+
+For RL046, RL048 and RD034, a body or note cites a rule by its ID, qualified (`realm:ID`, such as
+<!-- strspc-refs: ignore -->
+`dev.lib:ACCT-001`) or not. A range such as `ACCT-001 to ACCT-003` cites every rule in it. An ID
+matches only between word boundaries, in any script, and a hyphen or an underscore is not a boundary
+<!-- strspc-refs: ignore -->
+(RUL-029): `XACCT-001` and `ACCT-001_v2` don't cite `ACCT-001`.
 
 **Realm license.** `realm validate` reports RM031, an error, for a `license` that is neither an SPDX
 license identifier, such as `Apache-2.0`, nor `LicenseRef-` followed by letters, digits, dots and
