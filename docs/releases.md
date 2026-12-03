@@ -37,13 +37,17 @@ after step 4, is published without a current cask). Re-run the failed run: on a 
 fills it again, replacing its assets, and the release is attested and published; on a published
 release, the build steps are skipped and only the cask is pushed again, from the `strspc.rb` asset.
 Each step can run twice: publishing a published release and pushing an unchanged cask do nothing.
-The release job's concurrency group is per tag: runs of different tags never wait on or cancel each
-other, and re-runs of one tag run one at a time, never cancelled. The cask job, in its own group,
-always pushes the cask of the latest published release, whichever tag started it, and skips when that
-release has no `strspc.rb` (releases before this flow). Any run of it brings the tap to the latest
-release, so one the group drops while pending changes nothing, and an older tag's run never rolls the
-tap back. It writes the cask at the sha it read, so a concurrent change fails the push instead of
-being overwritten.
+The release job has one concurrency group per tag: runs for different tags neither wait for nor
+cancel each other, and re-runs for the same tag run one at a time and are never cancelled.
+
+The cask job has a single concurrency group of its own. Whichever tag started it, it pushes the cask
+of the latest published release, and it skips the push when that release has no `strspc.rb` asset,
+as releases made before this flow don't. Because every cask run pushes the same cask, a pending cask
+run that the concurrency group drops has no effect: the run that does execute pushes the latest
+release's cask. For the same reason, a run started by an older tag never rolls the tap back. The
+push names the sha of the cask it read, so if the tap changes in between, the push fails instead of
+overwriting that change.
+
 Don't delete the tag: the `release-tags-immutable` ruleset refuses it, and release-please counts the
 draft, which carries the tag, as the release.
 
