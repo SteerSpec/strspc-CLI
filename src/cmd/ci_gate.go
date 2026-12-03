@@ -191,6 +191,7 @@ type gateCaller struct {
 	path     string
 	reusable string
 	with     map[string]string
+	secrets  []string
 }
 
 // gateCallers returns the jobs under dir/.github/workflows that call
@@ -200,8 +201,9 @@ func gateCallers(dir string) []gateCaller {
 	for _, f := range readWorkflowFiles(dir) {
 		var wf struct {
 			Jobs map[string]struct {
-				Uses string         `yaml:"uses"`
-				With map[string]any `yaml:"with"`
+				Uses    string         `yaml:"uses"`
+				With    map[string]any `yaml:"with"`
+				Secrets any            `yaml:"secrets"`
 			} `yaml:"jobs"`
 		}
 		if yaml.Unmarshal(f.data, &wf) != nil {
@@ -221,7 +223,7 @@ func gateCallers(dir string) []gateCaller {
 			for k, v := range job.With {
 				with[k] = scalarString(v)
 			}
-			out = append(out, gateCaller{path: f.path, reusable: name, with: with})
+			out = append(out, gateCaller{path: f.path, reusable: name, with: with, secrets: callerSecrets(job.Secrets)})
 		}
 	}
 	return out
@@ -396,6 +398,13 @@ func deriveGate(ctx context.Context, dir string, branchExists func(string) (bool
 	} else {
 		add("STRSPC_CHECK", true, "false", "no .strspc/config.yaml: the check job would fail")
 	}
+	if hasConfig {
+		if p := keyedCheckCaller(callers); p != "" {
+			plan.notes = append(plan.notes, p+" passes an API key to strspc-check.yml: where it runs on pull_request, the gate's check job "+
+				"evaluates the same pull request, so each change is evaluated, and billed, twice. Leave the key to the gate: "+
+				"strspc ci init --kind consumer --gated --force for a workflow ci init wrote, or drop the key secret by hand.")
+		}
+	}
 	if v, p, ok := callerInput(callers, "require-evaluator", reusableCheck); ok {
 		v = orDefaultTrue(v)
 		add("STRSPC_REQUIRE_EVALUATOR", hasConfig, v, p+" passes require-evaluator: "+v)
@@ -448,6 +457,33 @@ func deriveGate(ctx context.Context, dir string, branchExists func(string) (bool
 			" nor .strspc/config.yaml: with STRSPC_LINT and STRSPC_CHECK false the gate would check nothing. Run strspc ci init first.")
 	}
 	return plan, nil
+}
+
+// callerSecrets returns the secrets a job passes to a reusable workflow: the
+// names of a secrets: mapping, or "inherit" for secrets: inherit, which
+// passes every secret the caller sees, the evaluator key included.
+func callerSecrets(v any) []string {
+	switch s := v.(type) {
+	case map[string]any:
+		return sortedKeys(s)
+	case string:
+		if s == "inherit" {
+			return []string{"inherit"}
+		}
+	}
+	return nil
+}
+
+// keyedCheckCaller returns the file of the first strspc-check.yml caller that
+// passes a secret other than STRSPC_GITHUB_TOKEN, an evaluator API key, or
+// inherits them all; "" when none does.
+func keyedCheckCaller(callers []gateCaller) string {
+	for _, c := range callers {
+		if c.reusable == reusableCheck && slices.ContainsFunc(c.secrets, func(s string) bool { return s != "STRSPC_GITHUB_TOKEN" }) {
+			return c.path
+		}
+	}
+	return ""
 }
 
 // callerCLIVersion returns the strspc release the callers pin, and where it

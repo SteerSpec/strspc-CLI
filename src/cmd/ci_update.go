@@ -260,10 +260,14 @@ func ciInputsOf(wf *ciWorkflow) (ciInputs, error) {
 				keys = append(keys, s)
 			}
 		}
-		if len(keys) != 1 {
-			return in, fmt.Errorf("it passes %d API key secrets; ci init writes one", len(keys))
+		// No key is what ci init --gated writes; the comparison with its
+		// template then requires the note that says so (gatedKeyNotice).
+		if len(keys) > 1 {
+			return in, fmt.Errorf("it passes %d API key secrets; ci init writes one, or none with --gated", len(keys))
 		}
-		in.KeyEnv = keys[0]
+		if len(keys) == 1 {
+			in.KeyEnv = keys[0]
+		}
 	}
 	values := map[string]string{"workflow ref": in.Ref}
 	if wf.Reusable != reusableDepsBump {
@@ -272,7 +276,7 @@ func ciInputsOf(wf *ciWorkflow) (ciInputs, error) {
 	if wf.Kind == ciKindRealm {
 		values["path"] = in.RealmPath
 	}
-	if wf.Reusable == reusableCheck {
+	if wf.Reusable == reusableCheck && in.KeyEnv != "" {
 		values["secret"] = in.KeyEnv
 	}
 	for _, name := range sortedKeys(values) {
