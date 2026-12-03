@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.52.0](https://github.com/SteerSpec/strspc-CLI/compare/v1.51.0...v1.52.0) (2026-12-03)
+
+
+### Features
+
+* **ci:** ci init --gated leaves the API key to the strspc-required gate ([#461](https://github.com/SteerSpec/strspc-CLI/issues/461)) ([4a84bdd](https://github.com/SteerSpec/strspc-CLI/commit/4a84bddffd5951a5a94ac39769d628ee07a85e90))
+
+
+### Bug Fixes
+
+* **ci:** keep a gated check workflow keyless, and fail ci gate on a keyed one ([#463](https://github.com/SteerSpec/strspc-CLI/issues/463)) ([abcb64f](https://github.com/SteerSpec/strspc-CLI/commit/abcb64f3d580de4055488af3a448a3e6780a78a8))
+* **deps:** strspc-manager v1.66.0, RL048 and range and qualified citations ([#462](https://github.com/SteerSpec/strspc-CLI/issues/462)) ([ff56968](https://github.com/SteerSpec/strspc-CLI/commit/ff569684518aa4297f0b1f3a5c5436f2b810d186))
+
 ## [1.51.0](https://github.com/SteerSpec/strspc-CLI/compare/v1.50.0...v1.51.0) (2026-12-02)
 
 
