@@ -106,7 +106,8 @@ jobs:
 // .strspc/config.yaml. Without the provider's API key only structural checks
 // run. The slots are the workflow ref, the branch, the optional with: block
 // holding the cli-version input, and the key block (ciKeyBlock): the API key
-// secret, which must be one strspc-check.yml declares, or the keyless note.
+// secret, which must be a secret the reusable strspc-check.yml workflow
+// declares, or the keyless note (gatedKeyNotice).
 const consumerWorkflowTemplate = `name: strspc check
 
 ` + prHeadNotice + `
