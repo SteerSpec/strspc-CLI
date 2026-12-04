@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -311,5 +312,62 @@ func TestUnjudgedFailOnFromVerdicts(t *testing.T) {
 	// Without the cache hit, C-001 is unjudged too.
 	if got := unjudgedFailOn(inputs, []string{"I"}, nil, rec, nil); len(got) != 2 {
 		t.Errorf("unjudged = %+v, want B's A-001 and C-001", got)
+	}
+}
+
+// partAnsweredBatchProvider answers a batch as one split in parts where a
+// part gave no verdict for the rules in missing: they keep the verdict of
+// the other parts, and the batch names them in its errors, as the Claude
+// provider does.
+type partAnsweredBatchProvider struct {
+	stubProvider
+	missing map[string]bool
+}
+
+func (b *partAnsweredBatchProvider) EvaluateBatch(ctx context.Context, req ruleeval.BatchRequest) (*ruleeval.BatchResponse, error) { //nolint:gocritic // ruleeval.BatchProvider signature
+	out := &ruleeval.BatchResponse{Verdicts: map[string]*ruleeval.EvalResponse{}}
+	for i := range req.Inputs {
+		rule := req.Inputs[i].Rule
+		v, err := b.Evaluate(ctx, ruleeval.EvalRequest{Rule: rule, Diff: req.Diff})
+		if err != nil {
+			return nil, err
+		}
+		out.Verdicts[rule.ID] = v
+		if b.missing[rule.ID] {
+			out.Errors = append(out.Errors, fmt.Errorf("provider returned no verdict for rule %s in chunk 2 of 2", rule.ID))
+		}
+	}
+	return out, nil
+}
+
+// SPCFGFAIL-003: a verdict that a part of the diff didn't give covers only
+// the rest, so for a rule in a fail_on state it is no result; a violation
+// found in the parts judged stands, and an error naming no rule leaves the
+// verdicts as returned.
+func TestCheckPartlyJudgedFailOnRule(t *testing.T) {
+	cases := map[string]struct {
+		missing  string
+		verdict  ruleeval.Verdict
+		wantExit int
+		wantText string
+	}{
+		"compliant in one part, none in the other": {"TST-001", ruleeval.Compliant, exitViolations, "SPCFGFAIL-003"},
+		"violated in one part, none in the other":  {"TST-001", ruleeval.Violated, exitViolations, "RE001"},
+		"a rule outside fail_on":                   {"TST-002", ruleeval.Compliant, exitOK, "RE002"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			dir, diff := setupCheckProject(t, "claude", []string{"I"})
+			p := &partAnsweredBatchProvider{
+				stubProvider: stubProvider{verdicts: map[string]*ruleeval.EvalResponse{
+					tc.missing: {Verdict: tc.verdict, Explanation: "judged on part"},
+				}},
+				missing: map[string]bool{tc.missing: true},
+			}
+			stubEvalProvider(t, p, nil)
+			out, err := runCheckCmd(t, dir, "--diff-file", diff, "--no-cache")
+			assertExit(t, err, tc.wantExit)
+			testutil.AssertContains(t, out, tc.wantText)
+		})
 	}
 }

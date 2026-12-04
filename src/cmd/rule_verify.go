@@ -1044,11 +1044,17 @@ type verdictBatchProvider struct {
 func (p *verdictBatchProvider) EvaluateBatch(ctx context.Context, req ruleeval.BatchRequest) (*ruleeval.BatchResponse, error) { //nolint:gocritic // ruleeval.BatchProvider signature
 	resp, err := p.batch.EvaluateBatch(ctx, req)
 	for i := range req.Inputs {
+		id := req.Inputs[i].Rule.ID
 		var v *ruleeval.EvalResponse
 		if err == nil && resp != nil {
-			v = resp.Verdicts[req.Inputs[i].Rule.ID]
+			v = resp.Verdicts[id]
+			if v != nil && v.Verdict != ruleeval.Violated && partNamesRule(resp.Errors, id) {
+				// Judged on part of the diff only: no result (SPCFGFAIL-003).
+				// A violation found in the parts judged stands.
+				v = nil
+			}
 		}
-		p.rec.record(req.EntityID, req.Inputs[i].Rule.ID, v)
+		p.rec.record(req.EntityID, id, v)
 	}
 	if resp != nil {
 		for id, v := range resp.Verdicts {
@@ -1063,6 +1069,25 @@ func (p *verdictBatchProvider) EvaluateBatch(ctx context.Context, req ruleeval.B
 		}
 	}
 	return resp, err
+}
+
+// partNamesRule reports whether errs, a batch's non-fatal errors, say that a
+// part of the request returned no verdict for the rule id, which another
+// part answered: its verdict then covers only part of the diff. The Claude
+// provider reports that as "provider returned no verdict for rule <id> in
+// <part> <n> of <m>". Its errors carry no rule as a field, so the text is
+// matched, to the word after the ID. The other errors name no rule (the diff
+// or a hunk too large) or leave the verdict whole (unrequested rules,
+// details that couldn't be retrieved); a rule over the budget gets no
+// verdict at all.
+func partNamesRule(errs []error, id string) bool {
+	needle := "no verdict for rule " + id + " in "
+	for _, err := range errs {
+		if err != nil && strings.Contains(err.Error(), needle) {
+			return true
+		}
+	}
+	return false
 }
 
 // hasPartialFailure reports whether errs, a batch's non-fatal errors, may
