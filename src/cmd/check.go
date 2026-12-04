@@ -886,6 +886,7 @@ func (r *checkRun) evaluate() error {
 	// The recorder tells, by entity and rule, which rules the provider
 	// judged (SPCFGFAIL-003). A static run builds no provider.
 	rec := newVerdictRecorder()
+	rec.dropPartial = true
 	provider := r.provider
 	if provider != nil {
 		provider = wrapRecording(provider, rec)
@@ -918,7 +919,7 @@ func (r *checkRun) evaluate() error {
 	}
 
 	if !r.static && strings.TrimSpace(r.diff) != "" {
-		res.Diagnostics = failUnjudged(res.Diagnostics, unjudgedFailOn(r.inputs, r.failOn, r.evaluateOn, rec, obs.cacheHits()))
+		res.Diagnostics = failUnjudged(res.Diagnostics, unjudgedFailOn(r.inputs, r.failOn, r.evaluateOn, rec, obs.cacheHits()), r.inputs)
 	}
 
 	hits, misses, calls, skipped := obs.counts()
@@ -1055,22 +1056,33 @@ func withLineInPath(diags []result.Diagnostic) []result.Diagnostic {
 // evaluate_on that the evaluator sent and that got no verdict: an error, no
 // response, no verdict in a batch, one ruleeval doesn't know, or a group
 // never reached. Each counts as violated (SPCFGFAIL-003). It reads what was
-// sent and judged from rec, by entity and rule, and takes an input that was
-// never sent for a cache hit only when the evaluator reported a hit for its
-// rule ID: the cache reports hits by rule ID alone. Inputs of a Standard
-// Realm are not sent (STDRLM-011), nor are any when the run is static or the
-// diff is empty; the caller checks those.
+// sent and judged from rec, by entity and rule. An input never sent was
+// served from the cache only if every input of its rule ID that wasn't sent
+// was: the cache reports hits by rule ID alone, and a rule ID is unique
+// within its Realm only, so a hit can't tell which of two inputs it was
+// for. Short of a hit for each, all of them count as unjudged. Inputs of a
+// Standard Realm are not sent (STDRLM-011), nor are any when the run is
+// static or the diff is empty; the caller checks those.
 func unjudgedFailOn(inputs []ruleeval.RuleInput, failOn, evaluateOn []string, rec *verdictRecorder, hits map[string]int) []ruleeval.RuleInput {
 	evaluated := effectiveEvaluateOn(evaluateOn)
+	planned := func(in *ruleeval.RuleInput) bool {
+		return in.RealmKind != entity.KindStandard && slices.Contains(evaluated, in.EnforcedState())
+	}
+	unsent := map[string]int{} // planned inputs not sent, by rule ID
+	for i := range inputs {
+		in := &inputs[i]
+		if _, sent := rec.wasJudged(in.EntityID, in.Rule.ID); planned(in) && !sent {
+			unsent[in.Rule.ID]++
+		}
+	}
 	var out []ruleeval.RuleInput
 	for i := range inputs {
 		in := &inputs[i]
-		state := in.EnforcedState()
-		if in.RealmKind == entity.KindStandard || !slices.Contains(failOn, state) || !slices.Contains(evaluated, state) {
+		if !planned(in) || !slices.Contains(failOn, in.EnforcedState()) {
 			continue
 		}
 		judged, sent := rec.wasJudged(in.EntityID, in.Rule.ID)
-		if judged || (!sent && hits[in.Rule.ID] > 0) {
+		if judged || (!sent && hits[in.Rule.ID] >= unsent[in.Rule.ID]) {
 			continue
 		}
 		out = append(out, *in)
@@ -1081,33 +1093,41 @@ func unjudgedFailOn(inputs []ruleeval.RuleInput, failOn, evaluateOn []string, re
 // unjudgedMark ends the message of a diagnostic failUnjudged made an error.
 const unjudgedMark = " (no result for a rule in a fail_on state counts as violated: SPCFGFAIL-003)"
 
-// failUnjudged makes an error of the RE002 strspc-manager reported for each
-// input of unjudged, and of the entity-wide one of its entity, so a rule in
-// a fail_on state that got no result fails the check (SPCFGFAIL-003). The
-// decision is unjudged's, made from what the provider returned; the
-// messages only say which diagnostic to raise rather than repeat. An
-// unjudged rule no RE002 names gets an error of its own.
-func failUnjudged(diags []result.Diagnostic, unjudged []ruleeval.RuleInput) []result.Diagnostic {
+// failUnjudged makes sure each input of unjudged fails the check
+// (SPCFGFAIL-003). The decision is unjudged's, made from what the provider
+// returned; the messages only say which diagnostic to raise rather than
+// repeat. strspc-manager's RE002 for a rule names its rule ID alone, so it
+// is raised only when no other input of inputs has that ID; the entity-wide
+// RE002 of an entity with an unjudged rule is raised too. Each unjudged
+// input whose own RE002 wasn't raised gets an error naming its entity.
+func failUnjudged(diags []result.Diagnostic, unjudged, inputs []ruleeval.RuleInput) []result.Diagnostic {
 	if len(unjudged) == 0 {
 		return diags
 	}
-	rules := map[string]bool{}
+	byID := map[string]int{}
+	for i := range inputs {
+		byID[inputs[i].Rule.ID]++
+	}
+	sole := map[string]ruleKey{} // unjudged rules whose ID no other input has
 	entities := map[string]bool{}
 	for i := range unjudged {
-		rules[unjudged[i].Rule.ID] = true
-		entities[unjudged[i].EntityID] = true
+		in := &unjudged[i]
+		if byID[in.Rule.ID] <= 1 {
+			sole[in.Rule.ID] = ruleKey{in.EntityID, in.Rule.ID}
+		}
+		entities[in.EntityID] = true
 	}
-	raised := map[string]bool{}
+	raised := map[ruleKey]bool{}
 	for i := range diags {
 		d := &diags[i]
 		if d.Code != ruleeval.CodeProviderError || d.Severity == result.Error {
 			continue
 		}
-		for id := range rules {
+		for id, k := range sole {
 			if strings.HasPrefix(d.Message, "evaluation failed for rule "+id+": ") {
 				d.Severity = result.Error
 				d.Message += unjudgedMark
-				raised[id] = true
+				raised[k] = true
 			}
 		}
 		for id := range entities {
@@ -1119,10 +1139,11 @@ func failUnjudged(diags []result.Diagnostic, unjudged []ruleeval.RuleInput) []re
 	}
 	for i := range unjudged {
 		in := &unjudged[i]
-		if raised[in.Rule.ID] {
+		k := ruleKey{in.EntityID, in.Rule.ID}
+		if raised[k] {
 			continue
 		}
-		raised[in.Rule.ID] = true
+		raised[k] = true
 		diags = append(diags, result.Diagnostic{
 			Module:   "rule-eval",
 			Code:     ruleeval.CodeProviderError,
