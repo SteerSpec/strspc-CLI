@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -78,9 +79,13 @@ func gitRun(t *testing.T, dir string, args ...string) string {
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(),
 		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
-	out, err := cmd.CombinedOutput()
+	// Stdout alone: git's warnings on stderr, such as Windows' line-ending
+	// one, must not end up in the SHA a caller reads.
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("git %v failed: %v\n%s", args, err, out)
+		t.Fatalf("git %v failed: %v\n%s%s", args, err, out, stderr.Bytes())
 	}
 	return strings.TrimSpace(string(out))
 }
