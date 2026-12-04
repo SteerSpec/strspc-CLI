@@ -298,7 +298,7 @@ func TestRealmValidateRecursiveExplainOncePerCodeAcrossGroups(t *testing.T) {
 }
 
 func TestCheckExplainHuman(t *testing.T) {
-	dir, _ := setupCheckProject(t, "null", []string{"I"})
+	dir, _ := setupCheckProject(t, "null", nil)
 
 	output, err := runCheckCmd(t, dir, "--explain")
 	assertExit(t, err, exitOK)
@@ -307,7 +307,7 @@ func TestCheckExplainHuman(t *testing.T) {
 }
 
 func TestCheckExplainJSON(t *testing.T) {
-	dir, _ := setupCheckProject(t, "null", []string{"I"})
+	dir, _ := setupCheckProject(t, "null", nil)
 
 	output, err := runCheckCmd(t, dir, "--format", "json", "--explain")
 	assertExit(t, err, exitOK)
@@ -325,7 +325,7 @@ func TestCheckExplainJSON(t *testing.T) {
 }
 
 func TestCheckJSONWithoutExplainOmitsExplanation(t *testing.T) {
-	dir, _ := setupCheckProject(t, "null", []string{"I"})
+	dir, _ := setupCheckProject(t, "null", nil)
 
 	output, err := runCheckCmd(t, dir, "--format", "json")
 	assertExit(t, err, exitOK)
@@ -333,7 +333,7 @@ func TestCheckJSONWithoutExplainOmitsExplanation(t *testing.T) {
 }
 
 func TestCheckExplainRejectedWithGitHubFormat(t *testing.T) {
-	dir, _ := setupCheckProject(t, "null", []string{"I"})
+	dir, _ := setupCheckProject(t, "null", nil)
 
 	_, err := runCheckCmd(t, dir, "--format", "github", "--explain")
 	assertExit(t, err, exitConfig)

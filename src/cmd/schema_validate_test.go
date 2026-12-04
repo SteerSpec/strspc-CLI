@@ -45,7 +45,7 @@ func offlineSchemas(t *testing.T) {
 }
 
 func TestCheckRefusesRuleFileThatFailsItsSchema(t *testing.T) {
-	dir, diff := setupCheckProject(t, "null", []string{"I"})
+	dir, diff := setupCheckProject(t, "null", nil)
 	breakEntity(t, filepath.Join(dir, "rules"), "TST.json")
 
 	_, err := runCheckCmd(t, dir, "--diff-file", diff, "--no-cache")
@@ -59,7 +59,7 @@ func TestCheckRefusesRuleFileThatFailsItsSchema(t *testing.T) {
 }
 
 func TestCheckRefusesWhenSchemaUnavailable(t *testing.T) {
-	dir, diff := setupCheckProject(t, "null", []string{"I"})
+	dir, diff := setupCheckProject(t, "null", nil)
 	offlineSchemas(t)
 
 	_, err := runCheckCmd(t, dir, "--diff-file", diff, "--no-cache")

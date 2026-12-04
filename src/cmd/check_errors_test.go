@@ -28,7 +28,7 @@ func (p *reportingProvider) PromptVersion() string { return "test" }
 func (p *reportingProvider) Usage() ruleeval.Usage { return p.usage }
 
 func TestCheckConfigLoadErrors(t *testing.T) {
-	const tail = "evaluator:\n  provider: null\nfail_on: [I]\n"
+	const tail = "evaluator:\n  provider: null\n"
 	tests := []struct {
 		name, config, want string
 		loose              bool // past a schema that allows any mapping
@@ -116,7 +116,7 @@ func TestCheckJSONReportsProviderModelAndUsage(t *testing.T) {
 }
 
 func TestCheckJSONWriteFailure(t *testing.T) {
-	dir, _ := setupCheckProject(t, "null", []string{"I"})
+	dir, _ := setupCheckProject(t, "null", nil)
 	root := NewRootCmd()
 	root.SetOut(failingWriter{})
 	root.SetErr(&strings.Builder{})
@@ -130,7 +130,7 @@ func TestCheckJSONWriteFailure(t *testing.T) {
 }
 
 func TestCheckUnloadableRealmManifest(t *testing.T) {
-	dir, _ := setupCheckProject(t, "null", []string{"I"})
+	dir, _ := setupCheckProject(t, "null", nil)
 	if err := os.WriteFile(filepath.Join(dir, "rules", "realm.json"), []byte("{not json"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +156,7 @@ func TestCheckSourceIsTheProjectDirectory(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "TST.json"), []byte(checkEntityJSON), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	writeCheckConfig(t, dir, "./", "null", []string{"I"}, nil)
+	writeCheckConfig(t, dir, "./", "null", nil, nil)
 	out, err := runCheckCmd(t, dir)
 	assertExit(t, err, exitOK)
 	testutil.AssertContains(t, out, "Checked 4 rule(s) from 1 source(s)")
@@ -205,10 +205,33 @@ func TestCheckCacheStates(t *testing.T) {
 // A GITHUB_STEP_SUMMARY that can't be written is a warning; the annotations
 // are still printed and the exit code is unchanged.
 func TestCheckGitHubStepSummaryUnwritable(t *testing.T) {
-	dir, _ := setupCheckProject(t, "null", []string{"I"})
+	dir, _ := setupCheckProject(t, "null", nil)
 	t.Setenv("GITHUB_STEP_SUMMARY", t.TempDir())
 	out, err := runCheckCmd(t, dir, "--format", "github")
 	assertExit(t, err, exitOK)
 	testutil.AssertContains(t, out, "writing GITHUB_STEP_SUMMARY")
 	testutil.AssertContains(t, out, "Checked 4 rule(s)")
+}
+
+// SPCFGFAIL-003: a rule in a fail_on state that is sent to the evaluator and
+// gets no result counts as violated; one in another state stays a warning.
+func TestCheckUnjudgedFailOnRuleIsViolated(t *testing.T) {
+	cases := map[string]struct {
+		errFor   string
+		wantExit int
+		wantSev  string
+	}{
+		"Implemented rule, in fail_on":   {"TST-001", exitViolations, "[error] RE002"},
+		"Published rule, not in fail_on": {"TST-002", exitOK, "[warning] RE002"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			dir, diff := setupCheckProject(t, "claude", []string{"I"})
+			stubEvalProvider(t, &stubProvider{errFor: map[string]error{tc.errFor: errors.New("timeout")}}, nil)
+			out, err := runCheckCmd(t, dir, "--diff-file", diff)
+			assertExit(t, err, tc.wantExit)
+			testutil.AssertContains(t, out, tc.wantSev)
+			testutil.AssertContains(t, out, tc.errFor)
+		})
+	}
 }

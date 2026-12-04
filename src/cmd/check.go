@@ -297,10 +297,14 @@ func (r *checkRun) useConfig(cfg *strspcConfig) error {
 			return err
 		}
 	}
-	// The two lists alone decide SPCFG-013, so it is checked here, before
-	// the provider is built: a static-only run meets it too, and a missing
-	// API key doesn't hide it.
-	return checkFailOnEvaluated(r.failOn, r.evaluateOn)
+	// The two lists alone decide SPCFG-013, and they and the configured
+	// provider SPCFGFAIL-004, so both are checked here, before the provider
+	// is built: a static-only run meets them too, and a missing API key
+	// doesn't hide them.
+	if err := checkFailOnEvaluated(r.failOn, r.evaluateOn); err != nil {
+		return err
+	}
+	return checkFailOnHasEvaluator(r.failOn, cfg.Evaluator.Provider)
 }
 
 // buildProvider decides between static-only and AI evaluation and constructs
@@ -906,6 +910,8 @@ func (r *checkRun) evaluate() error {
 		return r.fail(exitUnavailable, fmt.Errorf("provider %q failed every request (%d of %d): %w", r.providerName, failed, calls, first))
 	}
 
+	failUnjudged(res.Diagnostics, r.inputs, r.failOn)
+
 	hits, misses, calls, skipped := obs.counts()
 	if !r.static {
 		r.verbosef("rules: %d loaded, %d skipped by evaluate_on, cache hits %d, misses %d, provider calls %d",
@@ -1034,6 +1040,40 @@ func withLineInPath(diags []result.Diagnostic) []result.Diagnostic {
 		out[i] = d
 	}
 	return out
+}
+
+// unjudgedPrefix opens the message of the RE002 that strspc-manager's
+// evaluator reports for a rule it sent and got no result for: an error, no
+// response, no verdict or one it doesn't know.
+const unjudgedPrefix = "evaluation failed for rule "
+
+// failUnjudged turns into an error each RE002 warning of a rule in a fail_on
+// state: sent to the evaluator and given no result, it counts as violated
+// (SPCFGFAIL-003). A rule ID is unique within a Realm only, so one that a
+// rule in a fail_on state shares counts for it. The entity-wide RE002 of a
+// partly answered batch stays a warning: its rules got their verdicts, or
+// a per-rule RE002 of their own.
+func failUnjudged(diags []result.Diagnostic, inputs []ruleeval.RuleInput, failOn []string) {
+	enforced := map[string]bool{}
+	for i := range inputs {
+		if slices.Contains(failOn, inputs[i].EnforcedState()) {
+			enforced[inputs[i].Rule.ID] = true
+		}
+	}
+	for i := range diags {
+		d := &diags[i]
+		if d.Code != ruleeval.CodeProviderError || d.Severity == result.Error {
+			continue
+		}
+		rest, ok := strings.CutPrefix(d.Message, unjudgedPrefix)
+		if !ok {
+			continue
+		}
+		if id, _, ok := strings.Cut(rest, ": "); ok && enforced[id] {
+			d.Severity = result.Error
+			d.Message += " (no result for a rule in a fail_on state counts as violated: SPCFGFAIL-003)"
+		}
+	}
 }
 
 // checkObserver counts evaluator events and detects a provider that became
@@ -1216,6 +1256,24 @@ func checkFailOnEvaluated(failOn, evaluateOn []string) error {
 		}
 	}
 	return nil
+}
+
+// checkFailOnHasEvaluator refuses a configuration whose fail_on names a
+// state and that has no evaluator (SPCFGFAIL-004): no evaluator object, or a
+// provider that is null or static-only (SPCFG-014). A violation is found only
+// by evaluating a rule, so such a configuration reads as strict and can fail
+// on none. It judges the configuration: a --provider or --static-only flag
+// changes the run, not what the file says. failOn holds normalized codes.
+func checkFailOnHasEvaluator(failOn []string, provider string) error {
+	if len(failOn) == 0 || !isStaticProviderName(provider) {
+		return nil
+	}
+	configured := "null or not set"
+	if p := strings.TrimSpace(provider); p != "" {
+		configured = fmt.Sprintf("%q", printableText(p))
+	}
+	return fmt.Errorf("fail_on %v needs an evaluator, but evaluator.provider is %s, so no violation can fail a run (SPCFGFAIL-004, SPCFG-014): set evaluator.provider to %s, or remove fail_on",
+		lifecycleOrdered(failOn), configured, aiProviderChoices())
 }
 
 // lifecycleOrdered returns the distinct codes of states in lifecycle order.
