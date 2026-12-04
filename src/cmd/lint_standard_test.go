@@ -158,7 +158,9 @@ func TestLintDotFindsOneLetterSubRealm(t *testing.T) {
 }
 
 // TestCollectSubRealmLintersReuse builds a linter for a sub-realm only when
-// its core pin or kind differs from its parent's.
+// its kind differs from its parent's, or when it pins core under a parent
+// that declares none. Under a parent that declares core, a sub-realm's own
+// pin is a repeat it must not make (RLM-027, RM032) and is not used.
 func TestCollectSubRealmLintersReuse(t *testing.T) {
 	root := t.TempDir()
 	pin := func(v string) []entity.RealmDep {
@@ -187,13 +189,26 @@ func TestCollectSubRealmLintersReuse(t *testing.T) {
 	out := make(map[string]*rulelint.Linter)
 	collectSubRealmLinters(root, parent, newLinter, out, 0)
 
-	for name, shared := range map[string]bool{"same": true, "unpinned": true, "other": false, "std": false} {
+	for name, shared := range map[string]bool{"same": true, "unpinned": true, "other": true, "std": false} {
 		if l := out[filepath.Join(root, name)]; (l == parent.linter) != shared {
 			t.Errorf("%s: shares the parent's linter = %v, want %v", name, l == parent.linter, shared)
 		}
 	}
-	if len(built) != 2 {
-		t.Errorf("built %d linter(s), kinds %q; want 2: the other pin and the Standard Realm", len(built), built)
+	if len(built) != 1 || built[0] != entity.KindStandard {
+		t.Errorf("built %d linter(s), kinds %q; want 1: the Standard Realm", len(built), built)
+	}
+
+	// Under a root that declares no core, a sub-realm's own pin selects its
+	// schemas: it gets a linter of its own.
+	free := t.TempDir()
+	write(free, "dev.f", code, nil, "pinned")
+	write(filepath.Join(free, "pinned"), "dev.f.pinned", code, pin("1.22.0"))
+	built = nil
+	out = make(map[string]*rulelint.Linter)
+	unpinned := realmLinting{linter: rulelint.New(), pin: corePinKey(free)}
+	collectSubRealmLinters(free, unpinned, newLinter, out, 0)
+	if l := out[filepath.Join(free, "pinned")]; l == unpinned.linter || len(built) != 1 {
+		t.Errorf("a pinned sub-realm under an unpinned root: shares the parent's linter = %v, built %d", l == unpinned.linter, len(built))
 	}
 }
 

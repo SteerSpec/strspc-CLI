@@ -254,6 +254,10 @@ func TestSchemaValidatorSelectsFromTheBytesItValidates(t *testing.T) {
 	}
 }
 
+// A sub-realm under a realm that declares core takes that realm's schemas,
+// whatever it pins itself: it must not repeat the dependency (RLM-027,
+// RM032). Under a realm that declares none, its own pin decides, and a pin
+// that isn't a release selects the latest schemas, as lint does.
 func TestSchemaValidatorOwnPinStopsInheritance(t *testing.T) {
 	top := t.TempDir()
 	writeRefsFile(t, top, "realm.json", `{"realm": {"id": "dev.app", "title": "t", "version": "1.0.0"}, `+
@@ -262,8 +266,13 @@ func TestSchemaValidatorOwnPinStopsInheritance(t *testing.T) {
 	writeRefsFile(t, sub, "realm.json", `{"realm": {"id": "dev.app.sub", "title": "s", "version": "1.0.0"}, `+
 		`"dependencies": [{"realm_id": "dev.steerspec.core", "version": "1.22.0-rc.1"}]}`)
 
+	if _, label := newSchemaValidator(context.Background()).realmSchemaFor(sub); label != "dev.steerspec.core 1.21.0" {
+		t.Errorf("label = %q, want the parent's pin", label)
+	}
+
+	writeRefsFile(t, top, "realm.json", `{"realm": {"id": "dev.app", "title": "t", "version": "1.0.0"}, "sub_realms": ["sub"]}`)
 	if _, label := newSchemaValidator(context.Background()).realmSchemaFor(sub); label != "the latest schemas" {
-		t.Errorf("label = %q, want the latest schemas, as lint selects for a pin that isn't a release", label)
+		t.Errorf("under an unpinned parent: label = %q, want the latest schemas, as lint selects for a pin that isn't a release", label)
 	}
 }
 

@@ -367,8 +367,10 @@ type realmLinting struct {
 
 // collectSubRealmLinters adds to out, by directory, the linter of each
 // sub-realm the manifest in dir lists, and of theirs in turn. A sub-realm
-// that pins dev.steerspec.core gets the schemas of its own pin; one that
-// doesn't, those of its parent. Each gets its own kind. A sub-realm whose pin
+// gets the schemas of its parent when the parent, or a realm above it,
+// declares dev.steerspec.core: a sub-realm must not repeat that dependency
+// (RLM-027, RM032), and strspc-manager lints it with the parent's schemas. One
+// under no core pin that pins core itself gets the schemas of its own pin. Each gets its own kind. A sub-realm whose pin
 // and kind match its parent's shares the parent's linter, so the same schemas
 // aren't fetched twice. A name that isn't a plain directory name, or a
 // manifest that can't be loaded, is skipped: realm validate reports it.
@@ -391,7 +393,7 @@ func collectSubRealmLinters(dir string, parent realmLinting, newLinter realmLint
 		}
 		sub := parent
 		sub.kind = m.Realm.Kind
-		if dep := corePin(m); dep != nil {
+		if dep := corePin(m); dep != nil && parent.pin == "" {
 			if key := dep.Version + " " + dep.Source; key != parent.pin {
 				sub.pin, sub.schemaOpts = key, schema.ForRealm(subDir)
 			}
