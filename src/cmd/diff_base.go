@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/SteerSpec/strspc-manager/src/entity"
 	"github.com/SteerSpec/strspc-manager/src/result"
 	"github.com/SteerSpec/strspc-manager/src/rulediff"
 )
@@ -277,55 +278,128 @@ func hasGitEntry(dir string) bool {
 	return !errors.Is(err, fs.ErrNotExist)
 }
 
-// compareBaseRealms compares the Realms of the base tree of headDir, the
-// entries base lists under relDir, with those of headDir
-// (rulediff.CompareRealms), with the contributors of the Realm in headDir for
-// RD023 on new Realm Notes. It writes the base to a temporary directory: its
-// regular files only, so no link of the base is followed or recreated, and
-// through an os.Root, so nothing is written outside it.
-func compareBaseRealms(base map[string]baseEntry, relDir, headDir, repoDir string, strict bool) (*result.Result, error) {
+// baseTree is the base of a diff written to a temporary directory: the
+// regular files the base holds under the compared path, and the realm.json at
+// the base of every directory above it, up to the repository root, each at
+// its path from the root. A Realm's contributors are read there (CTRB-005), so
+// a change can't widen the list its own notes are checked against: the
+// manifests above the compared path give a sub-realm its parent's list
+// (CTRB-006).
+type baseTree struct {
+	// root is the repository root in the tree. It sits one directory below
+	// the temporary directory, which holds no realm.json, so a lookup of a
+	// parent manifest above the root finds none.
+	root string
+	tmp  string
+}
+
+func (t *baseTree) close() { _ = os.RemoveAll(t.tmp) }
+
+// path returns the path in the tree of full, a slash path from the
+// repository root.
+func (t *baseTree) path(full string) string {
+	return filepath.Join(t.root, filepath.FromSlash(full))
+}
+
+// contributorsOf returns the contributors of the Realm holding full, a slash
+// path from the repository root, as the base has them (realmContributorsOf).
+func (t *baseTree) contributorsOf(full string) ([]entity.Contributor, error) {
+	list, err := realmContributorsOf(t.path(full), t.root)
+	if err != nil {
+		return nil, fmt.Errorf("contributors of %s at the base: %w", full, err)
+	}
+	return list, nil
+}
+
+// writeBaseTree writes base, the entries ls-tree listed at ref under relDir,
+// and the realm.json at ref of relDir and of every directory above it. Only
+// regular files are written, so no link of the base is followed or recreated,
+// and all through an os.Root, so nothing is written outside the tree.
+func writeBaseTree(base map[string]baseEntry, ref, relDir, repoDir string) (*baseTree, error) {
 	tmp, err := os.MkdirTemp("", "strspc-diff-base-")
 	if err != nil {
 		return nil, fmt.Errorf("creating the base tree: %w", err)
 	}
-	defer func() { _ = os.RemoveAll(tmp) }()
-	root, err := os.OpenRoot(tmp)
+	t := &baseTree{tmp: tmp}
+	if resolved, err := filepath.EvalSymlinks(tmp); err == nil {
+		tmp = resolved
+	}
+	t.root = filepath.Join(tmp, "repo")
+	if err := os.Mkdir(t.root, 0o700); err != nil {
+		t.close()
+		return nil, fmt.Errorf("creating the base tree: %w", err)
+	}
+	root, err := os.OpenRoot(t.root)
 	if err != nil {
+		t.close()
 		return nil, fmt.Errorf("opening the base tree: %w", err)
 	}
 	defer func() { _ = root.Close() }()
 
-	for _, full := range slices.Sorted(maps.Keys(base)) {
-		if base[full].kind == "commit" {
-			return nil, fmt.Errorf("%s at the base %w", full, errDiffSubmodule)
+	entries := maps.Clone(base)
+	for dir := relDir; ; dir = path.Dir(dir) {
+		manifest := path.Join(dir, "realm.json")
+		if _, ok := entries[manifest]; !ok {
+			out, err := gitOutput(repoDir, "--literal-pathspecs", "ls-tree", "-z", ref, "--", manifest)
+			if err != nil {
+				t.close()
+				return nil, fmt.Errorf("listing %s at %s: %w", manifest, ref, err)
+			}
+			found, err := parseLsTree(ref, out)
+			if err != nil {
+				t.close()
+				return nil, fmt.Errorf("listing %s at %s: %w", manifest, ref, err)
+			}
+			maps.Copy(entries, found)
 		}
-		// Regular files only: no link is recreated or followed.
-		e := base[full]
-		if e.kind != "blob" || (e.mode != "100644" && e.mode != "100755") {
-			continue
-		}
-		rel := full
-		if relDir != "." {
-			rel = strings.TrimPrefix(full, relDir+"/")
-		}
-		data, err := readBlob(e.sha, repoDir)
-		if err != nil {
-			return nil, fmt.Errorf("reading %s at the base: %w", full, err)
-		}
-		name := filepath.FromSlash(rel)
-		if err := root.MkdirAll(filepath.Dir(name), 0o700); err != nil {
-			return nil, fmt.Errorf("writing the base tree: %w", err)
-		}
-		if err := root.WriteFile(name, data, 0o600); err != nil {
-			return nil, fmt.Errorf("writing the base tree: %w", err)
+		if dir == "." || dir == "/" {
+			break
 		}
 	}
 
-	contributors, err := realmContributorsOf(filepath.Join(headDir, "realm.json"), repoDir)
-	if err != nil {
-		return nil, fmt.Errorf("contributors of %s: %w", headDir, err)
+	for _, full := range slices.Sorted(maps.Keys(entries)) {
+		e := entries[full]
+		if e.kind == "commit" {
+			t.close()
+			return nil, fmt.Errorf("%s at the base %w", full, errDiffSubmodule)
+		}
+		// Regular files only: no link is recreated or followed.
+		if e.kind != "blob" || (e.mode != "100644" && e.mode != "100755") {
+			continue
+		}
+		data, err := readBlob(e.sha, repoDir)
+		if err != nil {
+			t.close()
+			return nil, fmt.Errorf("reading %s at the base: %w", full, err)
+		}
+		name := filepath.FromSlash(full)
+		if err := root.MkdirAll(filepath.Dir(name), 0o700); err != nil {
+			t.close()
+			return nil, fmt.Errorf("writing the base tree: %w", err)
+		}
+		if err := root.WriteFile(name, data, 0o600); err != nil {
+			t.close()
+			return nil, fmt.Errorf("writing the base tree: %w", err)
+		}
 	}
-	return rulediff.CompareRealms(tmp, headDir, diffOpts(strict, contributors)...), nil
+	return t, nil
+}
+
+// compareBaseRealms compares the Realms of the base tree at relDir with those
+// of headDir (rulediff.CompareRealms). The contributors new Realm Notes are
+// checked against come from the base (CTRB-005): rulediff takes them from the
+// base manifests, and falls back on the list of the Realm holding relDir at
+// the base, which this passes.
+func compareBaseRealms(t *baseTree, relDir, headDir string, strict bool) (*result.Result, error) {
+	baseDir := t.path(relDir)
+	if err := os.MkdirAll(baseDir, 0o700); err != nil {
+		return nil, fmt.Errorf("writing the base tree: %w", err)
+	}
+	contributors, err := t.contributorsOf(path.Join(relDir, "realm.json"))
+	if err != nil {
+		return nil, err
+	}
+	return rulediff.CompareRealms(baseDir, headDir, diffOpts(strict, contributors)...), nil
 }
 
 // joinRepo joins rel, relative to the compared directory, to its slash path

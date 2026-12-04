@@ -204,7 +204,10 @@ only provider (CTRB-001, CTRB-002). When the Realm lists `realm.contributors`, t
 one of them (CTRB-005), and a sub-realm uses its parent's list (CTRB-006). An `@handle` or an email
 address is refused; `realm rewrite-added-by` migrates files that still hold them, and `strspc lint`
 reports any left (`RL032`, an error). `strspc diff` fails on a new rule or note by someone the Realm
-doesn't list (`RD023`, an error).
+doesn't list (`RD023`, an error). The list it checks against is the base's, so a change that adds
+its own author to `contributors`, or removes the list, doesn't let its new entries through: add a
+contributor in a change of its own first. A new Realm has no base list, so its first change isn't
+checked.
 
 `realm contributor` edits the list, so realm.json is never edited by hand. A sub-realm's list is its
 parent's, so it is edited there:

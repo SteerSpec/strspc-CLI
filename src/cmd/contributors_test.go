@@ -3,15 +3,18 @@ package cmd
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/SteerSpec/strspc-CLI/src/internal/testutil"
 	"github.com/SteerSpec/strspc-manager/src/entity"
+	"github.com/SteerSpec/strspc-manager/src/rulediff"
 )
 
 // setContributors writes testContributors into the realm.json in dir.
@@ -245,6 +248,69 @@ func TestDiffContributors(t *testing.T) {
 				"rules/ENT.json":      diffEntity("ENT", "0.1.0", "github:alice"),
 			},
 			"", 1,
+		},
+		{
+			"the change adds its own author to the list",
+			map[string][]byte{"realm.json": manifestJSON(t, "dev.test", testContributors), "ENT.json": diffEntity("ENT", "0.1.0", "github:alice")},
+			map[string][]byte{
+				"realm.json": manifestJSON(t, "dev.test", append(slices.Clone(testContributors), entity.Contributor{ID: "github:carol"})),
+				"ENT.json":   diffEntity("ENT", "0.2.0", "github:alice", "github:carol"),
+			},
+			"ENT.json", 1,
+		},
+		{
+			"the change adds its own author to the list, diffing the realm",
+			map[string][]byte{"realm.json": manifestJSON(t, "dev.test", testContributors), "ENT.json": diffEntity("ENT", "0.1.0", "github:alice")},
+			map[string][]byte{
+				"realm.json": manifestJSON(t, "dev.test", append(slices.Clone(testContributors), entity.Contributor{ID: "github:carol"})),
+				"ENT.json":   diffEntity("ENT", "0.2.0", "github:alice", "github:carol"),
+			},
+			"", 1,
+		},
+		{
+			"the change removes the list",
+			map[string][]byte{"realm.json": manifestJSON(t, "dev.test", testContributors), "ENT.json": diffEntity("ENT", "0.1.0", "github:alice")},
+			map[string][]byte{
+				"realm.json": manifestJSON(t, "dev.test", nil),
+				"ENT.json":   diffEntity("ENT", "0.2.0", "github:alice", "github:carol"),
+			},
+			"", 1,
+		},
+		{
+			// No base list to check against, as in strspc-manager's
+			// CompareDir: the new Realm's own list is the change's to set.
+			"a new realm",
+			map[string][]byte{"README": []byte("x")},
+			map[string][]byte{
+				"rules/realm.json": manifestJSON(t, "dev.test", testContributors),
+				"rules/ENT.json":   diffEntity("ENT", "0.1.0", "github:carol"),
+			},
+			"rules", 0,
+		},
+		{
+			"a sub-realm alone, its parent's list widened by the change",
+			map[string][]byte{
+				"rules/realm.json":      manifestJSON(t, "dev.test", testContributors, "auth"),
+				"rules/auth/realm.json": manifestJSON(t, "dev.test.auth", nil),
+			},
+			map[string][]byte{
+				"rules/realm.json":    manifestJSON(t, "dev.test", append(slices.Clone(testContributors), entity.Contributor{ID: "github:carol"}), "auth"),
+				"rules/auth/AUT.json": diffEntity("AUT", "0.1.0", "github:carol"),
+			},
+			"rules/auth", 1,
+		},
+		{
+			"a sub-realm's file alone, its parent's list widened by the change",
+			map[string][]byte{
+				"rules/realm.json":      manifestJSON(t, "dev.test", testContributors, "auth"),
+				"rules/auth/realm.json": manifestJSON(t, "dev.test.auth", nil),
+				"rules/auth/AUT.json":   diffEntity("AUT", "0.1.0", "github:alice"),
+			},
+			map[string][]byte{
+				"rules/realm.json":    manifestJSON(t, "dev.test", append(slices.Clone(testContributors), entity.Contributor{ID: "github:carol"}), "auth"),
+				"rules/auth/AUT.json": diffEntity("AUT", "0.2.0", "github:alice", "github:carol"),
+			},
+			"rules/auth/AUT.json", 1,
 		},
 		{
 			"separate realms in one run",
@@ -558,5 +624,81 @@ func TestGitUserEmailUnset(t *testing.T) {
 	gitRun(t, dir, "init", "-q")
 	if got := realGitUserEmail(dir); got != "" {
 		t.Errorf("git user.email = %q, want none", got)
+	}
+}
+
+// strspc diff reports the RD023s strspc-manager's CompareDir reports for the
+// same two trees, given the base's list: the CLI reads each file's list from
+// the base as CompareDir does (CTRB-005).
+func TestDiffContributorsMatchCompareDir(t *testing.T) {
+	widened := append(slices.Clone(testContributors), entity.Contributor{ID: "github:carol"})
+	cases := map[string]struct{ base, head map[string][]byte }{
+		"own author added": {
+			map[string][]byte{"rules/realm.json": manifestJSON(t, "dev.test", testContributors), "rules/ENT.json": diffEntity("ENT", "0.1.0", "github:alice")},
+			map[string][]byte{"rules/realm.json": manifestJSON(t, "dev.test", widened), "rules/ENT.json": diffEntity("ENT", "0.2.0", "github:alice", "github:carol")},
+		},
+		"list removed": {
+			map[string][]byte{"rules/realm.json": manifestJSON(t, "dev.test", testContributors), "rules/ENT.json": diffEntity("ENT", "0.1.0", "github:alice")},
+			map[string][]byte{"rules/realm.json": manifestJSON(t, "dev.test", nil), "rules/ENT.json": diffEntity("ENT", "0.2.0", "github:alice", "github:carol")},
+		},
+		"listed author": {
+			map[string][]byte{"rules/realm.json": manifestJSON(t, "dev.test", testContributors), "rules/ENT.json": diffEntity("ENT", "0.1.0", "github:alice")},
+			map[string][]byte{"rules/ENT.json": diffEntity("ENT", "0.2.0", "github:alice", "github:bob")},
+		},
+		"new realm": {
+			map[string][]byte{"README": []byte("x")},
+			map[string][]byte{"rules/realm.json": manifestJSON(t, "dev.test", testContributors), "rules/ENT.json": diffEntity("ENT", "0.1.0", "github:carol")},
+		},
+		"sub-realm under a widened parent": {
+			map[string][]byte{
+				"rules/realm.json":      manifestJSON(t, "dev.test", testContributors, "auth"),
+				"rules/auth/realm.json": manifestJSON(t, "dev.test.auth", nil),
+			},
+			map[string][]byte{
+				"rules/realm.json":    manifestJSON(t, "dev.test", widened, "auth"),
+				"rules/auth/AUT.json": diffEntity("AUT", "0.1.0", "github:carol"),
+			},
+		},
+	}
+	write := func(t *testing.T, files map[string][]byte) string {
+		t.Helper()
+		dir := t.TempDir()
+		for name, data := range files {
+			if data == nil {
+				continue
+			}
+			p := filepath.Join(dir, filepath.FromSlash(name))
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, data, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return dir
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			head := maps.Clone(tc.base)
+			maps.Copy(head, tc.head)
+			baseDir := filepath.Join(write(t, tc.base), "rules")
+			headDir := filepath.Join(write(t, head), "rules")
+			list, err := entity.RealmContributors(baseDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := 0
+			for _, d := range rulediff.CompareDir(baseDir, headDir, rulediff.WithContributors(list)).Diagnostics {
+				if d.Code == "RD023" {
+					want++
+				}
+			}
+
+			repo := gitRepoWith(t, tc.base, tc.head)
+			out, _ := testutil.ExecuteCommand(NewRootCmd(), "diff", filepath.Join(repo, "rules"))
+			if got := strings.Count(out, "RD023"); got != want {
+				t.Errorf("strspc diff reports %d RD023, CompareDir %d:\n%s", got, want, out)
+			}
+		})
 	}
 }

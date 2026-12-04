@@ -516,11 +516,11 @@ func TestDiffDirInvalidBaseRefWithoutEntities(t *testing.T) {
 	testutil.AssertContains(t, err.Error(), `invalid git ref "nosuchref"`)
 }
 
+// The contributors come from the base's manifest (CTRB-005): one that
+// doesn't parse there fails the diff rather than turning RD023 off.
 func TestDiffMalformedRealmManifest(t *testing.T) {
-	dir := makeGitRepo(t, "ENT.json", entityV1("ENT"), entityV2Draft("ENT"))
-	if err := os.WriteFile(filepath.Join(dir, "realm.json"), []byte("{"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	dir := makeGitRepoDir(t, map[string][]byte{"ENT.json": entityV1("ENT"), "realm.json": []byte("{")},
+		map[string][]byte{"ENT.json": entityV2Draft("ENT")})
 	for _, target := range []string{filepath.Join(dir, "ENT.json"), dir} {
 		_, err := testutil.ExecuteCommand(NewRootCmd(), "diff", target)
 		if err == nil {
