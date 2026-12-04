@@ -10,7 +10,9 @@ import (
 	"testing"
 
 	"github.com/SteerSpec/strspc-CLI/src/internal/testutil"
+	"github.com/SteerSpec/strspc-manager/src/entity"
 	"github.com/SteerSpec/strspc-manager/src/evalcache"
+	"github.com/SteerSpec/strspc-manager/src/result"
 	"github.com/SteerSpec/strspc-manager/src/ruleeval"
 	"github.com/SteerSpec/strspc-manager/src/ruleeval/providers"
 )
@@ -233,5 +235,81 @@ func TestCheckUnjudgedFailOnRuleIsViolated(t *testing.T) {
 			testutil.AssertContains(t, out, tc.wantSev)
 			testutil.AssertContains(t, out, tc.errFor)
 		})
+	}
+}
+
+// droppingBatchProvider answers a batch as a partly evaluated one: no verdict
+// for the rules in drop, and a non-fatal error for the entity.
+type droppingBatchProvider struct {
+	stubProvider
+	drop map[string]bool
+}
+
+func (b *droppingBatchProvider) EvaluateBatch(ctx context.Context, req ruleeval.BatchRequest) (*ruleeval.BatchResponse, error) { //nolint:gocritic // ruleeval.BatchProvider signature
+	out := &ruleeval.BatchResponse{Verdicts: map[string]*ruleeval.EvalResponse{}, Errors: []error{errors.New("hunk over the input budget")}}
+	for i := range req.Inputs {
+		rule := req.Inputs[i].Rule
+		if b.drop[rule.ID] {
+			continue
+		}
+		v, err := b.Evaluate(ctx, ruleeval.EvalRequest{Rule: rule, Diff: req.Diff})
+		if err != nil {
+			return nil, err
+		}
+		out.Verdicts[rule.ID] = v
+	}
+	return out, nil
+}
+
+// SPCFGFAIL-003 with a partly answered batch: a rule in a fail_on state left
+// without a verdict fails the check, and so does its entity's RE002; when
+// only rules outside fail_on are left, both stay warnings.
+func TestCheckPartialBatchFailOnRule(t *testing.T) {
+	cases := map[string]struct {
+		drop     string
+		wantExit int
+		wantSev  string
+	}{
+		"fail_on rule left without a verdict":  {"TST-001", exitViolations, "[error]"},
+		"only a rule outside fail_on left out": {"TST-002", exitOK, "[warning]"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			dir, diff := setupCheckProject(t, "claude", []string{"I"})
+			stubEvalProvider(t, &droppingBatchProvider{drop: map[string]bool{tc.drop: true}}, nil)
+			out, err := runCheckCmd(t, dir, "--diff-file", diff, "--no-cache")
+			assertExit(t, err, tc.wantExit)
+			testutil.AssertContains(t, out, tc.wantSev+" RE002: evaluation incomplete for entity TST")
+			testutil.AssertContains(t, out, tc.wantSev+" RE002: evaluation failed for rule "+tc.drop)
+		})
+	}
+}
+
+// The decision is made from what the provider returned, not from the RE002
+// messages: an unjudged rule in a fail_on state that no RE002 names gets an
+// error of its own; one judged, or served from the cache, gets none.
+func TestUnjudgedFailOnFromVerdicts(t *testing.T) {
+	inputs := []ruleeval.RuleInput{
+		{EntityID: "A", Rule: entity.Rule{ID: "A-001", State: "I"}},
+		{EntityID: "B", Rule: entity.Rule{ID: "A-001", State: "I"}}, // same ID, another Realm
+		{EntityID: "A", Rule: entity.Rule{ID: "A-002", State: "P"}},
+		{EntityID: "C", Rule: entity.Rule{ID: "C-001", State: "I"}},
+	}
+	rec := newVerdictRecorder()
+	rec.record("A", "A-001", &ruleeval.EvalResponse{Verdict: ruleeval.Compliant})
+	rec.record("B", "A-001", nil)
+	rec.record("A", "A-002", nil)
+	// C-001 never reached the provider: a cache hit.
+	got := unjudgedFailOn(inputs, []string{"I"}, nil, rec, map[string]int{"C-001": 1})
+	if len(got) != 1 || got[0].EntityID != "B" {
+		t.Fatalf("unjudged = %+v, want B's A-001 alone", got)
+	}
+	diags := failUnjudged(nil, got)
+	if len(diags) != 1 || diags[0].Severity != result.Error || !strings.Contains(diags[0].Message, "SPCFGFAIL-003") {
+		t.Errorf("diagnostics = %+v, want one SPCFGFAIL-003 error", diags)
+	}
+	// Without the cache hit, C-001 is unjudged too.
+	if got := unjudgedFailOn(inputs, []string{"I"}, nil, rec, nil); len(got) != 2 {
+		t.Errorf("unjudged = %+v, want B's A-001 and C-001", got)
 	}
 }

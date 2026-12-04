@@ -883,7 +883,14 @@ func (r *checkRun) evaluate() error {
 		r.verbosef("cache: disabled")
 	}
 
-	evaluator, err := ruleeval.New(r.provider, evalOpts...)
+	// The recorder tells, by entity and rule, which rules the provider
+	// judged (SPCFGFAIL-003). A static run builds no provider.
+	rec := newVerdictRecorder()
+	provider := r.provider
+	if provider != nil {
+		provider = wrapRecording(provider, rec)
+	}
+	evaluator, err := ruleeval.New(provider, evalOpts...)
 	if err != nil {
 		return r.fail(exitConfig, fmt.Errorf("initializing evaluator: %w", err))
 	}
@@ -910,7 +917,9 @@ func (r *checkRun) evaluate() error {
 		return r.fail(exitUnavailable, fmt.Errorf("provider %q failed every request (%d of %d): %w", r.providerName, failed, calls, first))
 	}
 
-	failUnjudged(res.Diagnostics, r.inputs, r.failOn)
+	if !r.static && strings.TrimSpace(r.diff) != "" {
+		res.Diagnostics = failUnjudged(res.Diagnostics, unjudgedFailOn(r.inputs, r.failOn, r.evaluateOn, rec, obs.cacheHits()))
+	}
 
 	hits, misses, calls, skipped := obs.counts()
 	if !r.static {
@@ -1042,38 +1051,86 @@ func withLineInPath(diags []result.Diagnostic) []result.Diagnostic {
 	return out
 }
 
-// unjudgedPrefix opens the message of the RE002 that strspc-manager's
-// evaluator reports for a rule it sent and got no result for: an error, no
-// response, no verdict or one it doesn't know.
-const unjudgedPrefix = "evaluation failed for rule "
-
-// failUnjudged turns into an error each RE002 warning of a rule in a fail_on
-// state: sent to the evaluator and given no result, it counts as violated
-// (SPCFGFAIL-003). A rule ID is unique within a Realm only, so one that a
-// rule in a fail_on state shares counts for it. The entity-wide RE002 of a
-// partly answered batch stays a warning: its rules got their verdicts, or
-// a per-rule RE002 of their own.
-func failUnjudged(diags []result.Diagnostic, inputs []ruleeval.RuleInput, failOn []string) {
-	enforced := map[string]bool{}
+// unjudgedFailOn returns the inputs in a state of both fail_on and
+// evaluate_on that the evaluator sent and that got no verdict: an error, no
+// response, no verdict in a batch, one ruleeval doesn't know, or a group
+// never reached. Each counts as violated (SPCFGFAIL-003). It reads what was
+// sent and judged from rec, by entity and rule, and takes an input that was
+// never sent for a cache hit only when the evaluator reported a hit for its
+// rule ID: the cache reports hits by rule ID alone. Inputs of a Standard
+// Realm are not sent (STDRLM-011), nor are any when the run is static or the
+// diff is empty; the caller checks those.
+func unjudgedFailOn(inputs []ruleeval.RuleInput, failOn, evaluateOn []string, rec *verdictRecorder, hits map[string]int) []ruleeval.RuleInput {
+	evaluated := effectiveEvaluateOn(evaluateOn)
+	var out []ruleeval.RuleInput
 	for i := range inputs {
-		if slices.Contains(failOn, inputs[i].EnforcedState()) {
-			enforced[inputs[i].Rule.ID] = true
+		in := &inputs[i]
+		state := in.EnforcedState()
+		if in.RealmKind == entity.KindStandard || !slices.Contains(failOn, state) || !slices.Contains(evaluated, state) {
+			continue
 		}
+		judged, sent := rec.wasJudged(in.EntityID, in.Rule.ID)
+		if judged || (!sent && hits[in.Rule.ID] > 0) {
+			continue
+		}
+		out = append(out, *in)
 	}
+	return out
+}
+
+// unjudgedMark ends the message of a diagnostic failUnjudged made an error.
+const unjudgedMark = " (no result for a rule in a fail_on state counts as violated: SPCFGFAIL-003)"
+
+// failUnjudged makes an error of the RE002 strspc-manager reported for each
+// input of unjudged, and of the entity-wide one of its entity, so a rule in
+// a fail_on state that got no result fails the check (SPCFGFAIL-003). The
+// decision is unjudged's, made from what the provider returned; the
+// messages only say which diagnostic to raise rather than repeat. An
+// unjudged rule no RE002 names gets an error of its own.
+func failUnjudged(diags []result.Diagnostic, unjudged []ruleeval.RuleInput) []result.Diagnostic {
+	if len(unjudged) == 0 {
+		return diags
+	}
+	rules := map[string]bool{}
+	entities := map[string]bool{}
+	for i := range unjudged {
+		rules[unjudged[i].Rule.ID] = true
+		entities[unjudged[i].EntityID] = true
+	}
+	raised := map[string]bool{}
 	for i := range diags {
 		d := &diags[i]
 		if d.Code != ruleeval.CodeProviderError || d.Severity == result.Error {
 			continue
 		}
-		rest, ok := strings.CutPrefix(d.Message, unjudgedPrefix)
-		if !ok {
-			continue
+		for id := range rules {
+			if strings.HasPrefix(d.Message, "evaluation failed for rule "+id+": ") {
+				d.Severity = result.Error
+				d.Message += unjudgedMark
+				raised[id] = true
+			}
 		}
-		if id, _, ok := strings.Cut(rest, ": "); ok && enforced[id] {
-			d.Severity = result.Error
-			d.Message += " (no result for a rule in a fail_on state counts as violated: SPCFGFAIL-003)"
+		for id := range entities {
+			if strings.HasPrefix(d.Message, "evaluation incomplete for entity "+id+": ") {
+				d.Severity = result.Error
+				d.Message += unjudgedMark
+			}
 		}
 	}
+	for i := range unjudged {
+		in := &unjudged[i]
+		if raised[in.Rule.ID] {
+			continue
+		}
+		raised[in.Rule.ID] = true
+		diags = append(diags, result.Diagnostic{
+			Module:   "rule-eval",
+			Code:     ruleeval.CodeProviderError,
+			Severity: result.Error,
+			Message:  fmt.Sprintf("rule %s of entity %s, in state %s, got no result from the provider", in.Rule.ID, in.EntityID, in.EnforcedState()) + unjudgedMark,
+		})
+	}
+	return diags
 }
 
 // checkObserver counts evaluator events and detects a provider that became
@@ -1087,6 +1144,7 @@ type checkObserver struct {
 	failed      int   // provider calls that returned an error (cancellation excluded)
 	firstErr    error // the first such error, for the exit message
 	skipped     int
+	hitRules    map[string]int // cache hits, by rule ID
 	unavailable error
 	cancel      context.CancelFunc
 }
@@ -1097,6 +1155,10 @@ func (o *checkObserver) Observe(ev ruleeval.Event) { //nolint:gocritic // signat
 	switch ev.Kind {
 	case ruleeval.EventCacheHit:
 		o.hits++
+		if o.hitRules == nil {
+			o.hitRules = map[string]int{}
+		}
+		o.hitRules[ev.RuleID]++
 	case ruleeval.EventCacheMiss:
 		o.misses++
 	case ruleeval.EventSkipped:
@@ -1173,6 +1235,13 @@ func (o *checkObserver) failures() (calls, failed int, first error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	return o.calls, o.failed, o.firstErr
+}
+
+// cacheHits returns the cache hits by rule ID.
+func (o *checkObserver) cacheHits() map[string]int {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return maps.Clone(o.hitRules)
 }
 
 func (o *checkObserver) counts() (hits, misses, calls, skipped int) {

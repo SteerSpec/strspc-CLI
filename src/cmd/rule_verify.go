@@ -843,10 +843,42 @@ type verdictRecorder struct {
 	// incomplete lists rules whose batch left part of the tree unjudged
 	// (BatchResponse.Errors: a hunk over the input budget, say).
 	incomplete map[string]bool
+	// sent and judged hold, by entity and rule, each rule sent to the
+	// provider and each that came back with a verdict ruleeval knows: what
+	// check needs for SPCFGFAIL-003, where a rule ID is unique within its
+	// Realm only.
+	sent, judged map[ruleKey]bool
 }
 
+// ruleKey names a rule input: its entity and its rule ID.
+type ruleKey struct{ entity, rule string }
+
 func newVerdictRecorder() *verdictRecorder {
-	return &verdictRecorder{verdicts: map[string]*ruleeval.EvalResponse{}, incomplete: map[string]bool{}}
+	return &verdictRecorder{
+		verdicts: map[string]*ruleeval.EvalResponse{}, incomplete: map[string]bool{},
+		sent: map[ruleKey]bool{}, judged: map[ruleKey]bool{},
+	}
+}
+
+// record notes that the rule of entity was sent to the provider, and judged
+// when resp holds a verdict ruleeval knows.
+func (v *verdictRecorder) record(entityID, ruleID string, resp *ruleeval.EvalResponse) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	k := ruleKey{entityID, ruleID}
+	v.sent[k] = true
+	if resp != nil && verdictRank(resp.Verdict) > 0 {
+		v.judged[k] = true
+	}
+}
+
+// wasJudged reports whether the rule of entity was sent and judged, and
+// whether it was sent at all.
+func (v *verdictRecorder) wasJudged(entityID, ruleID string) (judged, sent bool) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	k := ruleKey{entityID, ruleID}
+	return v.judged[k], v.sent[k]
 }
 
 // put records resp for id. The Claude provider already merges the parts of
@@ -946,6 +978,9 @@ func (p *verdictProvider) Evaluate(ctx context.Context, req ruleeval.EvalRequest
 	resp, err := p.inner.Evaluate(ctx, req)
 	if err == nil {
 		p.rec.put(req.Rule.ID, resp)
+		p.rec.record(req.EntityID, req.Rule.ID, resp)
+	} else {
+		p.rec.record(req.EntityID, req.Rule.ID, nil)
 	}
 	return resp, err
 }
@@ -1008,6 +1043,13 @@ type verdictBatchProvider struct {
 
 func (p *verdictBatchProvider) EvaluateBatch(ctx context.Context, req ruleeval.BatchRequest) (*ruleeval.BatchResponse, error) { //nolint:gocritic // ruleeval.BatchProvider signature
 	resp, err := p.batch.EvaluateBatch(ctx, req)
+	for i := range req.Inputs {
+		var v *ruleeval.EvalResponse
+		if err == nil && resp != nil {
+			v = resp.Verdicts[req.Inputs[i].Rule.ID]
+		}
+		p.rec.record(req.EntityID, req.Inputs[i].Rule.ID, v)
+	}
 	if resp != nil {
 		for id, v := range resp.Verdicts {
 			p.rec.put(id, v)

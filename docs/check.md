@@ -55,7 +55,9 @@ The flow follows
 4. Get one verdict per rule, then re-read the diff for each violated rule to confirm it or withdraw it.
 5. Report the results. A provider failure for a rule, or a response with no verdict for it, is
    `RE002`: a warning, except for a rule in a `fail_on` state, which counts as violated and fails the
-   check (SPCFGFAIL-003).
+   check (SPCFGFAIL-003). That holds for every rule in a state of both `fail_on` and `evaluate_on`
+   that was sent and got no verdict, a partly answered batch included, whatever `RE002` says: the
+   check reads which rules the provider judged, and raises the `RE002` of the rule and of its entity.
 
 Only Claude is implemented. With provider `claude` and no key the check exits 3 rather than falling
 back, so pass `--static-only` for structural checks. Cached verdicts expire after `cache.ttl`, and
