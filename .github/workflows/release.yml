@@ -151,8 +151,12 @@ jobs:
           TAP: SteerSpec/homebrew-tap
           TAP_PATH: Casks/strspc.rb
         run: |
-          latest="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
-          if ! gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.assets[].name' | grep -qx strspc.rb; then
+          set -euo pipefail
+          # One read of the latest release: an API error fails the step, it
+          # is never taken for a release without the cask.
+          release="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest")"
+          latest="$(jq -r .tag_name <<<"$release")"
+          if [ "$(jq '[.assets[].name] | index("strspc.rb") != null' <<<"$release")" != "true" ]; then
             echo "::notice::The latest release, $latest, has no strspc.rb asset: the cask is left as it is."
             exit 0
           fi
@@ -161,12 +165,16 @@ jobs:
           export GH_TOKEN="$TAP_TOKEN"
           # One read gives the content and the sha it is at: the PUT names that
           # sha, so a change made in between fails it (409) instead of being
-          # overwritten.
+          # overwritten. Only a 404 means the tap has no cask yet; any other
+          # error fails the step.
           sha=""
           current=""
-          if resp="$(gh api "repos/$TAP/contents/$TAP_PATH" 2>/dev/null)"; then
+          if resp="$(gh api "repos/$TAP/contents/$TAP_PATH" 2>"$dir/err")"; then
             sha="$(jq -r .sha <<<"$resp")"
             current="$(jq -r .content <<<"$resp" | base64 -d)"
+          elif ! grep -q "HTTP 404" "$dir/err"; then
+            cat "$dir/err" >&2
+            exit 1
           fi
           if [ "$current" = "$(cat "$dir/strspc.rb")" ]; then
             echo "The cask is already that of $latest."
