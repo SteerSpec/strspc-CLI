@@ -206,8 +206,10 @@ address is refused; `realm rewrite-added-by` migrates files that still hold them
 reports any left (`RL032`, an error). `strspc diff` fails on a new rule or note by someone the Realm
 doesn't list (`RD023`, an error). The list it checks against is the base's, so a change that adds
 its own author to `contributors`, or removes the list, doesn't let its new entries through: add a
-contributor in a change of its own first. A new Realm has no base list, so its first change isn't
-checked.
+contributor in a change of its own first. Only a new Realm with no base contributor list in its
+ancestry is unchecked, for its new files: a new sub-realm takes its parent's base list, a Realm moved
+to another directory keeps its own (by its ID), and a change that moves rules the base holds into a
+Realm no base list covers is refused.
 
 `realm contributor` edits the list, so realm.json is never edited by hand. A sub-realm's list is its
 parent's, so it is edited there:

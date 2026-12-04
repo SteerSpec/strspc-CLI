@@ -291,6 +291,9 @@ type baseTree struct {
 	// parent manifest above the root finds none.
 	root string
 	tmp  string
+	// ids holds, by realm ID, the slash path of the directory of each Realm
+	// the base holds.
+	ids map[string]string
 }
 
 func (t *baseTree) close() { _ = os.RemoveAll(t.tmp) }
@@ -311,8 +314,133 @@ func (t *baseTree) contributorsOf(full string) ([]entity.Contributor, error) {
 	return list, nil
 }
 
+// errRealmBoundaryMove refuses a change that brings files the base held
+// into a Realm the base doesn't know: no base list covers them, so their new
+// notes couldn't be checked (RD023).
+var errRealmBoundaryMove = errors.New("moves rules the base holds into a Realm the base doesn't have, so no contributor list from the base covers them: add the Realm in a change of its own, then move the rules")
+
+// contributorsFor returns the contributors RD023 checks the entity file full
+// (a slash path from the repository root, at headPath in the work tree)
+// against, all from the base (CTRB-005). When the change keeps the file's
+// Realm, it is that Realm's base list. When it adds, removes or moves a
+// realm.json above the file, the file has a Realm on each side, and both
+// lists apply, as in strspc-manager's CompareDir: the base list of the Realm
+// holding it at the base, and the base list of the Realm with the head's ID,
+// or of its parent for a new sub-realm. A head Realm the base doesn't know
+// gives no list; if the base gives none either, the file is unchecked only
+// when it is new (existing reports whether the base holds it or its entity,
+// so a move is no new file), and refused otherwise.
+func (t *baseTree) contributorsFor(full, headPath, repoDir string, existing func() (bool, error)) ([]entity.Contributor, error) {
+	baseList, err := t.contributorsOf(full)
+	if err != nil {
+		return nil, err
+	}
+	baseDir, err := realmDirOf(t.path(full), t.root)
+	if err != nil {
+		return nil, fmt.Errorf("the Realm of %s at the base: %w", full, err)
+	}
+	headDir, err := realmDirOf(headPath, repoDir)
+	if err != nil {
+		return nil, fmt.Errorf("the Realm of %s: %w", full, err)
+	}
+	var baseRel, headRel, baseID, headID string
+	if baseDir != "" {
+		baseRel = relSlash(t.root, baseDir)
+		for id, d := range t.ids {
+			if d == baseRel {
+				baseID = id
+			}
+		}
+	}
+	if headDir != "" {
+		headRel = relSlash(resolvedPath(repoDir), headDir)
+		meta, err := realmManifestOf(headPath, repoDir)
+		if err != nil {
+			return nil, fmt.Errorf("the Realm of %s: %w", full, err)
+		}
+		headID = meta.ID
+	}
+	if baseRel == headRel && baseID == headID {
+		return baseList, nil
+	}
+	headList, known, err := t.realmList(headID)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case known:
+		return bothContributorLists(baseList, headList), nil
+	case len(baseList) > 0:
+		return baseList, nil
+	}
+	old, err := existing()
+	if err != nil {
+		return nil, err
+	}
+	if old {
+		return nil, fmt.Errorf("%s %w", full, errRealmBoundaryMove)
+	}
+	return nil, nil // a new file of a new Realm, as in strspc-manager
+}
+
+// realmList returns the base list of the Realm id, or of its parent when the
+// base holds that and not id (a new sub-realm, CTRB-006), and whether the
+// base holds either.
+func (t *baseTree) realmList(id string) ([]entity.Contributor, bool, error) {
+	if id == "" {
+		return nil, false, nil
+	}
+	dir, ok := t.ids[id]
+	if !ok {
+		k := strings.LastIndex(id, ".")
+		if k <= 0 {
+			return nil, false, nil
+		}
+		if dir, ok = t.ids[id[:k]]; !ok {
+			return nil, false, nil
+		}
+	}
+	list, err := t.contributorsOf(path.Join(dir, "realm.json"))
+	if err != nil {
+		return nil, false, err
+	}
+	return list, true, nil
+}
+
+// bothContributorLists returns the contributors in both a and b, an empty
+// list meaning no check; when neither is empty and they share no one, a list
+// no added_by matches, as strspc-manager's bothLists.
+func bothContributorLists(a, b []entity.Contributor) []entity.Contributor {
+	switch {
+	case len(a) == 0:
+		return b
+	case len(b) == 0:
+		return a
+	}
+	var out []entity.Contributor
+	for _, x := range a {
+		if entity.FindContributor(b, x.ID) != nil {
+			out = append(out, x)
+		}
+	}
+	if len(out) == 0 {
+		out = []entity.Contributor{{ID: "none:"}}
+	}
+	return out
+}
+
+// relSlash returns p relative to root as a slash path, "." for root.
+func relSlash(root, p string) string {
+	rel, err := filepath.Rel(root, p)
+	if err != nil {
+		return p
+	}
+	return filepath.ToSlash(rel)
+}
+
 // writeBaseTree writes base, the entries ls-tree listed at ref under relDir,
-// and the realm.json at ref of relDir and of every directory above it. Only
+// and every realm.json at ref, wherever it is; one that isn't a regular file
+// fails, as diff can't tell which Realm its files belong to. Only
 // regular files are written, so no link of the base is followed or recreated,
 // and all through an os.Root, so nothing is written outside the tree.
 func writeBaseTree(base map[string]baseEntry, ref, relDir, repoDir string) (*baseTree, error) {
@@ -320,7 +448,7 @@ func writeBaseTree(base map[string]baseEntry, ref, relDir, repoDir string) (*bas
 	if err != nil {
 		return nil, fmt.Errorf("creating the base tree: %w", err)
 	}
-	t := &baseTree{tmp: tmp}
+	t := &baseTree{tmp: tmp, ids: map[string]string{}}
 	if resolved, err := filepath.EvalSymlinks(tmp); err == nil {
 		tmp = resolved
 	}
@@ -336,24 +464,23 @@ func writeBaseTree(base map[string]baseEntry, ref, relDir, repoDir string) (*bas
 	}
 	defer func() { _ = root.Close() }()
 
+	// Every realm.json the base holds, in the compared path or not: those
+	// above it give a sub-realm its parent's list (CTRB-006), and any of them
+	// can be the Realm a file is moved into (contributorsFor).
 	entries := maps.Clone(base)
-	for dir := relDir; ; dir = path.Dir(dir) {
-		manifest := path.Join(dir, "realm.json")
-		if _, ok := entries[manifest]; !ok {
-			out, err := gitOutput(repoDir, "--literal-pathspecs", "ls-tree", "-z", ref, "--", manifest)
-			if err != nil {
-				t.close()
-				return nil, fmt.Errorf("listing %s at %s: %w", manifest, ref, err)
-			}
-			found, err := parseLsTree(ref, out)
-			if err != nil {
-				t.close()
-				return nil, fmt.Errorf("listing %s at %s: %w", manifest, ref, err)
-			}
-			maps.Copy(entries, found)
-		}
-		if dir == "." || dir == "/" {
-			break
+	out, err := gitOutput(repoDir, "ls-tree", "-r", "-z", ref)
+	if err != nil {
+		t.close()
+		return nil, fmt.Errorf("listing the manifests at %s: %w", ref, err)
+	}
+	all, err := parseLsTree(ref, out)
+	if err != nil {
+		t.close()
+		return nil, fmt.Errorf("listing the manifests at %s: %w", ref, err)
+	}
+	for p, e := range all {
+		if path.Base(p) == "realm.json" {
+			entries[p] = e
 		}
 	}
 
@@ -363,14 +490,25 @@ func writeBaseTree(base map[string]baseEntry, ref, relDir, repoDir string) (*bas
 			t.close()
 			return nil, fmt.Errorf("%s at the base %w", full, errDiffSubmodule)
 		}
-		// Regular files only: no link is recreated or followed.
+		// Regular files only: no link is recreated or followed. A manifest
+		// that isn't one fails: skipped, its Realm would look gone, and its
+		// files unchecked (RD023).
 		if e.kind != "blob" || (e.mode != "100644" && e.mode != "100755") {
+			if path.Base(full) == "realm.json" {
+				t.close()
+				return nil, fmt.Errorf("%s at the base %w", full, errDiffLink)
+			}
 			continue
 		}
 		data, err := readBlob(e.sha, repoDir)
 		if err != nil {
 			t.close()
 			return nil, fmt.Errorf("reading %s at the base: %w", full, err)
+		}
+		if path.Base(full) == "realm.json" {
+			if rf, err := entity.ParseRealm(data); err == nil && rf.Realm.ID != "" {
+				t.ids[rf.Realm.ID] = path.Dir(full)
+			}
 		}
 		name := filepath.FromSlash(full)
 		if err := root.MkdirAll(filepath.Dir(name), 0o700); err != nil {
@@ -397,7 +535,7 @@ func compareBaseRealms(t *baseTree, relDir, headDir string, strict bool) (*resul
 	}
 	contributors, err := t.contributorsOf(path.Join(relDir, "realm.json"))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("contributors of %s: %w", headDir, err)
 	}
 	return rulediff.CompareRealms(baseDir, headDir, diffOpts(strict, contributors)...), nil
 }
