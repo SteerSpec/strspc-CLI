@@ -255,7 +255,7 @@ func (b *droppingBatchProvider) EvaluateBatch(ctx context.Context, req ruleeval.
 		}
 		v, err := b.Evaluate(ctx, ruleeval.EvalRequest{Rule: rule, Diff: req.Diff})
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("evaluate %s: %w", rule.ID, err)
 		}
 		out.Verdicts[rule.ID] = v
 	}
@@ -331,7 +331,7 @@ func (b *partAnsweredBatchProvider) EvaluateBatch(ctx context.Context, req rulee
 		rule := req.Inputs[i].Rule
 		v, err := b.Evaluate(ctx, ruleeval.EvalRequest{Rule: rule, Diff: req.Diff})
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("evaluate %s: %w", rule.ID, err)
 		}
 		out.Verdicts[rule.ID] = v
 		if b.missing[rule.ID] {
