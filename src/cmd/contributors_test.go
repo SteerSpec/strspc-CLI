@@ -637,7 +637,10 @@ func TestGitUserEmailUnset(t *testing.T) {
 
 // strspc diff reports the RD023s strspc-manager's CompareDir reports for the
 // same two trees, given the base's list: the CLI reads each file's list from
-// the base as CompareDir does (CTRB-005).
+// the base as CompareDir does (CTRB-005). The cases in stricter are where it
+// deliberately does more, all for rules the base holds that move: CompareDir
+// matches files by path, so a moved file is new, and the Realm it lands in
+// alone decides its list.
 func TestDiffContributorsMatchCompareDir(t *testing.T) {
 	widened := append(slices.Clone(testContributors), entity.Contributor{ID: "github:carol"})
 	type fixture struct {
@@ -688,6 +691,16 @@ func TestDiffContributorsMatchCompareDir(t *testing.T) {
 			},
 			".",
 		},
+		"two new levels of sub-realms": {
+			map[string][]byte{"rules/realm.json": manifestJSON(t, "dev.test", testContributors)},
+			map[string][]byte{
+				"rules/realm.json":           manifestJSON(t, "dev.test", testContributors, "auth"),
+				"rules/auth/realm.json":      manifestJSON(t, "dev.test.auth", nil, "deep"),
+				"rules/auth/deep/realm.json": manifestJSON(t, "dev.test.auth.deep", nil),
+				"rules/auth/deep/DEP.json":   diffEntity("DEP", "0.1.0", "github:carol"),
+			},
+			"rules",
+		},
 		"a Realm moved to another directory": {
 			map[string][]byte{"rules/realm.json": manifestJSON(t, "dev.test", testContributors), "rules/ENT.json": diffEntity("ENT", "0.1.0", "github:alice")},
 			map[string][]byte{
@@ -699,6 +712,59 @@ func TestDiffContributorsMatchCompareDir(t *testing.T) {
 			".",
 		},
 	}
+	type departure struct {
+		fixture
+		refuse bool // the CLI refuses the change (errRealmBoundaryMove)
+		extra  int  // the RD023s the CLI reports beyond CompareDir's
+	}
+	lax := append(slices.Clone(testContributors), entity.Contributor{ID: "github:carol"})
+	held := map[string][]byte{
+		"rules/realm.json": manifestJSON(t, "dev.test", testContributors),
+		"rules/ENT.json":   diffEntity("ENT", "0.1.0", "github:alice"),
+		"lax/realm.json":   manifestJSON(t, "dev.lax", lax),
+		"empty/realm.json": manifestJSON(t, "dev.empty", nil),
+	}
+	stricter := map[string]departure{
+		// The list of the Realm the rules come from still applies.
+		"rules moved into a Realm with a wider list": {fixture: fixture{
+			held,
+			map[string][]byte{"rules/ENT.json": nil, "lax/ENT.json": diffEntity("ENT", "0.2.0", "github:alice", "github:carol")},
+			".",
+		}, extra: 1},
+		// No list, no move in: the rules would leave every check.
+		"rules moved into a Realm with no list": {fixture: fixture{
+			held,
+			map[string][]byte{"rules/ENT.json": nil, "empty/ENT.json": diffEntity("ENT", "0.2.0", "github:alice", "github:carol")},
+			".",
+		}, refuse: true},
+		// strspc-manager climbs one level of new sub-realms by ID to a base
+		// Realm's list; the CLI climbs the whole ID ancestry. (Under the
+		// parent's directory, the base Realm holding the path gives the list
+		// in both.)
+		"two new levels of sub-realms, in a directory of their own": {fixture: fixture{
+			map[string][]byte{"rules/realm.json": manifestJSON(t, "dev.test", testContributors)},
+			map[string][]byte{
+				"auth/realm.json":      manifestJSON(t, "dev.test.auth", nil, "deep"),
+				"auth/deep/realm.json": manifestJSON(t, "dev.test.auth.deep", nil),
+				"auth/deep/DEP.json":   diffEntity("DEP", "0.1.0", "github:carol"),
+			},
+			".",
+		}, extra: 1},
+		"rules moved into a new Realm": {fixture: fixture{
+			held,
+			map[string][]byte{
+				"rules/ENT.json":   nil,
+				"other/realm.json": manifestJSON(t, "dev.other", lax),
+				"other/ENT.json":   diffEntity("ENT", "0.2.0", "github:alice", "github:carol"),
+			},
+			".",
+		}, refuse: true},
+	}
+	all := map[string]departure{}
+	for name, tc := range cases {
+		all[name] = departure{fixture: tc}
+	}
+	maps.Copy(all, stricter)
 	write := func(t *testing.T, files map[string][]byte) string {
 		t.Helper()
 		dir := t.TempDir()
@@ -716,7 +782,7 @@ func TestDiffContributorsMatchCompareDir(t *testing.T) {
 		}
 		return dir
 	}
-	for name, tc := range cases {
+	for name, tc := range all {
 		t.Run(name, func(t *testing.T) {
 			head := maps.Clone(tc.base)
 			maps.Copy(head, tc.head)
@@ -735,9 +801,13 @@ func TestDiffContributorsMatchCompareDir(t *testing.T) {
 
 			repo := gitRepoWith(t, tc.base, tc.head)
 			out, diffErr := testutil.ExecuteCommand(NewRootCmd(), "diff", filepath.Join(repo, filepath.FromSlash(tc.at)))
-			if want == 0 && strings.Count(out, "RD023") == 0 && tc.at == "." {
-				t.Log("(manager reports none here)")
+			if tc.refuse {
+				if !errors.Is(diffErr, errRealmBoundaryMove) {
+					t.Errorf("CompareDir reports %d RD023; strspc diff should refuse: %v\n%s", want, diffErr, out)
+				}
+				return
 			}
+			want += tc.extra
 			switch {
 			case want > 0 && diffErr == nil:
 				t.Errorf("CompareDir reports %d RD023, strspc diff passed:\n%s", want, out)
@@ -807,6 +877,55 @@ func TestDiffRefusesLinkedBaseManifest(t *testing.T) {
 	for _, target := range []string{filepath.Join(repo, "rules", "sub"), filepath.Join(repo, "rules", "sub", "ENT.json")} {
 		if _, err := testutil.ExecuteCommand(NewRootCmd(), "diff", target); !errors.Is(err, errDiffLink) {
 			t.Errorf("diff %s: err = %v, want errDiffLink", target, err)
+		}
+	}
+}
+
+// A moved rule's list is never the head's choice alone: it takes the list of
+// the Realm that held it at the base too, wherever in the repository that
+// was, and a Realm with no list can't take it in.
+func TestDiffMovedRulesKeepTheirOriginList(t *testing.T) {
+	lax := append(slices.Clone(testContributors), entity.Contributor{ID: "github:mallory"})
+	base := map[string][]byte{
+		"rules/realm.json": manifestJSON(t, "dev.test", testContributors),
+		"rules/ENT.json":   diffEntity("ENT", "0.1.0", "github:alice"),
+		"lax/realm.json":   manifestJSON(t, "dev.lax", lax),
+		"empty/realm.json": manifestJSON(t, "dev.empty", nil),
+	}
+
+	// Into a Realm whose list is wider: the origin's list still applies.
+	repo := gitRepoWith(t, base, map[string][]byte{
+		"rules/ENT.json": nil,
+		"lax/ENT.json":   diffEntity("ENT", "0.2.0", "github:alice", "github:mallory"),
+	})
+	for _, target := range []string{repo, filepath.Join(repo, "lax"), filepath.Join(repo, "lax", "ENT.json")} {
+		out, err := testutil.ExecuteCommand(NewRootCmd(), "diff", target)
+		if err == nil || !strings.Contains(out, "RD023") {
+			t.Errorf("diff %s: moved into a wider list: err %v\n%s", target, err, out)
+		}
+	}
+
+	// Into a Realm with no list: refused, not unchecked.
+	repo = gitRepoWith(t, base, map[string][]byte{
+		"rules/ENT.json": nil,
+		"empty/ENT.json": diffEntity("ENT", "0.2.0", "github:alice", "github:mallory"),
+	})
+	for _, target := range []string{repo, filepath.Join(repo, "empty"), filepath.Join(repo, "empty", "ENT.json")} {
+		if _, err := testutil.ExecuteCommand(NewRootCmd(), "diff", target); !errors.Is(err, errRealmBoundaryMove) {
+			t.Errorf("diff %s: moved into a Realm with no list: err = %v, want errRealmBoundaryMove", target, err)
+		}
+	}
+
+	// Into a new Realm, diffing only its directory: the move is seen from
+	// outside the compared directory.
+	repo = gitRepoWith(t, base, map[string][]byte{
+		"rules/ENT.json":   nil,
+		"specs/realm.json": manifestJSON(t, "dev.specs", lax),
+		"specs/ENT.json":   diffEntity("ENT", "0.2.0", "github:alice", "github:mallory"),
+	})
+	for _, target := range []string{filepath.Join(repo, "specs"), filepath.Join(repo, "specs", "ENT.json")} {
+		if _, err := testutil.ExecuteCommand(NewRootCmd(), "diff", target); !errors.Is(err, errRealmBoundaryMove) {
+			t.Errorf("diff %s: moved from outside the compared directory: err = %v, want errRealmBoundaryMove", target, err)
 		}
 	}
 }

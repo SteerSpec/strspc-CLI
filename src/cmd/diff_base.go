@@ -294,6 +294,12 @@ type baseTree struct {
 	// ids holds, by realm ID, the slash path of the directory of each Realm
 	// the base holds.
 	ids map[string]string
+	// entries are the files the base holds in the whole repository, by
+	// slash path, and entityIDs, read from them when first needed, the files
+	// holding each entity ID.
+	entries   map[string]baseEntry
+	entityIDs map[string][]string
+	repoDir   string
 }
 
 func (t *baseTree) close() { _ = os.RemoveAll(t.tmp) }
@@ -314,44 +320,43 @@ func (t *baseTree) contributorsOf(full string) ([]entity.Contributor, error) {
 	return list, nil
 }
 
-// errRealmBoundaryMove refuses a change that brings files the base held
-// into a Realm the base doesn't know: no base list covers them, so their new
-// notes couldn't be checked (RD023).
-var errRealmBoundaryMove = errors.New("moves rules the base holds into a Realm the base doesn't have, so no contributor list from the base covers them: add the Realm in a change of its own, then move the rules")
+// errRealmBoundaryMove refuses a change that moves rules the base holds into
+// a Realm whose list the base doesn't give: one the base doesn't know, or one
+// with no contributors. Their new entries couldn't be checked against the
+// list of the Realm they come from (RD023).
+var errRealmBoundaryMove = errors.New("moves rules the base holds into a Realm with no contributor list at the base: add the Realm, with its contributors, in a change of its own, then move the rules")
 
 // contributorsFor returns the contributors RD023 checks the entity file full
-// (a slash path from the repository root, at headPath in the work tree)
-// against, all from the base (CTRB-005). When the change keeps the file's
-// Realm, it is that Realm's base list. When it adds, removes or moves a
-// realm.json above the file, the file has a Realm on each side, and both
-// lists apply, as in strspc-manager's CompareDir: the base list of the Realm
-// holding it at the base, and the base list of the Realm with the head's ID,
-// or of its parent for a new sub-realm. A head Realm the base doesn't know
-// gives no list; if the base gives none either, the file is unchecked only
-// when it is new (existing reports whether the base holds it or its entity,
-// so a move is no new file), and refused otherwise.
-func (t *baseTree) contributorsFor(full, headPath, repoDir string, existing func() (bool, error)) ([]entity.Contributor, error) {
+// (a slash path from the repository root, at headPath in the work tree,
+// headData its content) against, all from the base (CTRB-005).
+//
+//   - A file the base holds at the same path, in the same Realm, takes that
+//     Realm's base list.
+//   - A new file, its entity unknown to the base anywhere in the repository,
+//     takes the base lists of the Realm holding its path at the base and of
+//     the Realm with the head's ID (or its parent, for a new sub-realm), as in
+//     strspc-manager's CompareDir. With neither, it is unchecked, as there.
+//   - Otherwise the file's entity comes from the base: from another path, from
+//     another Realm, or both. Its list is never the head's choice alone: it is
+//     the base list of the Realm that held the entity, with that of the Realm
+//     holding its path at the base, and, when the entity leaves its Realm, the
+//     head Realm's base list. A head Realm that is new to the base, or has no
+//     list there, can't take in rules from another Realm
+//     (errRealmBoundaryMove).
+func (t *baseTree) contributorsFor(full, headPath, repoDir string, headData []byte) ([]entity.Contributor, error) {
 	baseList, err := t.contributorsOf(full)
 	if err != nil {
 		return nil, err
 	}
-	baseDir, err := realmDirOf(t.path(full), t.root)
+	baseRel, baseID, err := t.realmOf(full)
 	if err != nil {
-		return nil, fmt.Errorf("the Realm of %s at the base: %w", full, err)
+		return nil, err
 	}
 	headDir, err := realmDirOf(headPath, repoDir)
 	if err != nil {
 		return nil, fmt.Errorf("the Realm of %s: %w", full, err)
 	}
-	var baseRel, headRel, baseID, headID string
-	if baseDir != "" {
-		baseRel = relSlash(t.root, baseDir)
-		for id, d := range t.ids {
-			if d == baseRel {
-				baseID = id
-			}
-		}
-	}
+	var headRel, headID string
 	if headDir != "" {
 		headRel = relSlash(resolvedPath(repoDir), headDir)
 		meta, err := realmManifestOf(headPath, repoDir)
@@ -360,27 +365,107 @@ func (t *baseTree) contributorsFor(full, headPath, repoDir string, existing func
 		}
 		headID = meta.ID
 	}
-	if baseRel == headRel && baseID == headID {
+	origins, err := t.originsOf(full, headData)
+	if err != nil {
+		return nil, err
+	}
+	sameRealm := baseRel == headRel && baseID == headID
+	if sameRealm && (len(origins) == 0 || origins[0] == full) {
 		return baseList, nil
 	}
 	headList, known, err := t.realmList(headID)
 	if err != nil {
 		return nil, err
 	}
-	switch {
-	case known:
-		return bothContributorLists(baseList, headList), nil
-	case len(baseList) > 0:
+	if len(origins) == 0 {
+		// A new file: as in strspc-manager.
+		if known {
+			return bothContributorLists(baseList, headList), nil
+		}
 		return baseList, nil
 	}
-	old, err := existing()
+	lists := [][]entity.Contributor{baseList}
+	crosses := false
+	for _, o := range origins {
+		l, err := t.contributorsOf(o)
+		if err != nil {
+			return nil, err
+		}
+		_, id, err := t.realmOf(o)
+		if err != nil {
+			return nil, err
+		}
+		lists = append(lists, l)
+		crosses = crosses || id != headID
+	}
+	if crosses {
+		if !known || len(headList) == 0 {
+			return nil, fmt.Errorf("%s %w", full, errRealmBoundaryMove)
+		}
+		lists = append(lists, headList)
+	}
+	return strictestLists(lists...), nil
+}
+
+// realmOf returns the slash path of the directory and the ID of the Realm
+// that holds full at the base, both "" when none does.
+func (t *baseTree) realmOf(full string) (dir, id string, err error) {
+	d, err := realmDirOf(t.path(full), t.root)
 	if err != nil {
-		return nil, err
+		return "", "", fmt.Errorf("the Realm of %s at the base: %w", full, err)
 	}
-	if old {
-		return nil, fmt.Errorf("%s %w", full, errRealmBoundaryMove)
+	if d == "" {
+		return "", "", nil
 	}
-	return nil, nil // a new file of a new Realm, as in strspc-manager
+	dir = relSlash(t.root, d)
+	for rid, rd := range t.ids {
+		if rd == dir {
+			id = rid
+		}
+	}
+	return dir, id, nil
+}
+
+// originsOf returns the slash paths of the base files that held the entity
+// of headData, none when the base holds it nowhere: the file at full itself
+// when the base has it there, else every file, anywhere in the repository,
+// whose entity has the same ID.
+func (t *baseTree) originsOf(full string, headData []byte) ([]string, error) {
+	if t.entries[full].kind == "blob" {
+		return []string{full}, nil
+	}
+	ef, err := entity.Parse(headData)
+	if err != nil || ef.Entity.ID == "" {
+		return nil, nil //nolint:nilerr // no entity to have come from anywhere; Compare reports the file
+	}
+	if t.entityIDs == nil {
+		ids := map[string][]string{}
+		for _, p := range slices.Sorted(maps.Keys(t.entries)) {
+			e := t.entries[p]
+			if e.kind != "blob" || underSchemaDir(p) || !isEntityFileName(path.Base(p)) {
+				continue
+			}
+			data, err := readBlob(e.sha, t.repoDir)
+			if err != nil {
+				return nil, fmt.Errorf("reading %s at the base: %w", p, err)
+			}
+			if bf, err := entity.Parse(data); err == nil && bf.Entity.ID != "" {
+				ids[bf.Entity.ID] = append(ids[bf.Entity.ID], p)
+			}
+		}
+		t.entityIDs = ids
+	}
+	return t.entityIDs[ef.Entity.ID], nil
+}
+
+// strictestLists returns the contributors in every non-empty list: the
+// lists RD023 applies together, none widening another.
+func strictestLists(lists ...[]entity.Contributor) []entity.Contributor {
+	var out []entity.Contributor
+	for _, l := range lists {
+		out = bothContributorLists(out, l)
+	}
+	return out
 }
 
 // realmList returns the base list of the Realm id, or of its parent when the
@@ -390,15 +475,17 @@ func (t *baseTree) realmList(id string) ([]entity.Contributor, bool, error) {
 	if id == "" {
 		return nil, false, nil
 	}
+	// Climb the whole ID ancestry to the nearest Realm the base holds:
+	// strspc-manager climbs one level, so a sub-realm two levels below the
+	// base's would have no list there.
 	dir, ok := t.ids[id]
-	if !ok {
+	for !ok {
 		k := strings.LastIndex(id, ".")
 		if k <= 0 {
 			return nil, false, nil
 		}
-		if dir, ok = t.ids[id[:k]]; !ok {
-			return nil, false, nil
-		}
+		id = id[:k]
+		dir, ok = t.ids[id]
 	}
 	list, err := t.contributorsOf(path.Join(dir, "realm.json"))
 	if err != nil {
@@ -448,7 +535,7 @@ func writeBaseTree(base map[string]baseEntry, ref, relDir, repoDir string) (*bas
 	if err != nil {
 		return nil, fmt.Errorf("creating the base tree: %w", err)
 	}
-	t := &baseTree{tmp: tmp, ids: map[string]string{}}
+	t := &baseTree{tmp: tmp, ids: map[string]string{}, repoDir: repoDir}
 	if resolved, err := filepath.EvalSymlinks(tmp); err == nil {
 		tmp = resolved
 	}
@@ -483,6 +570,7 @@ func writeBaseTree(base map[string]baseEntry, ref, relDir, repoDir string) (*bas
 			entries[p] = e
 		}
 	}
+	t.entries = all
 
 	for _, full := range slices.Sorted(maps.Keys(entries)) {
 		e := entries[full]

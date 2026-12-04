@@ -207,9 +207,15 @@ reports any left (`RL032`, an error). `strspc diff` fails on a new rule or note 
 doesn't list (`RD023`, an error). The list it checks against is the base's, so a change that adds
 its own author to `contributors`, or removes the list, doesn't let its new entries through: add a
 contributor in a change of its own first. Only a new Realm with no base contributor list in its
-ancestry is unchecked, for its new files: a new sub-realm takes its parent's base list, a Realm moved
-to another directory keeps its own (by its ID), and a change that moves rules the base holds into a
-Realm no base list covers is refused.
+ancestry is unchecked, for its new files: a new sub-realm, however deep, takes the base list of its
+nearest ancestor the base holds, and a Realm moved to another directory keeps its own (by its ID).
+
+Rules the base holds keep the list of the Realm they come from, wherever in the repository that is,
+even when only part of it is diffed. Moved into another Realm, they are checked against both
+Realms' base lists, and a move into a Realm that is new or has no list at the base is refused: add
+the Realm, with its contributors, in a change of its own first. Here `strspc diff` is stricter than
+strspc-manager's `CompareDir`, which matches files by path, so a moved file is new to it and only
+the Realm it lands in counts; it also climbs a single level of new sub-realms.
 
 `realm contributor` edits the list, so realm.json is never edited by hand. A sub-realm's list is its
 parent's, so it is edited there:

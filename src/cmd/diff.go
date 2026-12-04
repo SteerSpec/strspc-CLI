@@ -145,12 +145,9 @@ func diffFile(headPath, baseRef, repoDir string, strict bool) (*result.Result, e
 		return nil, fmt.Errorf("diff %s: %w", headPath, err)
 	}
 	defer tree.close()
-	// One file alone can't show where its entity came from: in a Realm the
-	// base doesn't know, it counts as moved unless the base holds nothing at
-	// its path and it is diffed with the directory that holds the rest.
-	contributors, err := tree.contributorsFor(rel, headPath, repoDir, func() (bool, error) { return true, nil })
+	contributors, err := tree.contributorsFor(rel, headPath, repoDir, headData)
 	if err != nil {
-		return nil, fmt.Errorf("diff %s: %w (diff the directory holding the Realms to compare where its rules came from)", headPath, err)
+		return nil, fmt.Errorf("diff %s: %w", headPath, err)
 	}
 	opts := diffOpts(strict, contributors)
 
@@ -214,30 +211,8 @@ func diffDir(headDir, baseRef, repoDir string, strict bool) (*result.Result, err
 	// The contributors of each file's Realm at the base, by directory: a walk
 	// from a parent Realm reaches its sub-realms, and one from above reaches
 	// several Realms.
-	// The base's entity IDs, read once if a file lands in a Realm the base
-	// doesn't know: one whose entity the base held was moved there.
-	var baseIDs map[string]bool
-	heldByBase := func(full string, headData []byte) (bool, error) {
-		if _, ok := baseFiles[full]; ok {
-			return true, nil
-		}
-		if baseIDs == nil {
-			baseIDs = map[string]bool{}
-			for _, e := range baseFiles {
-				data, err := readBlob(e.sha, repoDir)
-				if err != nil {
-					return false, fmt.Errorf("reading the base: %w", err)
-				}
-				if ef, err := entity.Parse(data); err == nil {
-					baseIDs[ef.Entity.ID] = true
-				}
-			}
-		}
-		ef, err := entity.Parse(headData)
-		return err == nil && baseIDs[ef.Entity.ID], nil
-	}
 	contributorsOf := func(full, headPath string, headData []byte) ([]entity.Contributor, error) {
-		list, err := tree.contributorsFor(full, headPath, repoDir, func() (bool, error) { return heldByBase(full, headData) })
+		list, err := tree.contributorsFor(full, headPath, repoDir, headData)
 		if err != nil {
 			return nil, fmt.Errorf("diff %s: %w", full, err)
 		}
