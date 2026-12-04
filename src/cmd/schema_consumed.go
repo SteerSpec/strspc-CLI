@@ -504,14 +504,16 @@ func (v *schemaValidator) checkManifest(dir string, used, parent *entity.RealmFi
 	return fmt.Errorf("%s %w", filepath.Join(dir, "realm.json"), errNotValidated)
 }
 
-// effectiveDeps is the dependency list realmresolve gives a sub-realm: those
-// of its parent that it doesn't declare itself, then its own.
+// effectiveDeps is the dependency list realmresolve gives a sub-realm: its
+// parent's, then those of its own that the parent doesn't declare. A sub-realm
+// must not repeat its parent's dependency (RLM-027, RM032), so the parent's
+// entry wins (realmresolve's mergeDepLists).
 func effectiveDeps(parent, own []entity.RealmDep) []entity.RealmDep {
-	out := make([]entity.RealmDep, 0, len(parent)+len(own))
-	for _, d := range parent {
-		if !slices.ContainsFunc(own, func(o entity.RealmDep) bool { return o.RealmID == d.RealmID }) {
+	out := append(make([]entity.RealmDep, 0, len(parent)+len(own)), parent...)
+	for _, d := range own {
+		if !slices.ContainsFunc(parent, func(p entity.RealmDep) bool { return p.RealmID == d.RealmID }) {
 			out = append(out, d)
 		}
 	}
-	return append(out, own...)
+	return out
 }

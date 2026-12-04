@@ -73,9 +73,11 @@ func newSchemaValidator(ctx context.Context) *schemaValidator {
 }
 
 // realmSchemaFor returns the schema options and a label for the realm in dir
-// (dir == "" for a file outside any realm), as lint selects them: those of
-// the core release core itself is, or of the core release the realm pins; for
-// a sub-realm that pins none, those of the realm listing it; otherwise the
+// (dir == "" for a file outside any realm), as lint selects them. A sub-realm
+// under a realm that declares dev.steerspec.core takes that realm's: it must
+// not repeat the dependency (RLM-027, RM032). Otherwise those of the core
+// release core itself is, or of the core release the realm pins; for a
+// sub-realm that pins none, those of the realm listing it; otherwise the
 // latest schemas.
 func (v *schemaValidator) realmSchemaFor(dir string) (opts []schema.Option, label string) {
 	return v.realmSchemaAt(dir, 0)
@@ -94,8 +96,16 @@ func (v *schemaValidator) realmSchemaAt(dir string, depth int) (opts []schema.Op
 			v.governing[dir] = rf
 		}
 		if rf != nil {
+			parent, listed := v.listingRealm(dir)
+			listed = listed && depth < maxSubRealmDepth
 			// The options are built from rf: schema.ForRealm would read the file again.
 			switch dep := corePin(rf); {
+			case listed && v.declaresCore(parent, depth+1):
+				// A sub-realm under a realm that declares core takes that
+				// realm's schemas, its own pin or not: it must not repeat
+				// the dependency (RLM-027, RM032), and strspc-manager lints
+				// it with the parent's schemas.
+				opts, label = v.realmSchemaAt(parent, depth+1)
 			case rf.Realm.ID == coreRealmID && schemaVersion.MatchString(rf.Realm.Version):
 				opts = []schema.Option{schema.WithCoreVersion(rf.Realm.Version)}
 				label = coreRealmID + " " + rf.Realm.Version
@@ -107,7 +117,7 @@ func (v *schemaValidator) realmSchemaAt(dir string, depth int) (opts []schema.Op
 					label = coreRealmID + " " + dep.Version
 				}
 			default:
-				if parent, ok := v.listingRealm(dir); ok && depth < maxSubRealmDepth {
+				if listed {
 					opts, label = v.realmSchemaAt(parent, depth+1)
 				}
 			}
@@ -115,6 +125,33 @@ func (v *schemaValidator) realmSchemaAt(dir string, depth int) (opts []schema.Op
 	}
 	v.options[dir], v.labels[dir] = opts, label
 	return opts, label
+}
+
+// forgetSchemas drops the schemas selected for the realm in dir and for every
+// realm below it: a sub-realm can have taken its parent's, from the bytes the
+// parent's manifest had then.
+func (v *schemaValidator) forgetSchemas(dir string) {
+	prefix := dir + string(filepath.Separator)
+	for d := range v.options {
+		if d == dir || strings.HasPrefix(d, prefix) {
+			delete(v.options, d)
+			delete(v.labels, d)
+		}
+	}
+}
+
+// declaresCore reports whether the realm in dir, or a realm listing it as a
+// sub-realm above it, declares dev.steerspec.core or is core itself.
+func (v *schemaValidator) declaresCore(dir string, depth int) bool {
+	rf := v.manifest(dir)
+	if rf == nil {
+		return false
+	}
+	if rf.Realm.ID == coreRealmID || corePin(rf) != nil {
+		return true
+	}
+	parent, listed := v.listingRealm(dir)
+	return listed && depth < maxSubRealmDepth && v.declaresCore(parent, depth+1)
 }
 
 // manifest returns the manifest of the realm in dir: the bytes given to
@@ -314,7 +351,7 @@ func (v *schemaValidator) validateRealmManifest(path string, data []byte) error 
 		rf = nil // validate reports what is wrong, against the latest schema
 	}
 	v.manifests[dir] = rf
-	delete(v.options, dir) // select again, from these bytes
+	v.forgetSchemas(dir) // select again, from these bytes
 	if err := v.validate(path, data, dir, schema.RealmV1Path); err != nil {
 		return fmt.Errorf("validating a manifest: %w", err)
 	}

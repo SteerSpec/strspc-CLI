@@ -46,8 +46,11 @@ func buildRealmValidator(dir string, strict, recursive, core bool, schemaOpts []
 			rulelint.WithStrict(strict),
 		}, extra...)...)
 	}
-	// A sub-realm with its own core pin is checked only against that pin (by
-	// realm-lint here, and by rulelint.LintRealm when recursive), even with core.
+	// A sub-realm that pins core under a parent that doesn't is checked only
+	// against its own pin (by realm-lint here, and by rulelint.LintRealm when
+	// recursive), even with core. Both call this only in that case: under a
+	// parent that declares core, the sub-realm keeps the parent's linter, as
+	// it must not repeat the dependency (RLM-027, RM032).
 	subLinters := func(subDir string) (*schema.Fetcher, *rulelint.Linter) {
 		return linters(schema.ForRealm(subDir))
 	}
