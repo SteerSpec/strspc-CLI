@@ -17,7 +17,10 @@ Releases are automated with
 
 release-please creates each release as a draft and pushes its tag itself (`"draft"` and
 `"force-tag-creation"` in `release-please-config.json`), with the steerspec-sync App's token: a
-tag pushed with `GITHUB_TOKEN` wouldn't start a workflow. The `Release` workflow then:
+tag pushed with `GITHUB_TOKEN` wouldn't start a workflow. release-please pushes the tag before it
+creates the draft, so the `Release` workflow first waits, up to 5 minutes, for the tag's release.
+goreleaser never creates the release: it finds release-please's draft by its name, the tag. The
+workflow then:
 
 1. builds the archives with goreleaser and uploads them, `diagnostics.json` and the checksums to
    that draft, keeping release-please's notes (`release.use_existing_draft` in `.goreleaser.yml`);
@@ -50,6 +53,13 @@ overwriting that change.
 
 Don't delete the tag: the `release-tags-immutable` ruleset refuses it, and release-please counts the
 draft, which carries the tag, as the release.
+
+**A tag without a release**, such as one pushed by hand, fails the wait. Create its draft, named
+after the tag, then re-run the failed run:
+
+```bash
+gh release create "$TAG" --draft --verify-tag --title "$TAG" --notes-from-tag
+```
 
 > [!IMPORTANT]
 > Promote `develop` before merging a release pull request. release-please stops reading at the last

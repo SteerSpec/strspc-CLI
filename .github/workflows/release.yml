@@ -42,14 +42,30 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          # A draft, release-please's, is filled. With no release yet,
-          # goreleaser creates one as a draft. A published one means an
-          # earlier run of this tag got that far: the build is skipped.
-          if draft="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null)"; then
-            echo "published=$([ "$draft" = "false" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
-          else
-            echo "published=false" >> "$GITHUB_OUTPUT"
-          fi
+          # release-please pushes the tag, then creates the draft: this run
+          # can start in between, so wait for the release. goreleaser must
+          # never create it (release-please's create would then fail), so a
+          # tag without a release, after the wait, fails here. A draft,
+          # release-please's, is filled; goreleaser finds it by its name, the
+          # tag. A published one means an earlier run of this tag got that
+          # far: the build is skipped.
+          for _ in $(seq 30); do
+            if rel="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,name 2>/dev/null)"; then
+              if [ "$(jq -r .isDraft <<<"$rel")" = "false" ]; then
+                echo "published=true" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+              if [ "$(jq -r .name <<<"$rel")" != "$TAG" ]; then
+                echo "::error::The draft release of $TAG is named $(jq -r .name <<<"$rel"), not $TAG: goreleaser finds the draft by that name, and would otherwise create a second release. Rename the draft to $TAG and re-run."
+                exit 1
+              fi
+              echo "published=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::$TAG has no release after 5 minutes. release-please creates it as a draft; for a tag pushed without one, create the draft by hand (see docs/releases.md) and re-run."
+          exit 1
       - uses: actions/setup-go@v7
         if: steps.release.outputs.published != 'true'
         with:
