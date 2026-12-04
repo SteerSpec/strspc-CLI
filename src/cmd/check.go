@@ -297,10 +297,14 @@ func (r *checkRun) useConfig(cfg *strspcConfig) error {
 			return err
 		}
 	}
-	// The two lists alone decide SPCFG-013, so it is checked here, before
-	// the provider is built: a static-only run meets it too, and a missing
-	// API key doesn't hide it.
-	return checkFailOnEvaluated(r.failOn, r.evaluateOn)
+	// The two lists alone decide SPCFG-013, and they and the configured
+	// provider SPCFGFAIL-004, so both are checked here, before the provider
+	// is built: a static-only run meets them too, and a missing API key
+	// doesn't hide them.
+	if err := checkFailOnEvaluated(r.failOn, r.evaluateOn); err != nil {
+		return err
+	}
+	return checkFailOnHasEvaluator(r.failOn, cfg.Evaluator.Provider)
 }
 
 // buildProvider decides between static-only and AI evaluation and constructs
@@ -879,7 +883,15 @@ func (r *checkRun) evaluate() error {
 		r.verbosef("cache: disabled")
 	}
 
-	evaluator, err := ruleeval.New(r.provider, evalOpts...)
+	// The recorder tells, by entity and rule, which rules the provider
+	// judged (SPCFGFAIL-003). A static run builds no provider.
+	rec := newVerdictRecorder()
+	rec.dropPartial = true
+	provider := r.provider
+	if provider != nil {
+		provider = wrapRecording(provider, rec)
+	}
+	evaluator, err := ruleeval.New(provider, evalOpts...)
 	if err != nil {
 		return r.fail(exitConfig, fmt.Errorf("initializing evaluator: %w", err))
 	}
@@ -904,6 +916,10 @@ func (r *checkRun) evaluate() error {
 	// leave the check green with no rule evaluated.
 	if calls, failed, first := obs.failures(); calls > 0 && failed == calls {
 		return r.fail(exitUnavailable, fmt.Errorf("provider %q failed every request (%d of %d): %w", r.providerName, failed, calls, first))
+	}
+
+	if !r.static && strings.TrimSpace(r.diff) != "" {
+		res.Diagnostics = failUnjudged(res.Diagnostics, unjudgedFailOn(r.inputs, r.failOn, r.evaluateOn, rec, obs.cacheHits()), r.inputs)
 	}
 
 	hits, misses, calls, skipped := obs.counts()
@@ -1036,6 +1052,108 @@ func withLineInPath(diags []result.Diagnostic) []result.Diagnostic {
 	return out
 }
 
+// unjudgedFailOn returns the inputs in a state of both fail_on and
+// evaluate_on that the evaluator sent and that got no verdict: an error, no
+// response, no verdict in a batch, one ruleeval doesn't know, or a group
+// never reached. Each counts as violated (SPCFGFAIL-003). It reads what was
+// sent and judged from rec, by entity and rule. An input never sent was
+// served from the cache only if every input of its rule ID that wasn't sent
+// was: the cache reports hits by rule ID alone, and a rule ID is unique
+// within its Realm only, so a hit can't tell which of two inputs it was
+// for. Short of a hit for each, all of them count as unjudged. Inputs of a
+// Standard Realm are not sent (STDRLM-011), nor are any when the run is
+// static or the diff is empty; the caller checks those.
+func unjudgedFailOn(inputs []ruleeval.RuleInput, failOn, evaluateOn []string, rec *verdictRecorder, hits map[string]int) []ruleeval.RuleInput {
+	evaluated := effectiveEvaluateOn(evaluateOn)
+	planned := func(in *ruleeval.RuleInput) bool {
+		return in.RealmKind != entity.KindStandard && slices.Contains(evaluated, in.EnforcedState())
+	}
+	unsent := map[string]int{} // planned inputs not sent, by rule ID
+	for i := range inputs {
+		in := &inputs[i]
+		if _, sent := rec.wasJudged(in.EntityID, in.Rule.ID); planned(in) && !sent {
+			unsent[in.Rule.ID]++
+		}
+	}
+	var out []ruleeval.RuleInput
+	for i := range inputs {
+		in := &inputs[i]
+		if !planned(in) || !slices.Contains(failOn, in.EnforcedState()) {
+			continue
+		}
+		judged, sent := rec.wasJudged(in.EntityID, in.Rule.ID)
+		if judged || (!sent && hits[in.Rule.ID] >= unsent[in.Rule.ID]) {
+			continue
+		}
+		out = append(out, *in)
+	}
+	return out
+}
+
+// unjudgedMark ends the message of a diagnostic failUnjudged made an error.
+const unjudgedMark = " (no result for a rule in a fail_on state counts as violated: SPCFGFAIL-003)"
+
+// failUnjudged makes sure each input of unjudged fails the check
+// (SPCFGFAIL-003). The decision is unjudged's, made from what the provider
+// returned; the messages only say which diagnostic to raise rather than
+// repeat. strspc-manager's RE002 for a rule names its rule ID alone, so it
+// is raised only when no other input of inputs has that ID; the entity-wide
+// RE002 of an entity with an unjudged rule is raised too. Each unjudged
+// input whose own RE002 wasn't raised gets an error naming its entity.
+func failUnjudged(diags []result.Diagnostic, unjudged, inputs []ruleeval.RuleInput) []result.Diagnostic {
+	if len(unjudged) == 0 {
+		return diags
+	}
+	byID := map[string]int{}
+	for i := range inputs {
+		byID[inputs[i].Rule.ID]++
+	}
+	sole := map[string]ruleKey{} // unjudged rules whose ID no other input has
+	entities := map[string]bool{}
+	for i := range unjudged {
+		in := &unjudged[i]
+		if byID[in.Rule.ID] <= 1 {
+			sole[in.Rule.ID] = ruleKey{in.EntityID, in.Rule.ID}
+		}
+		entities[in.EntityID] = true
+	}
+	raised := map[ruleKey]bool{}
+	for i := range diags {
+		d := &diags[i]
+		if d.Code != ruleeval.CodeProviderError || d.Severity == result.Error {
+			continue
+		}
+		for id, k := range sole {
+			if strings.HasPrefix(d.Message, "evaluation failed for rule "+id+": ") {
+				d.Severity = result.Error
+				d.Message += unjudgedMark
+				raised[k] = true
+			}
+		}
+		for id := range entities {
+			if strings.HasPrefix(d.Message, "evaluation incomplete for entity "+id+": ") {
+				d.Severity = result.Error
+				d.Message += unjudgedMark
+			}
+		}
+	}
+	for i := range unjudged {
+		in := &unjudged[i]
+		k := ruleKey{in.EntityID, in.Rule.ID}
+		if raised[k] {
+			continue
+		}
+		raised[k] = true
+		diags = append(diags, result.Diagnostic{
+			Module:   "rule-eval",
+			Code:     ruleeval.CodeProviderError,
+			Severity: result.Error,
+			Message:  fmt.Sprintf("rule %s of entity %s, in state %s, got no result from the provider", in.Rule.ID, in.EntityID, in.EnforcedState()) + unjudgedMark,
+		})
+	}
+	return diags
+}
+
 // checkObserver counts evaluator events and detects a provider that became
 // unavailable mid-run (the evaluator itself only reports RE002 warnings).
 // Groups are evaluated concurrently, so every field is guarded.
@@ -1047,6 +1165,7 @@ type checkObserver struct {
 	failed      int   // provider calls that returned an error (cancellation excluded)
 	firstErr    error // the first such error, for the exit message
 	skipped     int
+	hitRules    map[string]int // cache hits, by rule ID
 	unavailable error
 	cancel      context.CancelFunc
 }
@@ -1057,6 +1176,10 @@ func (o *checkObserver) Observe(ev ruleeval.Event) { //nolint:gocritic // signat
 	switch ev.Kind {
 	case ruleeval.EventCacheHit:
 		o.hits++
+		if o.hitRules == nil {
+			o.hitRules = map[string]int{}
+		}
+		o.hitRules[ev.RuleID]++
 	case ruleeval.EventCacheMiss:
 		o.misses++
 	case ruleeval.EventSkipped:
@@ -1133,6 +1256,13 @@ func (o *checkObserver) failures() (calls, failed int, first error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	return o.calls, o.failed, o.firstErr
+}
+
+// cacheHits returns the cache hits by rule ID.
+func (o *checkObserver) cacheHits() map[string]int {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return maps.Clone(o.hitRules)
 }
 
 func (o *checkObserver) counts() (hits, misses, calls, skipped int) {
@@ -1216,6 +1346,24 @@ func checkFailOnEvaluated(failOn, evaluateOn []string) error {
 		}
 	}
 	return nil
+}
+
+// checkFailOnHasEvaluator refuses a configuration whose fail_on names a
+// state and that has no evaluator (SPCFGFAIL-004): no evaluator object, or a
+// provider that is null or static-only (SPCFG-014). A violation is found only
+// by evaluating a rule, so such a configuration reads as strict and can fail
+// on none. It judges the configuration: a --provider or --static-only flag
+// changes the run, not what the file says. failOn holds normalized codes.
+func checkFailOnHasEvaluator(failOn []string, provider string) error {
+	if len(failOn) == 0 || !isStaticProviderName(provider) {
+		return nil
+	}
+	configured := "null or not set"
+	if p := strings.TrimSpace(provider); p != "" {
+		configured = fmt.Sprintf("%q", printableText(p))
+	}
+	return fmt.Errorf("fail_on %v needs an evaluator, but evaluator.provider is %s, so no violation can fail a run (SPCFGFAIL-004, SPCFG-014): set evaluator.provider to %s, or remove fail_on",
+		lifecycleOrdered(failOn), configured, aiProviderChoices())
 }
 
 // lifecycleOrdered returns the distinct codes of states in lifecycle order.

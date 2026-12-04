@@ -23,7 +23,11 @@ import (
 // tracked source files, one untracked file and the excluded directories.
 func setupVerifyRepo(t *testing.T, provider string) string {
 	t.Helper()
-	dir, _ := setupCheckProject(t, provider, []string{"I"})
+	var failOn []string // none without an evaluator (SPCFGFAIL-004)
+	if !isStaticProviderName(provider) {
+		failOn = []string{"I"}
+	}
+	dir, _ := setupCheckProject(t, provider, failOn)
 	if err := os.Remove(filepath.Join(dir, "change.diff")); err != nil {
 		t.Fatal(err)
 	}

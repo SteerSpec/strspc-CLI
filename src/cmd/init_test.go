@@ -319,3 +319,61 @@ func TestInitWriteErrors(t *testing.T) {
 		})
 	}
 }
+
+// assertFailOnConfigRules fails t unless the config.yaml under dir meets
+// SPCFG-013 (fail_on within evaluate_on) and SPCFGFAIL-004 (a fail_on needs
+// an evaluator), as check and doctor read them.
+func assertFailOnConfigRules(t *testing.T, dir string) {
+	t.Helper()
+	cfg, err := loadStrspcConfig(context.Background(), dir)
+	if err != nil {
+		t.Fatalf("generated config does not load: %v", err)
+	}
+	failOn := normalizeStateCodes(cfg.FailOn)
+	var evaluateOn []string
+	if cfg.EvaluateOn != nil {
+		evaluateOn = normalizeStateCodes(cfg.EvaluateOn)
+	}
+	if err := checkFailOnEvaluated(failOn, evaluateOn); err != nil {
+		t.Errorf("generated config breaks SPCFG-013: %v", err)
+	}
+	if err := checkFailOnHasEvaluator(failOn, cfg.Evaluator.Provider); err != nil {
+		t.Errorf("generated config breaks SPCFGFAIL-004: %v", err)
+	}
+}
+
+// Whatever the provider, init writes a config whose fail_on can fail a run;
+// without an evaluator it leaves fail_on commented out.
+func TestInitConfigMeetsFailOnRules(t *testing.T) {
+	for _, provider := range initProviders {
+		t.Run(provider, func(t *testing.T) {
+			dir := t.TempDir()
+			if _, err := testutil.ExecuteCommand(NewRootCmd(), "init", "--provider", provider, dir); err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			assertFailOnConfigRules(t, dir)
+			cfg, err := loadStrspcConfig(context.Background(), dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if isStaticProviderName(provider) {
+				if len(cfg.FailOn) != 0 {
+					t.Errorf("fail_on %v without an evaluator", cfg.FailOn)
+				}
+				data := readFile(t, filepath.Join(dir, ".strspc", "config.yaml"))
+				testutil.AssertContains(t, data, "# fail_on:")
+			} else if len(cfg.FailOn) == 0 {
+				t.Error("no fail_on with an evaluator")
+			}
+		})
+	}
+}
+
+// ci init writes a consumer config whose fail_on can fail a run.
+func TestCIInitConfigMeetsFailOnRules(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := testutil.ExecuteCommand(NewRootCmd(), "ci", "init", dir); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	assertFailOnConfigRules(t, dir)
+}

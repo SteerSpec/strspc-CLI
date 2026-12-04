@@ -397,7 +397,7 @@ func TestCheckStaticOnlyFlag(t *testing.T) {
 }
 
 func TestCheckStaticOnlyFromNullProvider(t *testing.T) {
-	dir, _ := setupCheckProject(t, "null", []string{"I"})
+	dir, _ := setupCheckProject(t, "null", nil)
 	stubEvalProvider(t, nil, nil)
 
 	// No --static-only and no git repository: provider null must still exit 0.
@@ -471,6 +471,22 @@ func TestCheckConfigValidationExits2(t *testing.T) {
 			want:   []string{`fail_on state "P"`, "SPCFG-013"},
 		},
 		{
+			// SPCFGFAIL-004: a fail_on needs an evaluator (SPCFG-014).
+			name:   "fail_on with a null provider",
+			config: "rules:\n  - source: ./missing-rules/\n    scope: local\nevaluator:\n  provider: null\nfail_on: [I]\n",
+			want:   []string{"fail_on [I] needs an evaluator", "evaluator.provider is null or not set", "SPCFGFAIL-004"},
+		},
+		{
+			name:   "fail_on with a static-only provider",
+			config: "rules:\n  - source: ./missing-rules/\n    scope: local\nevaluator:\n  provider: static-only\nfail_on: [P, I]\n",
+			want:   []string{"fail_on [P I] needs an evaluator", `evaluator.provider is "static-only"`, "SPCFGFAIL-004"},
+		},
+		{
+			name:   "fail_on with no evaluator",
+			config: "rules:\n  - source: ./missing-rules/\n    scope: local\nfail_on: [I]\n",
+			want:   []string{"fail_on [I] needs an evaluator", "SPCFGFAIL-004"},
+		},
+		{
 			name:   "unknown evaluator provider",
 			config: "rules:\n  - source: ./missing-rules/\n    scope: local\nevaluator:\n  provider: bogus\nfail_on: [I]\n",
 			want:   []string{"evaluator.provider", "not a known provider"},
@@ -510,9 +526,9 @@ func TestCheckRefusesStateNames(t *testing.T) {
 func TestCheckNormalisesStateCodes(t *testing.T) {
 	allowAnyConfig(t)
 	dir, _ := setupCheckProject(t, "null", []string{"implemented", "p", " D "})
-	writeCheckConfig(t, dir, "./rules/", "null", []string{"Implemented", "p"}, []string{"draft", "P", "i"})
+	writeCheckConfig(t, dir, "./rules/", "claude", []string{"Implemented", "p"}, []string{"draft", "P", "i"})
 
-	output, err := runCheckCmd(t, dir)
+	output, err := runCheckCmd(t, dir, "--static-only")
 	assertExit(t, err, exitOK)
 	testutil.AssertContains(t, output, "Checked 4 rule(s) from 1 source(s)")
 }
@@ -533,7 +549,7 @@ func TestCheckEmptyRulesJSONCarriesError(t *testing.T) {
 }
 
 // configSchemaMismatch is a config.yaml config.v1 refuses in two places.
-const configSchemaMismatch = "rules:\n  - source: ./rules/\n    scope: local\nevaluator:\n  provider: null\n  effort: bogus\nfail_on: [I]\nunknown_key: 1\n"
+const configSchemaMismatch = "rules:\n  - source: ./rules/\n    scope: local\nevaluator:\n  provider: null\n  effort: bogus\nunknown_key: 1\n"
 
 // SEC-004: config.yaml is validated against config.v1 before it is used. A
 // mismatch is one CHK002 error per violation and exits 2, ahead of the
@@ -575,7 +591,7 @@ func TestCheckConfigSchemaError(t *testing.T) {
 }
 
 func TestCheckConfigSchemaValid(t *testing.T) {
-	dir, _ := setupCheckProject(t, "null", []string{"I"})
+	dir, _ := setupCheckProject(t, "null", nil)
 
 	output, err := runCheckCmd(t, dir)
 	assertExit(t, err, exitOK)
@@ -586,9 +602,8 @@ func TestCheckConfigSchemaValid(t *testing.T) {
 func TestCheckConfigSchemaValidEffort(t *testing.T) {
 	for _, effort := range []string{"xhigh", "max"} {
 		t.Run(effort, func(t *testing.T) {
-			dir, _ := setupCheckProject(t, "null", []string{"I"})
-			writeRawCheckConfig(t, dir, "rules:\n  - source: ./rules/\n    scope: local\nevaluator:\n  provider: null\n  effort: "+effort+
-				"\nfail_on: [I]\n")
+			dir, _ := setupCheckProject(t, "null", nil)
+			writeRawCheckConfig(t, dir, "rules:\n  - source: ./rules/\n    scope: local\nevaluator:\n  provider: null\n  effort: "+effort+"\n")
 
 			output, err := runCheckCmd(t, dir)
 			assertExit(t, err, exitOK)
@@ -601,7 +616,7 @@ func TestCheckConfigSchemaValidEffort(t *testing.T) {
 // serves when the network is gone.
 func TestCheckConfigSchemaFetchedThenCached(t *testing.T) {
 	cache := serveConfigSchema(t)
-	dir, _ := setupCheckProject(t, "null", []string{"I"})
+	dir, _ := setupCheckProject(t, "null", nil)
 
 	_, err := runCheckCmd(t, dir)
 	assertExit(t, err, exitOK)
@@ -618,7 +633,7 @@ func TestCheckConfigSchemaFetchedThenCached(t *testing.T) {
 // and the error names `strspc schema fetch`.
 func TestCheckConfigSchemaColdCacheFailsClosed(t *testing.T) {
 	useConfigSchemaCache(t)
-	dir, _ := setupCheckProject(t, "null", []string{"I"})
+	dir, _ := setupCheckProject(t, "null", nil)
 
 	output, err := runCheckCmd(t, dir, "--format", "json")
 	assertExit(t, err, exitConfig)
@@ -631,8 +646,8 @@ func TestCheckConfigSchemaColdCacheFailsClosed(t *testing.T) {
 func TestCheckConfigSchemaNewerReleaseAccepted(t *testing.T) {
 	cache := useConfigSchemaCache(t)
 	writeSchemaCacheFile(t, cache, configV1SchemaPath, testConfigSchema(t, true), 48*time.Hour)
-	dir, _ := setupCheckProject(t, "null", []string{"I"})
-	writeRawCheckConfig(t, dir, "rules:\n  - source: ./rules/\n    scope: local\nevaluator:\n  provider: null\n  effort: max\nfail_on: [I]\n")
+	dir, _ := setupCheckProject(t, "null", nil)
+	writeRawCheckConfig(t, dir, "rules:\n  - source: ./rules/\n    scope: local\nevaluator:\n  provider: null\n  effort: max\n")
 
 	output, err := runCheckCmd(t, dir)
 	assertExit(t, err, exitConfig)
@@ -645,7 +660,7 @@ func TestCheckConfigSchemaNewerReleaseAccepted(t *testing.T) {
 }
 
 func TestCheckStaticOnlyJSON(t *testing.T) {
-	dir, _ := setupCheckProject(t, "null", []string{"I"})
+	dir, _ := setupCheckProject(t, "null", nil)
 
 	output, err := runCheckCmd(t, dir, "--format", "json")
 	assertExit(t, err, exitOK)
@@ -666,7 +681,7 @@ func TestCheckStaticOnlyJSON(t *testing.T) {
 }
 
 func TestCheckHiddenJSONAlias(t *testing.T) {
-	dir, _ := setupCheckProject(t, "null", []string{"I"})
+	dir, _ := setupCheckProject(t, "null", nil)
 	output, err := runCheckCmd(t, dir, "--json")
 	assertExit(t, err, exitOK)
 	if !strings.HasPrefix(strings.TrimSpace(output), "{") {
@@ -741,15 +756,16 @@ func TestCheckNotApplicableAndEvaluateOn(t *testing.T) {
 }
 
 // A failure on some rules while others were evaluated is a warning per
-// rule, not a failed check.
+// rule, not a failed check, for a rule outside fail_on: one in it counts as
+// violated (SPCFGFAIL-003, TestCheckUnjudgedFailOnRuleIsViolated).
 func TestCheckProviderErrorIsWarning(t *testing.T) {
 	dir, diff := setupCheckProject(t, "claude", []string{"I"})
-	p := &stubProvider{errFor: map[string]error{"TST-001": errors.New("model overloaded")}}
+	p := &stubProvider{errFor: map[string]error{"TST-002": errors.New("model overloaded")}}
 	stubEvalProvider(t, p, nil)
 
 	output, err := runCheckCmd(t, dir, "--diff-file", diff, "--no-cache")
 	assertExit(t, err, exitOK)
-	testutil.AssertContains(t, output, "[warning] RE002: evaluation failed for rule TST-001: model overloaded")
+	testutil.AssertContains(t, output, "[warning] RE002: evaluation failed for rule TST-002: model overloaded")
 	if p.callCount() < 2 {
 		t.Fatalf("provider calls = %d, want the other rules evaluated too", p.callCount())
 	}
@@ -1241,10 +1257,29 @@ func TestCheckFailOnWithinEvaluateOn(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			dir, diff := setupCheckProject(t, "null", nil)
-			writeCheckConfig(t, dir, "./rules/", "null", tc.failOn, tc.evaluateOn)
+			writeCheckConfig(t, dir, "./rules/", "claude", tc.failOn, tc.evaluateOn)
 			stubEvalProvider(t, nil, nil)
 
-			_, err := runCheckCmd(t, dir, "--diff-file", diff)
+			_, err := runCheckCmd(t, dir, "--diff-file", diff, "--static-only")
+			assertExit(t, err, exitOK)
+		})
+	}
+}
+
+// SPCFGFAIL-004 holds for a fail_on that names a state: without an evaluator,
+// an empty one, or none, passes, and so does a fail_on with one, whatever
+// flag makes the run static.
+func TestCheckFailOnWithoutEvaluatorNamesNoState(t *testing.T) {
+	for name, cfg := range map[string]string{
+		"null provider, empty fail_on": "evaluator:\n  provider: null\nfail_on: []\n",
+		"null provider, no fail_on":    "evaluator:\n  provider: null\n",
+		"claude, fail_on, static run":  "evaluator:\n  provider: claude\nfail_on: [I]\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			allowAnyConfig(t)
+			dir, _ := setupCheckProject(t, "null", nil)
+			writeRawCheckConfig(t, dir, "rules:\n  - source: ./rules/\n    scope: local\n"+cfg)
+			_, err := runCheckCmd(t, dir, "--static-only")
 			assertExit(t, err, exitOK)
 		})
 	}
@@ -1269,7 +1304,7 @@ func TestCheckExplicitEmptyEvaluateOnEvaluatesNothing(t *testing.T) {
 }
 
 func TestCheckSubRealmDependenciesValidated(t *testing.T) {
-	dir, diff := setupCheckProject(t, "null", []string{"I"})
+	dir, diff := setupCheckProject(t, "null", nil)
 	rules := filepath.Join(dir, "rules")
 	parent := `{"$schema": "./_schema/realm.v1.schema.json", "realm":{"id":"test","title":"t","version":"0.1.0"},"sub_realms":["child"]}`
 	child := `{"$schema": "./_schema/realm.v1.schema.json", "realm":{"id":"test.child","title":"c","version":"0.1.0"},` +
@@ -1440,8 +1475,8 @@ func TestCheckConfigSchemaFreshLatestDecides(t *testing.T) {
 	cache := useConfigSchemaCache(t)
 	writeSchemaCacheFile(t, cache, configV1SchemaPath, testConfigSchemaFor(t, true, "1.20.0"), 0)
 	writeSchemaCacheFile(t, cache, releaseCacheKey("v"+testReleaseVersion, configV1SchemaPath), testConfigSchema(t, false), 0)
-	dir, _ := setupCheckProject(t, "null", []string{"I"})
-	writeRawCheckConfig(t, dir, "rules:\n  - source: ./rules/\n    scope: local\nevaluator:\n  provider: null\n  effort: max\nfail_on: [I]\n")
+	dir, _ := setupCheckProject(t, "null", nil)
+	writeRawCheckConfig(t, dir, "rules:\n  - source: ./rules/\n    scope: local\nevaluator:\n  provider: null\n  effort: max\n")
 
 	output, err := runCheckCmd(t, dir, "--format", "json")
 	assertExit(t, err, exitConfig)

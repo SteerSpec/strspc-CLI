@@ -213,7 +213,7 @@ func TestDoctorHumanOutput(t *testing.T) {
 	testutil.AssertContains(t, out, "strspc doctor v1.2.3")
 	testutil.AssertContains(t, out, "✗ state      ./missing (local): directory not found")
 	testutil.AssertContains(t, out, "⚠ provider   ANTHROPIC_API_KEY is not set")
-	testutil.AssertContains(t, out, "→ export ANTHROPIC_API_KEY, or set evaluator.provider: null")
+	testutil.AssertContains(t, out, "→ export ANTHROPIC_API_KEY, or set evaluator.provider: null and remove fail_on")
 	testutil.AssertContains(t, out, "1 failed, ")
 	if err == nil || err.Error() != "doctor: 1 check(s) failed" {
 		t.Errorf("error %v", err)
@@ -231,6 +231,8 @@ func TestDoctorConfigFailures(t *testing.T) {
 		{"fail_on not evaluated", "fail_on: [I]\nevaluate_on: [D]\n", "config.states", `fail_on state "I" is not in evaluate_on`},
 		{"fail_on with empty evaluate_on", "fail_on: [I]\nevaluate_on: []\n", "config.states", "(fail_on [I], evaluate_on []; SPCFG-013)"},
 		{"fail_on outside the default", "fail_on: [R]\n", "config.states", "(fail_on [R], evaluate_on [D P I]; SPCFG-013)"},
+		{"fail_on without an evaluator", "evaluator:\n  provider: null\nfail_on: [I]\n", "config.states", "needs an evaluator, but evaluator.provider is null or not set, so no violation can fail a run (SPCFGFAIL-004, SPCFG-014)"},
+		{"fail_on with no evaluator object", "fail_on: [I]\n", "config.states", "SPCFGFAIL-004"},
 		{"scope", "rules:\n  - source: ./rules\n    scope: world\n", "config.scopes", "invalid scope"},
 		{"unknown provider", "evaluator:\n  provider: gpt\n", "config.provider", "not a known provider"},
 		{"unimplemented provider", "evaluator:\n  provider: ollama\n", "config.provider", "not implemented yet"},
@@ -267,7 +269,7 @@ func TestDoctorStatesPassMessage(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			fakeDoctorHost(t)
-			report, _ := runDoctorJSON(t, writeDoctorProject(t, "evaluator:\n  provider: null\n"+tc.config))
+			report, _ := runDoctorJSON(t, writeDoctorProject(t, "evaluator:\n  provider: claude\n"+tc.config))
 			c := assertDoctorStatus(t, report, "config.states", "", doctorPass)
 			if c.Message != tc.want {
 				t.Errorf("message %q, want %q", c.Message, tc.want)

@@ -255,6 +255,10 @@ func doctorStatesCheck(cfg *strspcConfig) doctorResult {
 		return doctorOutcome(g, "states", "", doctorFail, err.Error(),
 			"add the state to evaluate_on, or remove it from fail_on, in .strspc/config.yaml")
 	}
+	if err := checkFailOnHasEvaluator(failOn, cfg.Evaluator.Provider); err != nil {
+		return doctorOutcome(g, "states", "", doctorFail, err.Error(),
+			"set evaluator.provider to "+aiProviderChoices()+", or remove fail_on, in .strspc/config.yaml")
+	}
 	evaluated := orNone(effectiveEvaluateOn(evaluateOn))
 	if evaluateOn == nil {
 		evaluated += " (default)"
@@ -322,7 +326,7 @@ func doctorCredentialChecks(env *doctorEnv, project *doctorProject) []doctorResu
 	case env.getenv(project.ai.keyEnv) == "":
 		out = append(out, doctorOutcome(g, "provider", "", doctorWarn,
 			project.ai.keyEnv+" is not set: strspc check exits 3 until it is",
-			"export "+project.ai.keyEnv+", or set evaluator.provider: null"))
+			"export "+project.ai.keyEnv+", or set evaluator.provider: null and remove fail_on"))
 	default:
 		out = append(out, doctorOutcome(g, "provider", "", doctorPass, project.ai.keyEnv+" is set", ""))
 	}

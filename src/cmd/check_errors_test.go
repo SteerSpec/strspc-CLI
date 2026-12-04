@@ -4,13 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/SteerSpec/strspc-CLI/src/internal/testutil"
+	"github.com/SteerSpec/strspc-manager/src/entity"
 	"github.com/SteerSpec/strspc-manager/src/evalcache"
+	"github.com/SteerSpec/strspc-manager/src/result"
 	"github.com/SteerSpec/strspc-manager/src/ruleeval"
 	"github.com/SteerSpec/strspc-manager/src/ruleeval/providers"
 )
@@ -28,7 +31,7 @@ func (p *reportingProvider) PromptVersion() string { return "test" }
 func (p *reportingProvider) Usage() ruleeval.Usage { return p.usage }
 
 func TestCheckConfigLoadErrors(t *testing.T) {
-	const tail = "evaluator:\n  provider: null\nfail_on: [I]\n"
+	const tail = "evaluator:\n  provider: null\n"
 	tests := []struct {
 		name, config, want string
 		loose              bool // past a schema that allows any mapping
@@ -116,7 +119,7 @@ func TestCheckJSONReportsProviderModelAndUsage(t *testing.T) {
 }
 
 func TestCheckJSONWriteFailure(t *testing.T) {
-	dir, _ := setupCheckProject(t, "null", []string{"I"})
+	dir, _ := setupCheckProject(t, "null", nil)
 	root := NewRootCmd()
 	root.SetOut(failingWriter{})
 	root.SetErr(&strings.Builder{})
@@ -130,7 +133,7 @@ func TestCheckJSONWriteFailure(t *testing.T) {
 }
 
 func TestCheckUnloadableRealmManifest(t *testing.T) {
-	dir, _ := setupCheckProject(t, "null", []string{"I"})
+	dir, _ := setupCheckProject(t, "null", nil)
 	if err := os.WriteFile(filepath.Join(dir, "rules", "realm.json"), []byte("{not json"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +159,7 @@ func TestCheckSourceIsTheProjectDirectory(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "TST.json"), []byte(checkEntityJSON), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	writeCheckConfig(t, dir, "./", "null", []string{"I"}, nil)
+	writeCheckConfig(t, dir, "./", "null", nil, nil)
 	out, err := runCheckCmd(t, dir)
 	assertExit(t, err, exitOK)
 	testutil.AssertContains(t, out, "Checked 4 rule(s) from 1 source(s)")
@@ -205,10 +208,245 @@ func TestCheckCacheStates(t *testing.T) {
 // A GITHUB_STEP_SUMMARY that can't be written is a warning; the annotations
 // are still printed and the exit code is unchanged.
 func TestCheckGitHubStepSummaryUnwritable(t *testing.T) {
-	dir, _ := setupCheckProject(t, "null", []string{"I"})
+	dir, _ := setupCheckProject(t, "null", nil)
 	t.Setenv("GITHUB_STEP_SUMMARY", t.TempDir())
 	out, err := runCheckCmd(t, dir, "--format", "github")
 	assertExit(t, err, exitOK)
 	testutil.AssertContains(t, out, "writing GITHUB_STEP_SUMMARY")
 	testutil.AssertContains(t, out, "Checked 4 rule(s)")
+}
+
+// SPCFGFAIL-003: a rule in a fail_on state that is sent to the evaluator and
+// gets no result counts as violated; one in another state stays a warning.
+func TestCheckUnjudgedFailOnRuleIsViolated(t *testing.T) {
+	cases := map[string]struct {
+		errFor   string
+		wantExit int
+		wantSev  string
+	}{
+		"Implemented rule, in fail_on":   {"TST-001", exitViolations, "[error] RE002"},
+		"Published rule, not in fail_on": {"TST-002", exitOK, "[warning] RE002"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			dir, diff := setupCheckProject(t, "claude", []string{"I"})
+			stubEvalProvider(t, &stubProvider{errFor: map[string]error{tc.errFor: errors.New("timeout")}}, nil)
+			out, err := runCheckCmd(t, dir, "--diff-file", diff)
+			assertExit(t, err, tc.wantExit)
+			testutil.AssertContains(t, out, tc.wantSev)
+			testutil.AssertContains(t, out, tc.errFor)
+		})
+	}
+}
+
+// droppingBatchProvider answers a batch as a partly evaluated one: no verdict
+// for the rules in drop, and a non-fatal error for the entity.
+type droppingBatchProvider struct {
+	stubProvider
+	drop map[string]bool
+}
+
+func (b *droppingBatchProvider) EvaluateBatch(ctx context.Context, req ruleeval.BatchRequest) (*ruleeval.BatchResponse, error) { //nolint:gocritic // ruleeval.BatchProvider signature
+	out := &ruleeval.BatchResponse{Verdicts: map[string]*ruleeval.EvalResponse{}, Errors: []error{errors.New("hunk over the input budget")}}
+	for i := range req.Inputs {
+		rule := req.Inputs[i].Rule
+		if b.drop[rule.ID] {
+			continue
+		}
+		v, err := b.Evaluate(ctx, ruleeval.EvalRequest{Rule: rule, Diff: req.Diff})
+		if err != nil {
+			return nil, fmt.Errorf("evaluate %s: %w", rule.ID, err)
+		}
+		out.Verdicts[rule.ID] = v
+	}
+	return out, nil
+}
+
+// SPCFGFAIL-003 with a partly answered batch: whichever rule a part left
+// without a verdict, the batch's verdicts that clear a rule are no result,
+// so its rule in a fail_on state fails the check, with its entity's RE002;
+// the RE002 of a rule outside fail_on stays a warning.
+func TestCheckPartialBatchFailOnRule(t *testing.T) {
+	cases := map[string]struct {
+		drop    string
+		wantSev string // of the dropped rule's own RE002
+	}{
+		"fail_on rule left without a verdict":  {"TST-001", "[error]"},
+		"only a rule outside fail_on left out": {"TST-002", "[warning]"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			dir, diff := setupCheckProject(t, "claude", []string{"I"})
+			stubEvalProvider(t, &droppingBatchProvider{drop: map[string]bool{tc.drop: true}}, nil)
+			out, err := runCheckCmd(t, dir, "--diff-file", diff, "--no-cache")
+			assertExit(t, err, exitViolations)
+			testutil.AssertContains(t, out, "[error] RE002: evaluation incomplete for entity TST")
+			testutil.AssertContains(t, out, tc.wantSev+" RE002: evaluation failed for rule "+tc.drop)
+			testutil.AssertContains(t, out, "[error] RE002: evaluation failed for rule TST-001")
+		})
+	}
+}
+
+// The decision is made from what the provider returned, not from the RE002
+// messages: an unjudged rule in a fail_on state that no RE002 names gets an
+// error of its own; one judged, or served from the cache, gets none.
+func TestUnjudgedFailOnFromVerdicts(t *testing.T) {
+	inputs := []ruleeval.RuleInput{
+		{EntityID: "A", Rule: entity.Rule{ID: "A-001", State: "I"}},
+		{EntityID: "B", Rule: entity.Rule{ID: "A-001", State: "I"}}, // same ID, another Realm
+		{EntityID: "A", Rule: entity.Rule{ID: "A-002", State: "P"}},
+		{EntityID: "C", Rule: entity.Rule{ID: "C-001", State: "I"}},
+	}
+	rec := newVerdictRecorder()
+	rec.record("A", "A-001", &ruleeval.EvalResponse{Verdict: ruleeval.Compliant})
+	rec.record("B", "A-001", nil)
+	rec.record("A", "A-002", nil)
+	// C-001 never reached the provider: a cache hit.
+	got := unjudgedFailOn(inputs, []string{"I"}, nil, rec, map[string]int{"C-001": 1})
+	if len(got) != 1 || got[0].EntityID != "B" {
+		t.Fatalf("unjudged = %+v, want B's A-001 alone", got)
+	}
+	diags := failUnjudged(nil, got, inputs)
+	if len(diags) != 1 || diags[0].Severity != result.Error || !strings.Contains(diags[0].Message, "SPCFGFAIL-003") {
+		t.Errorf("diagnostics = %+v, want one SPCFGFAIL-003 error", diags)
+	}
+	// Without the cache hit, C-001 is unjudged too.
+	if got := unjudgedFailOn(inputs, []string{"I"}, nil, rec, nil); len(got) != 2 {
+		t.Errorf("unjudged = %+v, want B's A-001 and C-001", got)
+	}
+}
+
+// partAnsweredBatchProvider answers a batch as one split in parts where a
+// part gave no verdict for the rules in missing: they keep the verdict of
+// the other parts, and the batch names them in its errors, as the Claude
+// provider does.
+type partAnsweredBatchProvider struct {
+	stubProvider
+	missing map[string]bool
+}
+
+func (b *partAnsweredBatchProvider) EvaluateBatch(ctx context.Context, req ruleeval.BatchRequest) (*ruleeval.BatchResponse, error) { //nolint:gocritic // ruleeval.BatchProvider signature
+	out := &ruleeval.BatchResponse{Verdicts: map[string]*ruleeval.EvalResponse{}}
+	for i := range req.Inputs {
+		rule := req.Inputs[i].Rule
+		v, err := b.Evaluate(ctx, ruleeval.EvalRequest{Rule: rule, Diff: req.Diff})
+		if err != nil {
+			return nil, fmt.Errorf("evaluate %s: %w", rule.ID, err)
+		}
+		out.Verdicts[rule.ID] = v
+		if b.missing[rule.ID] {
+			out.Errors = append(out.Errors, fmt.Errorf("provider returned no verdict for rule %s in chunk 2 of 2", rule.ID))
+		}
+	}
+	return out, nil
+}
+
+// SPCFGFAIL-003: a batch that reports a partial failure may have judged its
+// rules on part of the diff only, so none of its verdicts that clears a rule
+// is a result; a violation found in the parts judged stands, and rules
+// outside fail_on stay warnings.
+func TestCheckPartlyJudgedFailOnRule(t *testing.T) {
+	cases := map[string]struct {
+		missing  string
+		verdict  ruleeval.Verdict
+		wantExit int
+		wantText string
+	}{
+		"compliant in one part, none in the other": {"TST-001", ruleeval.Compliant, exitViolations, "SPCFGFAIL-003"},
+		"violated in one part, none in the other":  {"TST-001", ruleeval.Violated, exitViolations, "RE001"},
+		"a rule outside fail_on":                   {"TST-002", ruleeval.Compliant, exitViolations, "SPCFGFAIL-003"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			dir, diff := setupCheckProject(t, "claude", []string{"I"})
+			p := &partAnsweredBatchProvider{
+				stubProvider: stubProvider{verdicts: map[string]*ruleeval.EvalResponse{
+					tc.missing: {Verdict: tc.verdict, Explanation: "judged on part"},
+				}},
+				missing: map[string]bool{tc.missing: true},
+			}
+			stubEvalProvider(t, p, nil)
+			out, err := runCheckCmd(t, dir, "--diff-file", diff, "--no-cache")
+			assertExit(t, err, tc.wantExit)
+			testutil.AssertContains(t, out, tc.wantText)
+		})
+	}
+}
+
+// A verdict dropped from a partly failed batch is not cached: the next run
+// sends the rule again, and when that fails too the rule is still unjudged.
+func TestCheckPartlyJudgedVerdictNotCached(t *testing.T) {
+	dir, diff := setupCheckProject(t, "claude", []string{"I"})
+	stubEvalProvider(t, &partAnsweredBatchProvider{missing: map[string]bool{"TST-002": true}}, nil)
+	out, err := runCheckCmd(t, dir, "--diff-file", diff)
+	assertExit(t, err, exitViolations)
+	testutil.AssertContains(t, out, "SPCFGFAIL-003")
+
+	p := &stubProvider{errFor: map[string]error{"TST-001": errors.New("timeout")}}
+	stubEvalProvider(t, p, nil)
+	out, err = runCheckCmd(t, dir, "--diff-file", diff, "--verbose")
+	assertExit(t, err, exitViolations)
+	testutil.AssertContains(t, out, "evaluation failed for rule TST-001: timeout")
+	if p.callCount() == 0 {
+		t.Error("the second run sent nothing: the dropped verdicts were cached")
+	}
+}
+
+// A cache hit names a rule ID alone, and an ID is unique within its Realm
+// only: one hit for two unsent inputs of the same ID can't tell which it
+// was for, so neither counts as judged; one hit each judges both.
+func TestUnjudgedFailOnSharedIDCacheHit(t *testing.T) {
+	inputs := []ruleeval.RuleInput{
+		{EntityID: "A", Rule: entity.Rule{ID: "X-001", State: "I"}},
+		{EntityID: "B", Rule: entity.Rule{ID: "X-001", State: "I"}},
+	}
+	rec := newVerdictRecorder() // neither was sent: both served from the cache, or not
+	if got := unjudgedFailOn(inputs, []string{"I"}, nil, rec, map[string]int{"X-001": 1}); len(got) != 2 {
+		t.Errorf("one hit for two inputs: unjudged = %+v, want both", got)
+	}
+	if got := unjudgedFailOn(inputs, []string{"I"}, nil, rec, map[string]int{"X-001": 2}); len(got) != 0 {
+		t.Errorf("a hit each: unjudged = %+v, want none", got)
+	}
+	// Both unjudged: each entity gets its own error, and an RE002 naming the
+	// shared ID can't stand for either.
+	re002 := result.Diagnostic{Module: "rule-eval", Code: ruleeval.CodeProviderError, Severity: result.Warning, Message: "evaluation failed for rule X-001: timeout"}
+	diags := failUnjudged([]result.Diagnostic{re002}, inputs, inputs)
+	var errs []string
+	for _, d := range diags {
+		if d.Severity == result.Error {
+			errs = append(errs, d.Message)
+		}
+	}
+	if len(errs) != 2 || !strings.Contains(errs[0], "entity A") || !strings.Contains(errs[1], "entity B") {
+		t.Errorf("errors = %q, want one for each entity", errs)
+	}
+}
+
+// entityFailingProvider fails the rule ruleID of entity entityID alone.
+type entityFailingProvider struct {
+	stubProvider
+	entityID, ruleID string
+}
+
+func (p *entityFailingProvider) Evaluate(ctx context.Context, req ruleeval.EvalRequest) (*ruleeval.EvalResponse, error) { //nolint:gocritic // ruleeval.Provider signature
+	if req.EntityID == p.entityID && req.Rule.ID == p.ruleID {
+		return nil, errors.New("timeout")
+	}
+	return p.stubProvider.Evaluate(ctx, req)
+}
+
+// End to end: an inherited rule keeps its ID under the inheriting entity, so
+// the same rule ID is sent for two entities of two Realms. Judged under its
+// owner and failed under the other, it fails the check, named by the entity
+// it failed under: the RE002 naming the shared ID can't stand for it.
+func TestCheckSharedIDJudgedInOneRealmOnly(t *testing.T) {
+	dir, diff := setupInheritProject(t, "claude", "./rules/")
+	writeRawCheckConfig(t, dir, "rules:\n  - source: ./rules/\n    scope: local\n  - source: ./lib/\n    scope: local\n"+
+		"evaluator:\n  provider: claude\n  effort: low\ncache:\n  ttl: 24h\nfail_on: [I]\n")
+	writeInheritEntity(t, filepath.Join(dir, "rules"), "SAVACCT", "dev.lib:ACCT", inheritRule{id: "SAVACCT-001", state: "P"})
+	stubEvalProvider(t, &entityFailingProvider{entityID: "SAVACCT", ruleID: "ACCT-002"}, nil)
+
+	out, err := runCheckCmd(t, dir, "--diff-file", diff, "--no-cache")
+	assertExit(t, err, exitViolations)
+	testutil.AssertContains(t, out, "rule ACCT-002 of entity SAVACCT, in state I, got no result from the provider")
 }
