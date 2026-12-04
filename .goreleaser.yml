@@ -47,7 +47,17 @@ archives:
       - README.md
       - CHANGELOG.md
 
+# release-please creates the release as a draft and pushes its tag
+# (release-please-config.json). goreleaser uploads to that draft, found by its
+# name, the tag, and leaves it a draft with release-please's notes; release.yml
+# publishes it once the assets are attested. A re-run replaces the assets of
+# the draft instead of failing on them.
 release:
+  name_template: "{{ .Tag }}"
+  draft: true
+  use_existing_draft: true
+  replace_existing_artifacts: true
+  mode: keep-existing
   extra_files:
     - glob: build/diagnostics.json
       name_template: "strspc-CLI_{{ .Version }}_diagnostics.json"
@@ -83,12 +93,14 @@ notarize:
         wait: true
         timeout: 20m
 
-# Cask, not formula: goreleaser deprecated `brews`.
+# Cask, not formula: goreleaser deprecated `brews`. goreleaser only writes it
+# to dist/homebrew/Casks/: its URLs point at the release's assets, which a
+# draft doesn't serve, so release.yml pushes it to the tap after publishing.
 homebrew_casks:
   - name: strspc
+    skip_upload: true
     repository:
       owner: SteerSpec
       name: homebrew-tap
-      token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
     homepage: https://github.com/SteerSpec/strspc-CLI
     description: CLI for SteerSpec

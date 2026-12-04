@@ -330,17 +330,24 @@ func subRealmUnderOldRoot(t *testing.T, subPin string) string {
 	return dir
 }
 
-// A sub-realm that pins its own core is checked only against that pin, so the
-// root's older schemas don't reject its entities (strspc-cli-dla).
-func TestPinnedSubRealmEntitiesSkipTheParentPin(t *testing.T) {
+// A sub-realm under a realm that declares core must not pin core itself
+// (RLM-027): realm validate reports the repeat as RM032, and its entities are
+// checked against the parent's pin, which rejects this one (RL002), in lint
+// as in realm validate.
+func TestPinnedSubRealmUnderAPinnedRootTakesTheParentPin(t *testing.T) {
 	for _, args := range [][]string{
 		{"realm", "validate", "--recursive"},
 		{"lint"},
 	} {
 		dir := subRealmUnderOldRoot(t, "1.11.0")
 		output, err := testutil.ExecuteCommand(NewRootCmd(), append(args, dir)...)
-		if err != nil {
-			t.Errorf("%s: the root's pin rejected the sub-realm's entity: %v\n%s", args[0], err, output)
+		if err == nil {
+			t.Errorf("%s: the sub-realm's own pin was used:\n%s", args[0], output)
+			continue
+		}
+		testutil.AssertContains(t, output, "RL002")
+		if args[0] == "realm" {
+			testutil.AssertContains(t, output, "RM032")
 		}
 	}
 }

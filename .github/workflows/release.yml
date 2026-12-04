@@ -1,27 +1,77 @@
 name: Release
 
+# release-please creates each release as a draft and pushes its tag itself
+# ("draft" and "force-tag-creation" in release-please-config.json), with the
+# steerspec-sync App token, so the tag push runs this workflow. goreleaser
+# uploads the assets to that draft, they are attested, and only then is the
+# release published: assets can't be added to a published release once
+# immutable releases are on. The homebrew job then pushes the cask of the
+# latest published release, as its URLs point at assets a draft doesn't serve.
+#
+# Re-running a failed run is safe: a draft is filled again (its assets
+# replaced), and once the release is published the build steps are skipped and
+# only what follows publishing runs. See docs/releases.md.
+
 on:
   push:
     tags:
       - "v*"
 
-permissions:
-  contents: write
-  # Build provenance: setup-strspc verifies the archives against it.
-  id-token: write
-  attestations: write
+permissions: {}
 
 jobs:
-  goreleaser:
+  release:
     runs-on: ubuntu-latest
+    # Per tag: runs of different tags never wait on, nor cancel, each other;
+    # only re-runs of one tag are serialized, and none is cancelled.
+    concurrency:
+      group: release-${{ github.ref_name }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      # Build provenance: setup-strspc verifies the archives against it.
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+      - name: Find the release of the tag
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          # release-please pushes the tag, then creates the draft: this run
+          # can start in between, so wait for the release. goreleaser must
+          # never create it (release-please's create would then fail), so a
+          # tag without a release, after the wait, fails here. A draft,
+          # release-please's, is filled; goreleaser finds it by its name, the
+          # tag. A published one means an earlier run of this tag got that
+          # far: the build is skipped.
+          for _ in $(seq 30); do
+            if rel="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,name 2>/dev/null)"; then
+              if [ "$(jq -r .isDraft <<<"$rel")" = "false" ]; then
+                echo "published=true" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+              if [ "$(jq -r .name <<<"$rel")" != "$TAG" ]; then
+                echo "::error::The draft release of $TAG is named $(jq -r .name <<<"$rel"), not $TAG: goreleaser finds the draft by that name, and would otherwise create a second release. Rename the draft to $TAG and re-run."
+                exit 1
+              fi
+              echo "published=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::$TAG has no release after 5 minutes. release-please creates it as a draft; for a tag pushed without one, create the draft by hand (see docs/releases.md) and re-run."
+          exit 1
       - uses: actions/setup-go@v7
+        if: steps.release.outputs.published != 'true'
         with:
           go-version-file: go.mod
       - name: Require all or none of the macOS signing secrets
+        if: steps.release.outputs.published != 'true'
         env:
           MACOS_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}
           MACOS_SIGN_PASSWORD: ${{ secrets.MACOS_SIGN_PASSWORD }}
@@ -37,13 +87,16 @@ jobs:
             echo "::error::Only $set of 5 MACOS_* signing secrets are set; set all or none."
             exit 1
           fi
+      # Uploads to release-please's draft (release.use_existing_draft) and
+      # leaves it a draft (release.draft); writes the cask to dist/ without
+      # pushing it (homebrew_casks.skip_upload).
       - uses: goreleaser/goreleaser-action@v7
+        if: steps.release.outputs.published != 'true'
         with:
           version: latest
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           MACOS_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}
           MACOS_SIGN_PASSWORD: ${{ secrets.MACOS_SIGN_PASSWORD }}
           MACOS_NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
@@ -51,9 +104,86 @@ jobs:
           MACOS_NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
       # Attest the archives and the checksum manifest so consumers can verify
       # who built them (gh attestation verify), not just that they are intact.
-      - uses: actions/attest-build-provenance@v3
+      - uses: actions/attest-build-provenance@v4
+        if: steps.release.outputs.published != 'true'
         with:
           subject-path: |
             dist/*.tar.gz
             dist/*.zip
             dist/*_checksums.txt
+      # The cask goreleaser generated for these archives, kept with the
+      # release so a re-run after publishing can still push it.
+      - name: Attach the Homebrew cask to the draft
+        if: steps.release.outputs.published != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release upload "$TAG" dist/homebrew/Casks/strspc.rb --repo "$GITHUB_REPOSITORY" --clobber
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [ "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = "true" ]; then
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
+          else
+            echo "$TAG is already published."
+          fi
+
+  # After publishing: the cask's URLs point at the release's assets, which a
+  # draft doesn't serve. The job pushes the cask of the latest published
+  # release, whichever tag started it, so any run of it brings the tap to the
+  # latest release: a pending run the group drops changes nothing, and an
+  # older tag's run, or a re-run of one, never rolls the tap back.
+  homebrew:
+    needs: release
+    runs-on: ubuntu-latest
+    concurrency:
+      group: homebrew-tap
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    steps:
+      - name: Update the Homebrew cask
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          TAP: SteerSpec/homebrew-tap
+          TAP_PATH: Casks/strspc.rb
+        run: |
+          set -euo pipefail
+          # One read of the latest release: an API error fails the step, it
+          # is never taken for a release without the cask.
+          release="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest")"
+          latest="$(jq -r .tag_name <<<"$release")"
+          if [ "$(jq '[.assets[].name] | index("strspc.rb") != null' <<<"$release")" != "true" ]; then
+            echo "::notice::The latest release, $latest, has no strspc.rb asset: the cask is left as it is."
+            exit 0
+          fi
+          dir="$(mktemp -d)"
+          gh release download "$latest" --repo "$GITHUB_REPOSITORY" --pattern strspc.rb --dir "$dir"
+          export GH_TOKEN="$TAP_TOKEN"
+          # One read gives the content and the sha it is at: the PUT names that
+          # sha, so a change made in between fails it (409) instead of being
+          # overwritten. Only a 404 means the tap has no cask yet; any other
+          # error fails the step.
+          sha=""
+          current=""
+          if resp="$(gh api "repos/$TAP/contents/$TAP_PATH" 2>"$dir/err")"; then
+            sha="$(jq -r .sha <<<"$resp")"
+            current="$(jq -r .content <<<"$resp" | base64 -d)"
+          elif ! grep -q "HTTP 404" "$dir/err"; then
+            cat "$dir/err" >&2
+            exit 1
+          fi
+          if [ "$current" = "$(cat "$dir/strspc.rb")" ]; then
+            echo "The cask is already that of $latest."
+            exit 0
+          fi
+          args=(-X PUT "repos/$TAP/contents/$TAP_PATH"
+            -f message="Brew cask update for strspc-CLI version $latest"
+            -f content="$(base64 -w0 "$dir/strspc.rb")")
+          if [ -n "$sha" ]; then
+            args+=(-f sha="$sha")
+          fi
+          gh api "${args[@]}" --jq .commit.html_url

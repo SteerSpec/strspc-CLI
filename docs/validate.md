@@ -24,9 +24,11 @@ violation. `lint`, `diff` and `realm validate` exit 4 when `--json` output can't
 **Schemas.** `lint` and `realm validate` use the schemas of the `dev.steerspec.core` version the realm
 pins, so a schema change reaches a realm when it bumps its pin. A realm with no pin uses the latest
 published schemas, and a realm's own `_schema/` never decides validation. `lint` reads the pin from
-`realm.json` in the directory it's given, or in the file's directory. A sub-realm that pins its own core
-is checked only against that pin, also when linting or validating its parent; one with no pin uses its
-parent's.
+`realm.json` in the directory it's given, or in the file's directory. A sub-realm uses its parent's
+schemas, with one exception: under a parent, or a realm above it, that declares no
+`dev.steerspec.core`, a sub-realm that pins core itself is checked only against its own pin, also when
+linting or validating its parent. Under a realm that declares core, a sub-realm's own pin is a repeat
+it must not make (RM032, under Dependencies below) and is not used.
 
 **Realm-level checks.** When the directory, or the file's directory, holds a `realm.json`, `lint` also runs
 the checks that need the Realm, as `realm validate` does: a `standard` note resolves against the
@@ -58,6 +60,10 @@ hyphens (RLMMNFST-016).
 **Dependencies.** `realm validate` compares the realm with the dependencies it pins, so it fetches them
 and needs network access unless they're cached. It reports a pin that disagrees with its source tag or
 the dependency's manifest, and a `_schema/` file that differs from the pinned `dev.steerspec.core`.
+A sub-realm inherits its parent's dependencies and must not declare one of them again: `realm
+validate --recursive` reports such a repeat as RM032, an error (RLM-027), and resolution keeps the
+parent's entry: a repeated `dev.steerspec.core` pin is ignored when schemas are chosen, as Schemas
+above describes.
 
 **Inheritance.** `realm validate` also resolves the realm as `check` does, with or without
 `--recursive`, and reports what only resolving it finds: an `inherits` or `overrides` that names nothing
@@ -80,7 +86,9 @@ under `--strict`), each note, Realm Note or rule body the change left as it was 
 moved: a rule whose body changed, that a rule now supersedes, or that became Retired or Terminated,
 in the same Realm tree. Check that such text still reads right. Deleting a file that holds no entity isn't RD005. Adding,
 changing or removing `inherits` on an entity that declares no `visibility` is RD020, an Info, as its
-visibility follows the inherited entity.
+visibility follows the inherited entity. A change that sets a Realm manifest's `version` below the
+highest strict-semver version the base holds for the same realm ID is RD035, an error
+(RLMMNFST-019).
 
 **Core realm.** The core realm defines the schemas, so it has nothing to pin. Pass `--core` to validate
 it against its own `_schema/`:
