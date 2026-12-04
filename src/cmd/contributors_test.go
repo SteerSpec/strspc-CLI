@@ -929,3 +929,27 @@ func TestDiffMovedRulesKeepTheirOriginList(t *testing.T) {
 		}
 	}
 }
+
+// Two entities swapping paths across Realms keep the lists of the Realms
+// they come from: the path alone doesn't make a file the base's.
+func TestDiffSwappedRulesKeepTheirOriginList(t *testing.T) {
+	lax := append(slices.Clone(testContributors), entity.Contributor{ID: "github:mallory"})
+	base := map[string][]byte{
+		"rules/realm.json": manifestJSON(t, "dev.test", testContributors),
+		"rules/ENT.json":   diffEntity("ENT", "0.1.0", "github:alice"),
+		"lax/realm.json":   manifestJSON(t, "dev.lax", lax),
+		"lax/LAX.json":     diffEntity("LAX", "0.1.0", "github:mallory"),
+	}
+	// ENT, from the strict Realm, takes LAX's path in the lax one, and LAX
+	// takes ENT's.
+	repo := gitRepoWith(t, base, map[string][]byte{
+		"lax/LAX.json":   diffEntity("ENT", "0.2.0", "github:alice", "github:mallory"),
+		"rules/ENT.json": diffEntity("LAX", "0.1.0", "github:mallory"),
+	})
+	for _, target := range []string{repo, filepath.Join(repo, "lax"), filepath.Join(repo, "lax", "LAX.json")} {
+		out, err := testutil.ExecuteCommand(NewRootCmd(), "diff", target)
+		if err == nil || !strings.Contains(out, "RD023") || !strings.Contains(out, "github:mallory") {
+			t.Errorf("diff %s: a rule swapped into a looser Realm's path: err %v\n%s", target, err, out)
+		}
+	}
+}

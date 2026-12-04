@@ -370,7 +370,10 @@ func (t *baseTree) contributorsFor(full, headPath, repoDir string, headData []by
 		return nil, err
 	}
 	sameRealm := baseRel == headRel && baseID == headID
-	if sameRealm && (len(origins) == 0 || origins[0] == full) {
+	// Only the entity the base holds at full, and nowhere else, keeps its
+	// Realm's list as is: another entity swapped into its path keeps the
+	// lists of the Realms it comes from.
+	if sameRealm && (len(origins) == 0 || len(origins) == 1 && origins[0] == full) {
 		return baseList, nil
 	}
 	headList, known, err := t.realmList(headID)
@@ -427,15 +430,16 @@ func (t *baseTree) realmOf(full string) (dir, id string, err error) {
 }
 
 // originsOf returns the slash paths of the base files that held the entity
-// of headData, none when the base holds it nowhere: the file at full itself
-// when the base has it there, else every file, anywhere in the repository,
-// whose entity has the same ID.
+// of headData, none when the base holds it nowhere: every file, anywhere in
+// the repository, whose entity has the same ID, full among them only when
+// the base holds that entity there. A head file with no entity ID to match
+// comes from the base file at full, if any.
 func (t *baseTree) originsOf(full string, headData []byte) ([]string, error) {
-	if t.entries[full].kind == "blob" {
-		return []string{full}, nil
-	}
 	ef, err := entity.Parse(headData)
 	if err != nil || ef.Entity.ID == "" {
+		if t.entries[full].kind == "blob" {
+			return []string{full}, nil
+		}
 		return nil, nil //nolint:nilerr // no entity to have come from anywhere; Compare reports the file
 	}
 	if t.entityIDs == nil {
