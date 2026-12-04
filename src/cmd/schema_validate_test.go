@@ -258,7 +258,7 @@ func TestSchemaValidatorSelectsFromTheBytesItValidates(t *testing.T) {
 // whatever it pins itself: it must not repeat the dependency (RLM-027,
 // RM032). Under a realm that declares none, its own pin decides, and a pin
 // that isn't a release selects the latest schemas, as lint does.
-func TestSchemaValidatorOwnPinStopsInheritance(t *testing.T) {
+func TestSchemaValidatorParentPinWins(t *testing.T) {
 	top := t.TempDir()
 	writeRefsFile(t, top, "realm.json", `{"realm": {"id": "dev.app", "title": "t", "version": "1.0.0"}, `+
 		`"dependencies": [{"realm_id": "dev.steerspec.core", "version": "1.21.0"}], "sub_realms": ["sub"]}`)
@@ -340,5 +340,30 @@ func TestWritersStopWhenInterrupted(t *testing.T) {
 	// Interrupted before validation, with the schema in the cache.
 	if err := newSchemaValidator(ctx).validateEntityFile(p, before); !errors.Is(err, context.Canceled) {
 		t.Errorf("before validating: error = %v, want context.Canceled", err)
+	}
+}
+
+// A sub-realm's schemas follow its parent's manifest as validated: a parent
+// whose bytes change after the sub-realm took its pin gives the sub-realm the
+// new one.
+func TestSchemaValidatorForgetsInheritedSchemas(t *testing.T) {
+	manifest := func(id, pin, extra string) string {
+		return `{"$schema": "./_schema/realm.v1.schema.json", "realm": {"id": "` + id + `", "title": "t", "version": "1.0.0"}` +
+			`, "dependencies": [{"realm_id": "dev.steerspec.core", "version": "` + pin + `", "source": "../core/"}]` + extra + `}`
+	}
+	top := t.TempDir()
+	sub := filepath.Join(top, "sub")
+	writeRefsFile(t, top, "realm.json", manifest("dev.app", "1.21.0", `, "sub_realms": ["sub"]`))
+	writeRefsFile(t, sub, "realm.json", `{"$schema": "../_schema/realm.v1.schema.json", "realm": {"id": "dev.app.sub", "title": "s", "version": "1.0.0"}}`)
+
+	v := newSchemaValidator(context.Background())
+	if _, label := v.realmSchemaFor(sub); label != "dev.steerspec.core 1.21.0" {
+		t.Fatalf("label = %q, want the parent's pin on disk", label)
+	}
+	if err := v.validateRealmManifest(filepath.Join(top, "realm.json"), []byte(manifest("dev.app", "1.22.0", `, "sub_realms": ["sub"]`))); err != nil {
+		t.Fatal(err)
+	}
+	if _, label := v.realmSchemaFor(sub); label != "dev.steerspec.core 1.22.0" {
+		t.Errorf("label = %q, want the pin of the parent's validated bytes", label)
 	}
 }

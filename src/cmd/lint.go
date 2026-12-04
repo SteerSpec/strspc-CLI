@@ -369,8 +369,9 @@ type realmLinting struct {
 // sub-realm the manifest in dir lists, and of theirs in turn. A sub-realm
 // gets the schemas of its parent when the parent, or a realm above it,
 // declares dev.steerspec.core: a sub-realm must not repeat that dependency
-// (RLM-027, RM032), and strspc-manager lints it with the parent's schemas. One
-// under no core pin that pins core itself gets the schemas of its own pin. Each gets its own kind. A sub-realm whose pin
+// (RLM-027, RM032), and strspc-manager lints it with the parent's schemas.
+// When no realm above it declares core, a sub-realm that declares core itself
+// gets the schemas of its own pin. Each gets its own kind. A sub-realm whose pin
 // and kind match its parent's shares the parent's linter, so the same schemas
 // aren't fetched twice. A name that isn't a plain directory name, or a
 // manifest that can't be loaded, is skipped: realm validate reports it.
