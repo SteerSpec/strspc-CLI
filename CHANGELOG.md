@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.52.1](https://github.com/SteerSpec/strspc-CLI/compare/v1.52.0...v1.52.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* **deps:** bump strspc-manager to v1.67.0 ([#468](https://github.com/SteerSpec/strspc-CLI/issues/468)) ([fd15952](https://github.com/SteerSpec/strspc-CLI/commit/fd159521d09b3d2350609f34f4470bb4622793b9))
+
 ## [1.52.0](https://github.com/SteerSpec/strspc-CLI/compare/v1.51.0...v1.52.0) (2026-12-03)
 
 
