@@ -320,9 +320,9 @@ func (t *baseTree) contributorsOf(full string) ([]entity.Contributor, error) {
 	return list, nil
 }
 
-// errRealmBoundaryMove refuses a change that moves rules the base holds into
-// a Realm whose list the base doesn't give: one the base doesn't know, or one
-// with no contributors. Their new entries couldn't be checked against the
+// errRealmBoundaryMove refuses a change that moves rules the base holds,
+// from a Realm with a contributor list, into a Realm whose list the base
+// doesn't give: one the base doesn't know, or one with no contributors. Their new entries couldn't be checked against the
 // list of the Realm they come from (RD023).
 var errRealmBoundaryMove = errors.New("moves rules the base holds into a Realm with no contributor list at the base: add the Realm, with its contributors, in a change of its own, then move the rules")
 
@@ -341,8 +341,8 @@ var errRealmBoundaryMove = errors.New("moves rules the base holds into a Realm w
 //     the base list of the Realm that held the entity, with that of the Realm
 //     holding its path at the base, and, when the entity leaves its Realm, the
 //     head Realm's base list. A head Realm that is new to the base, or has no
-//     list there, can't take in rules from another Realm
-//     (errRealmBoundaryMove).
+//     list there, can't take in rules from a Realm with a list
+//     (errRealmBoundaryMove); rules from Realms with none move freely.
 func (t *baseTree) contributorsFor(full, headPath, repoDir string, headData []byte) ([]entity.Contributor, error) {
 	baseList, err := t.contributorsOf(full)
 	if err != nil {
@@ -388,7 +388,7 @@ func (t *baseTree) contributorsFor(full, headPath, repoDir string, headData []by
 		return baseList, nil
 	}
 	lists := [][]entity.Contributor{baseList}
-	crosses := false
+	crosses, listed := false, false
 	for _, o := range origins {
 		l, err := t.contributorsOf(o)
 		if err != nil {
@@ -400,12 +400,17 @@ func (t *baseTree) contributorsFor(full, headPath, repoDir string, headData []by
 		}
 		lists = append(lists, l)
 		crosses = crosses || id != headID
+		listed = listed || len(l) > 0
 	}
 	if crosses {
-		if !known || len(headList) == 0 {
+		switch {
+		case known && len(headList) > 0:
+			lists = append(lists, headList)
+		case listed:
 			return nil, fmt.Errorf("%s %w", full, errRealmBoundaryMove)
 		}
-		lists = append(lists, headList)
+		// From Realms with no list to one with none: nothing to check, as
+		// in strspc-manager.
 	}
 	return strictestLists(lists...), nil
 }
@@ -429,11 +434,18 @@ func (t *baseTree) realmOf(full string) (dir, id string, err error) {
 	return dir, id, nil
 }
 
-// originsOf returns the slash paths of the base files that held the entity
-// of headData, none when the base holds it nowhere: every file, anywhere in
-// the repository, whose entity has the same ID, full among them only when
-// the base holds that entity there. A head file with no entity ID to match
-// comes from the base file at full, if any.
+// originsOf returns the slash paths of the base files the entity of headData
+// comes from, none when it is new. An entity ID is unique within a Realm
+// only (RLM-013), and a Realm-qualified one changes with the move it would
+// have to find, so origins are told by ID and by what the head still holds:
+//   - full alone, when the base holds the same entity there: edited in place;
+//   - else every base file holding that ID whose path no longer holds it in
+//     the work tree (deleted, holding another entity, or a link): a move
+//     takes the entity from where it was, and a copy still in place, such as
+//     another Realm's entity of the same ID, is no source.
+//
+// A head file with no entity ID to match comes from the base file at full,
+// if any.
 func (t *baseTree) originsOf(full string, headData []byte) ([]string, error) {
 	ef, err := entity.Parse(headData)
 	if err != nil || ef.Entity.ID == "" {
@@ -446,7 +458,13 @@ func (t *baseTree) originsOf(full string, headData []byte) ([]string, error) {
 		ids := map[string][]string{}
 		for _, p := range slices.Sorted(maps.Keys(t.entries)) {
 			e := t.entries[p]
-			if e.kind != "blob" || underSchemaDir(p) || !isEntityFileName(path.Base(p)) {
+			// Regular files only. A link's blob is its target, not an
+			// entity; the file it points to, when in the repository, is
+			// read on its own. Skipped rather than refused: one outside
+			// the compared directory is none of the diff's business, and
+			// one inside it is refused by the listing of that directory.
+			if e.kind != "blob" || (e.mode != "100644" && e.mode != "100755") ||
+				underSchemaDir(p) || !isEntityFileName(path.Base(p)) {
 				continue
 			}
 			data, err := readBlob(e.sha, t.repoDir)
@@ -459,7 +477,50 @@ func (t *baseTree) originsOf(full string, headData []byte) ([]string, error) {
 		}
 		t.entityIDs = ids
 	}
-	return t.entityIDs[ef.Entity.ID], nil
+	id := ef.Entity.ID
+	held := t.entityIDs[id]
+	if slices.Contains(held, full) {
+		return []string{full}, nil
+	}
+	var origins []string
+	for _, p := range held {
+		still, err := t.headHolds(p, id)
+		if err != nil {
+			return nil, err
+		}
+		if !still {
+			origins = append(origins, p)
+		}
+	}
+	return origins, nil
+}
+
+// headHolds reports whether the work tree holds the entity id at the slash
+// path p, a regular file reached through no link: a link on the way, or a
+// path that is gone, holds nothing, as a link is never followed.
+func (t *baseTree) headHolds(p, id string) (bool, error) {
+	cur := resolvedPath(t.repoDir)
+	parts := strings.Split(p, "/")
+	for i, name := range parts {
+		cur = filepath.Join(cur, name)
+		fi, err := os.Lstat(cur)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			return false, nil
+		case err != nil:
+			return false, fmt.Errorf("accessing %s: %w", cur, err)
+		case isLinkOrJunction(cur, fi.Mode()):
+			return false, nil
+		case i < len(parts)-1 && !fi.IsDir(), i == len(parts)-1 && !fi.Mode().IsRegular():
+			return false, nil
+		}
+	}
+	data, err := os.ReadFile(cur)
+	if err != nil {
+		return false, fmt.Errorf("reading %s: %w", cur, err)
+	}
+	ef, err := entity.Parse(data)
+	return err == nil && ef.Entity.ID == id, nil
 }
 
 // strictestLists returns the contributors in every non-empty list: the

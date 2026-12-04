@@ -211,9 +211,12 @@ ancestry is unchecked, for its new files: a new sub-realm, however deep, takes t
 nearest ancestor the base holds, and a Realm moved to another directory keeps its own (by its ID).
 
 Rules the base holds keep the list of the Realm they come from, wherever in the repository that is,
-even when only part of it is diffed. Moved into another Realm, they are checked against both
-Realms' base lists, and a move into a Realm that is new or has no list at the base is refused: add
-the Realm, with its contributors, in a change of its own first. Here `strspc diff` is stricter than
+even when only part of it is diffed. A moved entity is found by its ID where the base held it and
+the change no longer does, so another Realm's entity of the same ID, left in place, isn't taken for
+its origin. Moved into another Realm, they are checked against both
+Realms' base lists. A move from a Realm with a list into one that is new or has no list at the base
+is refused: add the Realm, with its contributors, in a change of its own first. Between Realms that
+list no one, themselves or through an ancestor, rules move freely. Here `strspc diff` is stricter than
 strspc-manager's `CompareDir`, which matches files by path, so a moved file is new to it and only
 the Realm it lands in counts; it also climbs a single level of new sub-realms.
 
