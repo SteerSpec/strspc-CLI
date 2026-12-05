@@ -153,7 +153,7 @@ func diffEntity(euid, version string, addedBy ...string) []byte {
 
 // gitRepoWith commits base, then writes head to the working tree. Names may
 // hold directories.
-func gitRepoWith(t *testing.T, base, head map[string][]byte) string {
+func gitRepoWith(t testing.TB, base, head map[string][]byte) string {
 	t.Helper()
 	dir := t.TempDir()
 	run := func(args ...string) {

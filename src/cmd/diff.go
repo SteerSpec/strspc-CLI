@@ -138,6 +138,16 @@ func diffFile(headPath, baseRef, repoDir string, strict bool) (*result.Result, e
 		return nil, fmt.Errorf("%s at the base %w", rel, errDiffLink)
 	}
 
+	var baseData []byte
+	if inBase {
+		if baseData, err = readBlob(e.sha, repoDir); err != nil {
+			return nil, fmt.Errorf("reading %s at the base: %w", rel, err)
+		}
+		if bytes.Equal(baseData, headData) {
+			return &result.Result{}, nil // file unchanged, like diffDir
+		}
+	}
+
 	// RD023 checks against the base's list (CTRB-005): a change can't add
 	// its own author, or drop the list, to let its new notes through.
 	tree, err := writeBaseTree(base, baseRef, path.Dir(rel), repoDir)
@@ -153,13 +163,6 @@ func diffFile(headPath, baseRef, repoDir string, strict bool) (*result.Result, e
 
 	var res *result.Result
 	if inBase {
-		baseData, err := readBlob(e.sha, repoDir)
-		if err != nil {
-			return nil, fmt.Errorf("reading %s at the base: %w", rel, err)
-		}
-		if bytes.Equal(baseData, headData) {
-			return &result.Result{}, nil // file unchanged, like diffDir
-		}
 		res = rulediff.Compare(baseData, headData, opts...)
 	} else {
 		res = rulediff.CompareNew(headData, opts...)
@@ -206,6 +209,14 @@ func diffDir(headDir, baseRef, repoDir string, strict bool) (*result.Result, err
 		return nil, fmt.Errorf("diff %s: %w", headDir, err)
 	}
 	defer tree.close()
+	// The base files, read in one batch rather than a process each.
+	shas := make([]string, 0, len(baseFiles))
+	for _, e := range baseFiles {
+		shas = append(shas, e.sha)
+	}
+	if err := tree.prefetch(shas); err != nil {
+		return nil, fmt.Errorf("diff %s: reading the base: %w", headDir, err)
+	}
 
 	res := &result.Result{}
 	// The contributors of each file's Realm at the base, by directory: a walk
@@ -281,7 +292,7 @@ func diffDir(headDir, baseRef, repoDir string, strict bool) (*result.Result, err
 		e, inBase := baseFiles[full]
 		var baseData []byte
 		if inBase {
-			if baseData, err = readBlob(e.sha, repoDir); err != nil {
+			if baseData, err = tree.blob(e.sha); err != nil {
 				return fmt.Errorf("reading %s at the base: %w", full, err)
 			}
 			if bytes.Equal(baseData, headData) {
@@ -318,7 +329,7 @@ func diffDir(headDir, baseRef, repoDir string, strict bool) (*result.Result, err
 		if headFiles[full] {
 			continue
 		}
-		data, err := readBlob(baseFiles[full].sha, repoDir)
+		data, err := tree.blob(baseFiles[full].sha)
 		if err != nil {
 			return nil, fmt.Errorf("reading %s at the base: %w", full, err)
 		}
