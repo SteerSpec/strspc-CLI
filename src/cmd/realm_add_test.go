@@ -42,8 +42,11 @@ func TestRealmAddBasic(t *testing.T) {
 	if f.RuleSet.Version != "0.1.0" {
 		t.Errorf("got version %q, want %q", f.RuleSet.Version, "0.1.0")
 	}
-	if f.RuleSet.Hash != nil {
-		t.Errorf("expected nil hash, got %v", f.RuleSet.Hash)
+	// A Rule Set Hash, never null (RSTHSH-007, RL049).
+	if want, err := entity.ComputeHash(data); err != nil {
+		t.Fatal(err)
+	} else if f.RuleSet.Hash == nil || *f.RuleSet.Hash != want {
+		t.Errorf("rule_set.hash = %v, want %s", f.RuleSet.Hash, want)
 	}
 	if len(f.Rules) != 0 {
 		t.Errorf("expected empty rules, got %d", len(f.Rules))

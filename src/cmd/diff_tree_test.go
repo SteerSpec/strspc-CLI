@@ -1,9 +1,12 @@
 package cmd
 
 import (
+	"bytes"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/SteerSpec/strspc-CLI/src/internal/testutil"
@@ -13,11 +16,18 @@ import (
 // repository in dir, without touching the working tree.
 func commitBlob(t *testing.T, dir, mode, path, content string) {
 	t.Helper()
-	tmp := filepath.Join(t.TempDir(), "blob")
-	if err := os.WriteFile(tmp, []byte(content), 0o600); err != nil {
-		t.Fatal(err)
+	// The bytes as given: no line-ending or other filter, whatever the
+	// repository's or the platform's configuration.
+	cmd := exec.Command("git", "hash-object", "-w", "--no-filters", "--stdin")
+	cmd.Dir = dir
+	cmd.Stdin = strings.NewReader(content)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("git hash-object failed: %v\n%s", err, stderr.Bytes())
 	}
-	sha := gitRun(t, dir, "hash-object", "-w", tmp)
+	sha := strings.TrimSpace(string(out))
 	gitRun(t, dir, "update-index", "--add", "--cacheinfo", mode+","+sha+","+path)
 }
 

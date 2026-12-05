@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -137,7 +138,24 @@ func diffFile(headPath, baseRef, repoDir string, strict bool) (*result.Result, e
 		return nil, fmt.Errorf("%s at the base %w", rel, errDiffLink)
 	}
 
-	contributors, err := realmContributorsOf(headPath, repoDir)
+	var baseData []byte
+	if inBase {
+		if baseData, err = readBlob(e.sha, repoDir); err != nil {
+			return nil, fmt.Errorf("reading %s at the base: %w", rel, err)
+		}
+		if bytes.Equal(baseData, headData) {
+			return &result.Result{}, nil // file unchanged, like diffDir
+		}
+	}
+
+	// RD023 checks against the base's list (CTRB-005): a change can't add
+	// its own author, or drop the list, to let its new notes through.
+	tree, err := writeBaseTree(base, baseRef, path.Dir(rel), repoDir)
+	if err != nil {
+		return nil, fmt.Errorf("diff %s: %w", headPath, err)
+	}
+	defer tree.close()
+	contributors, err := tree.contributorsFor(rel, headPath, repoDir, headData)
 	if err != nil {
 		return nil, fmt.Errorf("diff %s: %w", headPath, err)
 	}
@@ -145,13 +163,6 @@ func diffFile(headPath, baseRef, repoDir string, strict bool) (*result.Result, e
 
 	var res *result.Result
 	if inBase {
-		baseData, err := readBlob(e.sha, repoDir)
-		if err != nil {
-			return nil, fmt.Errorf("reading %s at the base: %w", rel, err)
-		}
-		if bytes.Equal(baseData, headData) {
-			return &result.Result{}, nil // file unchanged, like diffDir
-		}
 		res = rulediff.Compare(baseData, headData, opts...)
 	} else {
 		res = rulediff.CompareNew(headData, opts...)
@@ -191,20 +202,30 @@ func diffDir(headDir, baseRef, repoDir string, strict bool) (*result.Result, err
 		return nil, fmt.Errorf("diff %s: %w", headDir, err)
 	}
 
+	// RD023 checks against the base's lists (CTRB-005): a change can't add
+	// its own author, or drop a list, to let its new notes through.
+	tree, err := writeBaseTree(base, baseRef, relDir, repoDir)
+	if err != nil {
+		return nil, fmt.Errorf("diff %s: %w", headDir, err)
+	}
+	defer tree.close()
+	// The base files, read in one batch rather than a process each.
+	shas := make([]string, 0, len(baseFiles))
+	for _, e := range baseFiles {
+		shas = append(shas, e.sha)
+	}
+	if err := tree.prefetch(shas); err != nil {
+		return nil, fmt.Errorf("diff %s: reading the base: %w", headDir, err)
+	}
+
 	res := &result.Result{}
-	// The contributors of each file's Realm, by directory: a walk from a
-	// parent Realm reaches its sub-realms, and one from above reaches several
-	// Realms.
-	contributors := map[string][]entity.Contributor{}
-	contributorsOf := func(file string) ([]entity.Contributor, error) {
-		dir := filepath.Dir(file)
-		list, seen := contributors[dir]
-		if !seen {
-			var err error
-			if list, err = realmContributorsOf(file, repoDir); err != nil {
-				return nil, fmt.Errorf("diff %s: %w", file, err)
-			}
-			contributors[dir] = list
+	// The contributors of each file's Realm at the base, by directory: a walk
+	// from a parent Realm reaches its sub-realms, and one from above reaches
+	// several Realms.
+	contributorsOf := func(full, headPath string, headData []byte) ([]entity.Contributor, error) {
+		list, err := tree.contributorsFor(full, headPath, repoDir, headData)
+		if err != nil {
+			return nil, fmt.Errorf("diff %s: %w", full, err)
 		}
 		return list, nil
 	}
@@ -271,14 +292,14 @@ func diffDir(headDir, baseRef, repoDir string, strict bool) (*result.Result, err
 		e, inBase := baseFiles[full]
 		var baseData []byte
 		if inBase {
-			if baseData, err = readBlob(e.sha, repoDir); err != nil {
+			if baseData, err = tree.blob(e.sha); err != nil {
 				return fmt.Errorf("reading %s at the base: %w", full, err)
 			}
 			if bytes.Equal(baseData, headData) {
 				return nil // file unchanged — nothing to validate
 			}
 		}
-		list, listErr := contributorsOf(p)
+		list, listErr := contributorsOf(full, p, headData)
 		if listErr != nil {
 			return listErr
 		}
@@ -308,7 +329,7 @@ func diffDir(headDir, baseRef, repoDir string, strict bool) (*result.Result, err
 		if headFiles[full] {
 			continue
 		}
-		data, err := readBlob(baseFiles[full].sha, repoDir)
+		data, err := tree.blob(baseFiles[full].sha)
 		if err != nil {
 			return nil, fmt.Errorf("reading %s at the base: %w", full, err)
 		}
@@ -338,7 +359,7 @@ func diffDir(headDir, baseRef, repoDir string, strict bool) (*result.Result, err
 		})
 	}
 
-	realms, err := compareBaseRealms(base, relDir, headDir, repoDir, strict)
+	realms, err := compareBaseRealms(tree, relDir, headDir, strict)
 	if err != nil {
 		return nil, err
 	}
@@ -348,17 +369,17 @@ func diffDir(headDir, baseRef, repoDir string, strict bool) (*result.Result, err
 	return res, nil
 }
 
-// gitRoot returns the root of the git repository that contains path.
-func gitRoot(path string) (string, error) {
-	dir := path
-	if info, err := os.Stat(path); err == nil && !info.IsDir() {
-		dir = filepath.Dir(path)
+// gitRoot returns the root of the git repository that contains p.
+func gitRoot(p string) (string, error) {
+	dir := p
+	if info, err := os.Stat(p); err == nil && !info.IsDir() {
+		dir = filepath.Dir(p)
 	}
 	cmd := exec.Command("git", "-C", dir, "rev-parse", "--show-toplevel")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("not a git repository: %s (git error: %w, output: %s)",
-			path, err, strings.TrimSpace(string(out)))
+			p, err, strings.TrimSpace(string(out)))
 	}
 	return strings.TrimSpace(string(out)), nil
 }

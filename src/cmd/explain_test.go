@@ -85,8 +85,8 @@ func TestExplainList(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	lines := strings.Split(strings.TrimSpace(output), "\n")
-	if len(lines) != 169 {
-		t.Fatalf("listed %d codes, want 169", len(lines))
+	if len(lines) != 172 {
+		t.Fatalf("listed %d codes, want 172", len(lines))
 	}
 	// CHK codes sort ahead of the manager's, which start at EC001.
 	if !strings.HasPrefix(lines[0], "CHK002") || !strings.HasPrefix(lines[1], "CHK003") {
@@ -130,8 +130,8 @@ func TestExplainListJSON(t *testing.T) {
 	if jsonErr := json.Unmarshal([]byte(output), &got); jsonErr != nil {
 		t.Fatalf("output is not valid JSON: %v\noutput: %s", jsonErr, output)
 	}
-	if len(got) != 169 {
-		t.Fatalf("listed %d codes, want 169", len(got))
+	if len(got) != 172 {
+		t.Fatalf("listed %d codes, want 172", len(got))
 	}
 	for _, entry := range got {
 		for _, key := range []string{"code", "title", "description", "fix", "docs", "module", "severity"} {
@@ -298,7 +298,7 @@ func TestRealmValidateRecursiveExplainOncePerCodeAcrossGroups(t *testing.T) {
 }
 
 func TestCheckExplainHuman(t *testing.T) {
-	dir, _ := setupCheckProject(t, "null", []string{"I"})
+	dir, _ := setupCheckProject(t, "null", nil)
 
 	output, err := runCheckCmd(t, dir, "--explain")
 	assertExit(t, err, exitOK)
@@ -307,7 +307,7 @@ func TestCheckExplainHuman(t *testing.T) {
 }
 
 func TestCheckExplainJSON(t *testing.T) {
-	dir, _ := setupCheckProject(t, "null", []string{"I"})
+	dir, _ := setupCheckProject(t, "null", nil)
 
 	output, err := runCheckCmd(t, dir, "--format", "json", "--explain")
 	assertExit(t, err, exitOK)
@@ -325,7 +325,7 @@ func TestCheckExplainJSON(t *testing.T) {
 }
 
 func TestCheckJSONWithoutExplainOmitsExplanation(t *testing.T) {
-	dir, _ := setupCheckProject(t, "null", []string{"I"})
+	dir, _ := setupCheckProject(t, "null", nil)
 
 	output, err := runCheckCmd(t, dir, "--format", "json")
 	assertExit(t, err, exitOK)
@@ -333,7 +333,7 @@ func TestCheckJSONWithoutExplainOmitsExplanation(t *testing.T) {
 }
 
 func TestCheckExplainRejectedWithGitHubFormat(t *testing.T) {
-	dir, _ := setupCheckProject(t, "null", []string{"I"})
+	dir, _ := setupCheckProject(t, "null", nil)
 
 	_, err := runCheckCmd(t, dir, "--format", "github", "--explain")
 	assertExit(t, err, exitConfig)

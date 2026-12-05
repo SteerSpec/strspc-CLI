@@ -204,7 +204,26 @@ only provider (CTRB-001, CTRB-002). When the Realm lists `realm.contributors`, t
 one of them (CTRB-005), and a sub-realm uses its parent's list (CTRB-006). An `@handle` or an email
 address is refused; `realm rewrite-added-by` migrates files that still hold them, and `strspc lint`
 reports any left (`RL032`, an error). `strspc diff` fails on a new rule or note by someone the Realm
-doesn't list (`RD023`, an error).
+doesn't list (`RD023`, an error). The list it checks against is the base's, so a change that adds
+its own author to `contributors`, or removes the list, doesn't let its new entries through: add a
+contributor in a change of its own first. Only a new Realm with no base contributor list in its
+ancestry is unchecked, for its new files: a new sub-realm, however deep, takes the base list of its
+nearest ancestor the base holds, and a Realm moved to another directory keeps its own (by its ID).
+
+Rules the base holds keep the list of the Realm they come from, wherever in the repository that is,
+even when only part of it is diffed. A moved entity is found by its ID where the base held it and
+the change no longer does, so another Realm's entity of the same ID, left in place, isn't taken for
+its origin, and a file edited where it is is never a move. A rule moved within its Realm keeps that
+Realm's list alone, even if another Realm deletes an entity of the same ID. Moved into another
+Realm, they are checked against both Realms' base lists, so a move between Realms that list no one
+in common fails `RD023`. A move from a Realm with a list into one that is new or has no list at the
+base is refused, as is a change that renames a Realm's ID and edits its rules: structural changes
+and content edits go in separate changes, the structural one first. Between Realms that list no
+one, themselves or through an ancestor, rules move freely. A `realm.json` the base holds as a link
+fails a diff that compares its Realm, a parent of it or a Realm below it, and a rule moved from
+under it; one elsewhere in the repository doesn't. Here `strspc diff` is stricter than
+strspc-manager's `CompareDir`, which matches files by path, so a moved file is new to it and only
+the Realm it lands in counts.
 
 `realm contributor` edits the list, so realm.json is never edited by hand. A sub-realm's list is its
 parent's, so it is edited there:

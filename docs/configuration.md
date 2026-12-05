@@ -5,7 +5,7 @@ Back to the [README](../README.md).
 ## Configure a project
 
 `strspc init` writes `.strspc/config.yaml` and a `.strspc/.gitignore` that keeps `cache.db` and
-`cache/` out of version control. Pass `--provider null` for an offline setup without an API key, and
+`cache/` out of version control. Pass `--provider null` for an offline setup without an API key (its `fail_on` is left commented out, SPCFGFAIL-004), and
 `--force` to overwrite. This example adds a local realm to the generated config
 ([SPEC §2.9](https://github.com/SteerSpec/strspc-manager/blob/v1.47.1/docs/SPEC.md#29-configuration)):
 
@@ -39,7 +39,7 @@ refs:
 | `evaluator.model`, `evaluator.effort` | Model and reasoning effort passed to the provider |
 | `cache.ttl` | How long evaluations and `@latest` lookups stay valid |
 | `evaluate_on` | Rule states sent to the evaluator; other states are skipped. Absent, it is D, P and I (SPCFG-012); an empty list evaluates nothing |
-| `fail_on` | Rule states whose violations fail the check; other violations are warnings. Each must be in `evaluate_on`, since only an evaluated rule can be violated (SPCFG-013): otherwise `strspc check` exits 2, as do `rule verify`, `refs` and `standards`, and `strspc doctor` fails `config.states` |
+| `fail_on` | Rule states whose violations fail the check; other violations are warnings. A rule in one of them that is sent to the evaluator and gets no result counts as violated (SPCFGFAIL-003). Each state must be in `evaluate_on`, since only an evaluated rule can be violated (SPCFG-013), and a `fail_on` that names a state needs an evaluator: an `evaluator.provider` that isn't null, absent, `static` or `static-only` (SPCFGFAIL-004, SPCFG-014). Otherwise `strspc check` exits 2, as do `rule verify`, `refs` and `standards`, and `strspc doctor` fails `config.states`. `strspc init --provider null` leaves `fail_on` commented out |
 | `refs.coverage` | Coverage sets for `strspc refs`: every rule of `entities`, in `states` (D, P and I by default), must be cited by a file that `files` matches. See [coverage sets](validate.md#check-that-every-rule-is-cited) |
 
 > [!TIP]
@@ -100,7 +100,7 @@ install
 ...
 credentials
   ⚠ provider   ANTHROPIC_API_KEY is not set: strspc check exits 3 until it is
-               → export ANTHROPIC_API_KEY, or set evaluator.provider: null
+               → export ANTHROPIC_API_KEY, or set evaluator.provider: null and remove fail_on
 ...
 0 failed, 2 warning(s), 15 passed, 1 skipped, 1 info
 ```

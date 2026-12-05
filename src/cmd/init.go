@@ -50,10 +50,7 @@ cache:
   ttl: 24h                # how long cached evaluations stay valid
 
 # Which rule states cause a failure (state codes: D, A, P, I, R, T)
-fail_on:
-  - I                     # Implemented rules block merges when violated
-  # - P                   # uncomment to also enforce Published rules
-
+%[5]s
 # Which rule states are sent to the AI evaluator (default: D, P, I)
 # evaluate_on: [D, P, I]
 `
@@ -63,9 +60,23 @@ func renderDefaultConfig(provider string) string {
 	return renderConfig(defaultCoreSource, provider)
 }
 
+// failOnBlock is the fail_on of a config with an evaluator.
+const failOnBlock = `fail_on:
+  - I                     # Implemented rules block merges when violated
+  # - P                   # uncomment to also enforce Published rules
+`
+
+// failOnBlockNoEvaluator is the fail_on of a config without one, left
+// commented out: a fail_on needs an evaluator (SPCFGFAIL-004).
+const failOnBlockNoEvaluator = `# A fail_on needs an evaluator (SPCFGFAIL-004): set evaluator.provider first.
+# fail_on:
+#   - I                   # Implemented rules block merges when violated
+`
+
 // renderConfig fills defaultConfigTemplate with source and provider. The
 // comments name what the provider needs and its default model; for null,
 // those of the default provider, which uncommenting the provider brings back.
+// Without an evaluator, fail_on is left commented out (SPCFGFAIL-004).
 func renderConfig(source, provider string) string {
 	p := lookupEvalProvider(provider)
 	if p == nil {
@@ -75,7 +86,11 @@ func renderConfig(source, provider string) string {
 	if p.keyEnv != "" {
 		needs = "requires " + p.keyEnv
 	}
-	return fmt.Sprintf(defaultConfigTemplate, source, provider, needs, p.defaultModel)
+	failOn := failOnBlock
+	if isStaticProviderName(provider) {
+		failOn = failOnBlockNoEvaluator
+	}
+	return fmt.Sprintf(defaultConfigTemplate, source, provider, needs, p.defaultModel, failOn)
 }
 
 // strspcGitignore keeps cache artifacts out of version control.
@@ -97,7 +112,7 @@ enables the ` + defaultEvalProvider + ` evaluator and fails on violated Implemen
 
 Examples:
   strspc init
-  strspc init --provider null ./my-project   # offline: static checks only`,
+  strspc init --provider null ./my-project   # offline: static checks only, no fail_on`,
 		Args:          cobra.MaximumNArgs(1),
 		SilenceUsage:  true,
 		SilenceErrors: true,

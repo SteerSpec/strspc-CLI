@@ -252,7 +252,7 @@ func TestRealmValidateDuplicateEUID(t *testing.T) {
 	// Two entity files with the same EUID → RM006.
 	entityJSON := `{
   "entity": {"id": "DUP", "title": "Duplicate"},
-  "rule_set": {"version": "1.0.0", "timestamp": "2026-01-01T00:00:00Z", "hash": null},
+  "rule_set": {"version": "1.0.0", "timestamp": "2026-01-01T00:00:00Z", "hash": "blake3:95f55703972f94ea62e1079ebc38105556c02d190f46e254512a2fa615fba561"},
   "rules": [],
   "notes": []
 }`
@@ -429,7 +429,7 @@ func TestRealmValidateRecursiveCrossRef(t *testing.T) {
 	// LintRealm should catch this as RL012.
 	entityJSON := `{
   "entity": {"id": "SUB", "title": "Sub Entity"},
-  "rule_set": {"version": "1.0.0", "timestamp": "2026-01-01T00:00:00Z", "hash": null},
+  "rule_set": {"version": "1.0.0", "timestamp": "2026-01-01T00:00:00Z", "hash": "blake3:082e8bb65d4f89a4da4b9724f2f1a800c2b2b389782346cad537a34f901d93cd"},
   "rules": [
     {
       "id": "SUB-001",
@@ -466,7 +466,7 @@ func TestRealmValidateRecursiveGroupedOutput(t *testing.T) {
 	// scoped to the sub-realm path.
 	entityJSON := `{
   "entity": {"id": "DUP", "title": "Duplicate"},
-  "rule_set": {"version": "1.0.0", "timestamp": "2026-01-01T00:00:00Z", "hash": null},
+  "rule_set": {"version": "1.0.0", "timestamp": "2026-01-01T00:00:00Z", "hash": "blake3:95f55703972f94ea62e1079ebc38105556c02d190f46e254512a2fa615fba561"},
   "rules": [],
   "notes": []
 }`

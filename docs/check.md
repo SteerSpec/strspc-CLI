@@ -37,8 +37,8 @@ never evaluated. The check only writes inside `.strspc/` (`cache/`, `cache.db`).
 | Exit code | Meaning |
 | --------- | ------- |
 | `0` | No violation of a rule in a `fail_on` state (warnings may have been reported) |
-| `1` | At least one rule in a `fail_on` state was violated |
-| `2` | Configuration (empty `rules:`, unknown state code or provider, unsafe endpoint), rule resolution or diff collection failed |
+| `1` | At least one rule in a `fail_on` state was violated, or got no result from the provider (SPCFGFAIL-003) |
+| `2` | Configuration (empty `rules:`, unknown state code or provider, unsafe endpoint, a `fail_on` without an evaluator), rule resolution or diff collection failed |
 | `3` | AI provider unavailable: no `ANTHROPIC_API_KEY`, rejected credentials (401/403), unreachable endpoint, or every request failed (a key without workspace scope, a rejected schema) |
 
 ## How evaluation works
@@ -53,7 +53,14 @@ The flow follows
 2. Collect the diff. An empty diff ends evaluation with `RE004`.
 3. Look each rule up in the cache, and send only the misses, one request per owning entity.
 4. Get one verdict per rule, then re-read the diff for each violated rule to confirm it or withdraw it.
-5. Report the results. A provider failure for a rule is warning `RE002`, which doesn't block on its own.
+5. Report the results. A provider failure for a rule, or a response with no verdict for it, is
+   `RE002`: a warning, except for a rule in a `fail_on` state, which counts as violated and fails the
+   check (SPCFGFAIL-003). That holds for every rule in a state of both `fail_on` and `evaluate_on`
+   that was sent and got no verdict, whatever `RE002` says: the check reads which rules the provider
+   judged, and raises the `RE002` of the rule and of its entity. A request the provider reports as
+   partly failed (the diff or a hunk too large to send whole, a part of it left unanswered) may have
+   judged its rules on part of the diff, so only its `violated` verdicts count: its other rules in a
+   `fail_on` state fail the check, and none of its verdicts is cached.
 
 Only Claude is implemented. With provider `claude` and no key the check exits 3 rather than falling
 back, so pass `--static-only` for structural checks. Cached verdicts expire after `cache.ttl`, and
@@ -110,8 +117,10 @@ decides, and the config must match it:
 When neither schema is cached and the network can't be reached, the check exits 2 and asks you to run `strspc schema fetch`. A
 latest copy that is there but isn't a usable schema also exits 2, without falling back to the release
 copy: run `strspc schema clear`, then `strspc schema fetch`. A
-config that passes the schema still exits 2 on an unknown `evaluator.provider`, and on a `fail_on`
-state that `evaluate_on` leaves out (SPCFG-013), even with `--static-only` or without an API key.
+config that passes the schema still exits 2 on an unknown `evaluator.provider`, on a `fail_on`
+state that `evaluate_on` leaves out (SPCFG-013), and on a `fail_on` that names a state in a config
+with no evaluator: `evaluator.provider` null, absent, `static` or `static-only` (SPCFGFAIL-004, SPCFG-014).
+Both hold even with `--static-only` or without an API key: they judge the config, not the run.
 
 Every command that uses the config validates it the same way first: `refs`, `rule show`,
 `standards`, `rule verify`, `sync`, `status`, and `realm dep upgrade` before it rewrites the pins in

@@ -13,7 +13,7 @@ import (
 
 const validEntityJSON = `{
   "entity": {"id": "TST", "title": "Test Entity"},
-  "rule_set": {"version": "1.0.0", "timestamp": "2026-01-01T00:00:00Z", "hash": null},
+  "rule_set": {"version": "1.0.0", "timestamp": "2026-01-01T00:00:00Z", "hash": "blake3:1e4a56ecd19b975e6a1a8fe2670a5b94bd49464167a800889bcd2f09d8617c9f"},
   "rules": [
     {"id": "TST-001", "revision": 0, "state": "D", "body": "MUST be a test rule.", "added_by": "github:test", "added_at": "2026-01-01"}
   ],
@@ -29,7 +29,7 @@ const invalidEntityJSON = `{
 
 const crossRefEntityA = `{
   "entity": {"id": "ENT", "title": "Entity A"},
-  "rule_set": {"version": "1.0.0", "timestamp": "2026-01-01T00:00:00Z", "hash": null},
+  "rule_set": {"version": "1.0.0", "timestamp": "2026-01-01T00:00:00Z", "hash": "blake3:d757337705e5504207b5673333f3f06d3f3f8a7ced7bd8ee3b964eea8be45a38"},
   "rules": [
     {"id": "ENT-001", "revision": 0, "state": "D", "body": "MUST be rule A.", "added_by": "github:test", "added_at": "2026-01-01"}
   ],
@@ -38,7 +38,7 @@ const crossRefEntityA = `{
 
 const crossRefEntityB = `{
   "entity": {"id": "RUL", "title": "Entity B"},
-  "rule_set": {"version": "1.0.0", "timestamp": "2026-01-01T00:00:00Z", "hash": null},
+  "rule_set": {"version": "1.0.0", "timestamp": "2026-01-01T00:00:00Z", "hash": "blake3:2f17b39257f21ea6ae3f851162f79c44e5397a12610b60ca1323f8ffd84cc426"},
   "rules": [
     {"id": "RUL-001", "revision": 0, "state": "D", "body": "Supersedes missing.", "added_by": "github:test", "added_at": "2026-01-01", "supersedes": "RUL-099"}
   ],

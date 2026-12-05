@@ -33,6 +33,13 @@ func setupValidateInherit(t *testing.T) (rules, lib string) {
 // error and the severity of each code it reports.
 func validateCodes(t *testing.T, args ...string) (map[string]result.Severity, error) {
 	t.Helper()
+	// The fixtures leave rule_set.hash null, which lint refuses (RL049):
+	// give the realm its hashes first, and the dev.lib it depends on when
+	// that can be read (some tests break it on purpose).
+	if out, err := testutil.ExecuteCommand(NewRootCmd(), "entity", "rehash", "--all", "--dir", args[0]); err != nil {
+		t.Fatalf("rehashing %s: %v\n%s", args[0], err, out)
+	}
+	_, _ = testutil.ExecuteCommand(NewRootCmd(), "entity", "rehash", "--all", "--dir", filepath.Join(filepath.Dir(args[0]), "lib"))
 	out, err := testutil.ExecuteCommand(NewRootCmd(), append([]string{"realm", "validate", "--json"}, args...)...)
 	var diags []result.Diagnostic
 	if jerr := json.Unmarshal([]byte(out), &diags); jerr != nil {
