@@ -723,6 +723,17 @@ func TestDiffContributorsMatchCompareDir(t *testing.T) {
 			},
 			"new",
 		},
+		// Since strspc-manager v1.68.0, CompareDir climbs the whole ID
+		// ancestry to the nearest base Realm's list, as the CLI does.
+		"two new levels of sub-realms, in a directory of their own": {
+			map[string][]byte{"rules/realm.json": manifestJSON(t, "dev.test", testContributors)},
+			map[string][]byte{
+				"auth/realm.json":      manifestJSON(t, "dev.test.auth", nil, "deep"),
+				"auth/deep/realm.json": manifestJSON(t, "dev.test.auth.deep", nil),
+				"auth/deep/DEP.json":   diffEntity("DEP", "0.1.0", "github:carol"),
+			},
+			".",
+		},
 		"a Realm moved to another directory": {
 			map[string][]byte{"rules/realm.json": manifestJSON(t, "dev.test", testContributors), "rules/ENT.json": diffEntity("ENT", "0.1.0", "github:alice")},
 			map[string][]byte{
@@ -736,8 +747,9 @@ func TestDiffContributorsMatchCompareDir(t *testing.T) {
 	}
 	type departure struct {
 		fixture
-		refuse bool // the CLI refuses the change (errRealmBoundaryMove)
-		extra  int  // the RD023s the CLI reports beyond CompareDir's
+		refuse    bool  // the CLI refuses the change (errRealmBoundaryMove)
+		refuseErr error // when set, the error it refuses with instead
+		extra     int   // the RD023s the CLI reports beyond CompareDir's
 	}
 	lax := append(slices.Clone(testContributors), entity.Contributor{ID: "github:carol"})
 	held := map[string][]byte{
@@ -759,19 +771,6 @@ func TestDiffContributorsMatchCompareDir(t *testing.T) {
 			map[string][]byte{"rules/ENT.json": nil, "empty/ENT.json": diffEntity("ENT", "0.2.0", "github:alice", "github:carol")},
 			".",
 		}, refuse: true},
-		// strspc-manager climbs one level of new sub-realms by ID to a base
-		// Realm's list; the CLI climbs the whole ID ancestry. (Under the
-		// parent's directory, the base Realm holding the path gives the list
-		// in both.)
-		"two new levels of sub-realms, in a directory of their own": {fixture: fixture{
-			map[string][]byte{"rules/realm.json": manifestJSON(t, "dev.test", testContributors)},
-			map[string][]byte{
-				"auth/realm.json":      manifestJSON(t, "dev.test.auth", nil, "deep"),
-				"auth/deep/realm.json": manifestJSON(t, "dev.test.auth.deep", nil),
-				"auth/deep/DEP.json":   diffEntity("DEP", "0.1.0", "github:carol"),
-			},
-			".",
-		}, extra: 1},
 		"rules moved into a new Realm": {fixture: fixture{
 			held,
 			map[string][]byte{
@@ -781,6 +780,18 @@ func TestDiffContributorsMatchCompareDir(t *testing.T) {
 			},
 			".",
 		}, refuse: true},
+		// A Realm whose realm.json has no ID can't be matched to any base
+		// list: CompareDir checks its file against the fallback list, the
+		// CLI refuses it. The linked-manifest guards can't be written in
+		// these plain-file fixtures; diff_regressions_test.go covers them.
+		"a new file in a Realm with no ID": {fixture: fixture{
+			map[string][]byte{"rules/realm.json": manifestJSON(t, "dev.test", testContributors)},
+			map[string][]byte{
+				"x/realm.json": []byte(`{"realm":{"title":"T","version":"0.1.0"}}`),
+				"x/NEW.json":   diffEntity("NEW", "0.1.0", "github:carol"),
+			},
+			"x",
+		}, refuse: true, refuseErr: errRealmWithoutID},
 	}
 	all := map[string]departure{}
 	for name, tc := range cases {
@@ -824,7 +835,11 @@ func TestDiffContributorsMatchCompareDir(t *testing.T) {
 			repo := gitRepoWith(t, tc.base, tc.head)
 			out, diffErr := testutil.ExecuteCommand(NewRootCmd(), "diff", filepath.Join(repo, filepath.FromSlash(tc.at)))
 			if tc.refuse {
-				if !errors.Is(diffErr, errRealmBoundaryMove) {
+				wantErr := errRealmBoundaryMove
+				if tc.refuseErr != nil {
+					wantErr = tc.refuseErr
+				}
+				if !errors.Is(diffErr, wantErr) {
 					t.Errorf("CompareDir reports %d RD023; strspc diff should refuse: %v\n%s", want, diffErr, out)
 				}
 				return

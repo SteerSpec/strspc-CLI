@@ -689,9 +689,8 @@ func (t *baseTree) realmList(id string) ([]entity.Contributor, bool, error) {
 	if id == "" {
 		return nil, false, nil
 	}
-	// Climb the whole ID ancestry to the nearest Realm the base holds:
-	// strspc-manager climbs one level, so a sub-realm two levels below the
-	// base's would have no list there.
+	// Climb the whole ID ancestry to the nearest Realm the base holds, as
+	// strspc-manager's CompareDir does since v1.68.0.
 	dirs := t.ids[id]
 	for len(dirs) == 0 {
 		if len(t.linked) > 0 {

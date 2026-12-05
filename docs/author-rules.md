@@ -223,7 +223,7 @@ one, themselves or through an ancestor, rules move freely. A `realm.json` the ba
 fails a diff that compares its Realm, a parent of it or a Realm below it, and a rule moved from
 under it; one elsewhere in the repository doesn't. Here `strspc diff` is stricter than
 strspc-manager's `CompareDir`, which matches files by path, so a moved file is new to it and only
-the Realm it lands in counts; it also climbs a single level of new sub-realms.
+the Realm it lands in counts.
 
 `realm contributor` edits the list, so realm.json is never edited by hand. A sub-realm's list is its
 parent's, so it is edited there:

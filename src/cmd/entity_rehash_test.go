@@ -269,13 +269,13 @@ func TestEntityRehashAllSkipsNonEntityJSON(t *testing.T) {
 
 func TestEntityRehashRejectsNonEntityJSON(t *testing.T) {
 	dir := t.TempDir()
-	unrelated := filepath.Join(dir, "metadata.json")
+	unrelated := filepath.Join(dir, "META.json")
 	original := []byte(`{"name":"preserve-me"}` + "\n")
 	if err := os.WriteFile(unrelated, original, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
-	_, err := testutil.ExecuteCommand(NewRootCmd(), "entity", "rehash", "metadata", "--dir", dir)
+	_, err := testutil.ExecuteCommand(NewRootCmd(), "entity", "rehash", "META", "--dir", dir)
 	if err == nil || !strings.Contains(err.Error(), "not an entity file") {
 		t.Fatalf("expected 'not an entity file' error, got %v", err)
 	}
