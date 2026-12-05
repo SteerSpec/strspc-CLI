@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.53.0](https://github.com/SteerSpec/strspc-CLI/compare/v1.52.1...v1.53.0) (2026-12-05)
+
+
+### Features
+
+* **check:** a fail_on needs an evaluator, and an unjudged rule in it fails ([#472](https://github.com/SteerSpec/strspc-CLI/issues/472)) ([a975776](https://github.com/SteerSpec/strspc-CLI/commit/a975776557790fdf6800a2e0427cf4c24a233438))
+
+
+### Bug Fixes
+
+* **deps:** bump strspc-manager to v1.68.0 ([#474](https://github.com/SteerSpec/strspc-CLI/issues/474)) ([1503e44](https://github.com/SteerSpec/strspc-CLI/commit/1503e444d02ad904d3e4611efbda6d46744b7e2f))
+* **diff:** check RD023 against the base's contributors ([#471](https://github.com/SteerSpec/strspc-CLI/issues/471)) ([a1369e8](https://github.com/SteerSpec/strspc-CLI/commit/a1369e8dbd55ca1551a89595332c686d8d50cd86))
+* **diff:** fast in-place diffs, and no false moves from shared IDs or unrelated links ([#473](https://github.com/SteerSpec/strspc-CLI/issues/473)) ([1335cb0](https://github.com/SteerSpec/strspc-CLI/commit/1335cb074ca35962b4eb6724612ddedc2a3142e1))
+
 ## [1.52.1](https://github.com/SteerSpec/strspc-CLI/compare/v1.52.0...v1.52.1) (2026-12-04)
 
 
