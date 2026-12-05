@@ -238,3 +238,34 @@ func TestDiffCrossRealmMoveBesideSameIDDelete(t *testing.T) {
 		t.Errorf("err %v, want RD023 from C's list\n%s", err, out)
 	}
 }
+
+// The climb stops at the first level the base doesn't resolve while it holds
+// a linked manifest: a change in a new Realm a.b.c, with a readable a and a
+// link that may be a.b, is refused, not checked against a's list.
+func TestDiffClimbStopsAtAnUnresolvedLevelWithALink(t *testing.T) {
+	repo := t.TempDir()
+	gitRun(t, repo, "init", "-q")
+	writeFile(t, repo, "a/realm.json", string(manifestJSON(t, "a", []entity.Contributor{{ID: "github:alice"}, {ID: "github:mallory"}})))
+	writeFile(t, repo, "a/ENT.json", string(diffEntity("ENT", "0.1.0", "github:alice")))
+	writeFile(t, repo, "ab/real.json", string(manifestJSON(t, "a.b", aliceOnly)))
+	gitRun(t, repo, "add", "-A")
+	commitBlob(t, repo, "120000", "ab/realm.json", "real.json")
+	gitRun(t, repo, "-c", "user.email=t@example.com", "-c", "user.name=T", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "base")
+
+	writeFile(t, repo, "abc/realm.json", string(manifestJSON(t, "a.b.c", nil)))
+	writeFile(t, repo, "abc/NEW.json", string(diffEntity("NEW", "0.1.0", "github:mallory")))
+	for _, target := range []string{filepath.Join(repo, "abc"), filepath.Join(repo, "abc", "NEW.json")} {
+		if _, err := testutil.ExecuteCommand(NewRootCmd(), "diff", target); !errors.Is(err, errDiffLink) {
+			t.Errorf("diff %s: err = %v, want errDiffLink", target, err)
+		}
+	}
+
+	// A new file in a, the Realm the base resolves at its own level, passes.
+	if err := os.RemoveAll(filepath.Join(repo, "abc")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, repo, "a/OTH.json", string(diffEntity("OTH", "0.1.0", "github:alice")))
+	if out, err := testutil.ExecuteCommand(NewRootCmd(), "diff", filepath.Join(repo, "a")); err != nil {
+		t.Errorf("diff a: %v\n%s", err, out)
+	}
+}

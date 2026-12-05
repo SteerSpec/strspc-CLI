@@ -669,18 +669,18 @@ func (t *baseTree) realmList(id string) ([]entity.Contributor, bool, error) {
 	// Climb the whole ID ancestry to the nearest Realm the base holds:
 	// strspc-manager climbs one level, so a sub-realm two levels below the
 	// base's would have no list there.
-	asked := id
 	dirs := t.ids[id]
 	for len(dirs) == 0 {
+		if len(t.linked) > 0 {
+			// A linked manifest isn't read, so its Realm ID is unknown: it
+			// could be this level of the chain, whose list climbing past it
+			// would miss. Only an ID the base resolves at its own level is
+			// safe.
+			return nil, false, fmt.Errorf("the Realm %s could be the one of a realm.json the base holds as a link (%s/realm.json), which %w",
+				id, t.linked[0], errDiffLink)
+		}
 		k := strings.LastIndex(id, ".")
 		if k <= 0 {
-			if len(t.linked) > 0 {
-				// A linked manifest isn't read, so its Realm ID is unknown:
-				// it could be this Realm or an ancestor, whose list would
-				// then be missed.
-				return nil, false, fmt.Errorf("the Realm %s, or an ancestor of it, could be the one of a realm.json the base holds as a link (%s/realm.json), which %w",
-					asked, t.linked[0], errDiffLink)
-			}
 			return nil, false, nil
 		}
 		id = id[:k]
