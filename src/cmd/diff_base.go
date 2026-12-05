@@ -11,6 +11,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/SteerSpec/strspc-manager/src/entity"
@@ -138,6 +139,55 @@ func parseLsTree(ref string, out []byte) (map[string]baseEntry, error) {
 // readBlob returns the content of the blob sha.
 func readBlob(sha, repoDir string) ([]byte, error) {
 	return gitOutput(repoDir, "cat-file", "blob", sha)
+}
+
+// readBlobs returns the content of each blob of shas, by SHA, read through
+// one git cat-file --batch rather than a process per blob.
+func readBlobs(shas []string, repoDir string) (map[string][]byte, error) {
+	out := map[string][]byte{}
+	if len(shas) == 0 {
+		return out, nil
+	}
+	var in bytes.Buffer
+	seen := map[string]bool{}
+	for _, sha := range shas {
+		if !seen[sha] {
+			seen[sha] = true
+			in.WriteString(sha)
+			in.WriteByte('\n')
+		}
+	}
+	cmd := exec.Command("git", "-C", repoDir, "cat-file", "--batch")
+	cmd.Stdin = &in
+	raw, err := cmd.Output()
+	if err != nil {
+		return nil, &gitError{args: "cat-file --batch", cause: err}
+	}
+	for len(raw) > 0 {
+		header, rest, ok := bytes.Cut(raw, []byte{'\n'})
+		if !ok {
+			return nil, fmt.Errorf("git cat-file --batch: truncated output")
+		}
+		fields := strings.Fields(string(header))
+		if len(fields) != 3 {
+			return nil, fmt.Errorf("git cat-file --batch: %q", header)
+		}
+		size, err := strconv.Atoi(fields[2])
+		if err != nil || size < 0 || size+1 > len(rest) {
+			return nil, fmt.Errorf("git cat-file --batch: bad size in %q", header)
+		}
+		if fields[1] != "blob" {
+			return nil, fmt.Errorf("git cat-file --batch: %s is a %s, not a blob", fields[0], fields[1])
+		}
+		out[fields[0]] = rest[:size:size]
+		raw = rest[size+1:]
+	}
+	for _, sha := range shas {
+		if _, ok := out[sha]; !ok {
+			return nil, fmt.Errorf("git cat-file --batch: no content for %s", sha)
+		}
+	}
+	return out, nil
 }
 
 // isEntityFileName reports whether a file of this name is an entity file to
@@ -291,15 +341,55 @@ type baseTree struct {
 	// parent manifest above the root finds none.
 	root string
 	tmp  string
-	// ids holds, by realm ID, the slash path of the directory of each Realm
-	// the base holds.
-	ids map[string]string
+	// ids holds, by realm ID, the slash paths of the directories of the
+	// Realms the base holds with that ID, and dirs the ID of the Realm in
+	// each: a Realm ID can be held twice, and each Realm is told by its own
+	// manifest.
+	ids  map[string][]string
+	dirs map[string]string
+	// linked holds the directories of the realm.json links the base holds
+	// outside the Realms the diff compares, which no list is read from.
+	linked []string
 	// entries are the files the base holds in the whole repository, by
 	// slash path, and entityIDs, read from them when first needed, the files
 	// holding each entity ID.
 	entries   map[string]baseEntry
 	entityIDs map[string][]string
 	repoDir   string
+	// blobs caches blob contents by SHA, read in batches (readBlobs).
+	blobs map[string][]byte
+}
+
+// blob returns the content of the blob sha, from the cache when prefetch
+// read it.
+func (t *baseTree) blob(sha string) ([]byte, error) {
+	if data, ok := t.blobs[sha]; ok {
+		return data, nil
+	}
+	data, err := readBlob(sha, t.repoDir)
+	if err != nil {
+		return nil, err
+	}
+	t.blobs[sha] = data
+	return data, nil
+}
+
+// prefetch reads the blobs of shas the cache doesn't hold, in one batch.
+func (t *baseTree) prefetch(shas []string) error {
+	var missing []string
+	seen := map[string]bool{}
+	for _, sha := range shas {
+		if _, ok := t.blobs[sha]; !ok && !seen[sha] {
+			seen[sha] = true
+			missing = append(missing, sha)
+		}
+	}
+	got, err := readBlobs(missing, t.repoDir)
+	if err != nil {
+		return err
+	}
+	maps.Copy(t.blobs, got)
+	return nil
 }
 
 func (t *baseTree) close() { _ = os.RemoveAll(t.tmp) }
@@ -322,9 +412,11 @@ func (t *baseTree) contributorsOf(full string) ([]entity.Contributor, error) {
 
 // errRealmBoundaryMove refuses a change that moves rules the base holds,
 // from a Realm with a contributor list, into a Realm whose list the base
-// doesn't give: one the base doesn't know, or one with no contributors. Their new entries couldn't be checked against the
-// list of the Realm they come from (RD023).
-var errRealmBoundaryMove = errors.New("moves rules the base holds into a Realm with no contributor list at the base: add the Realm, with its contributors, in a change of its own, then move the rules")
+// doesn't give: one the base doesn't know, or one with no contributors. A
+// Realm whose ID the change renames is one the base doesn't know. Their new
+// entries couldn't be checked against the list of the Realm they come from
+// (RD023). Structural changes and content edits go in separate changes.
+var errRealmBoundaryMove = errors.New("moves rules the base holds into a Realm with no contributor list at the base, or renames their Realm, in the same change as it edits them: split the change, making the structural one (adding, renaming or moving the Realm, with its contributors) first, then edit the rules")
 
 // contributorsFor returns the contributors RD023 checks the entity file full
 // (a slash path from the repository root, at headPath in the work tree,
@@ -387,6 +479,29 @@ func (t *baseTree) contributorsFor(full, headPath, repoDir string, headData []by
 		}
 		return baseList, nil
 	}
+	// An entity ID is unique within a Realm (RLM-013): when the base held it
+	// in the head's Realm, that is where it moved from, and a file of the
+	// same ID another Realm deleted is no source of it.
+	if len(origins) > 1 {
+		var own []string
+		for _, o := range origins {
+			if dir, id, err := t.realmOf(o); err != nil {
+				return nil, err
+			} else if dir == headRel && id == headID && headID != "" {
+				own = append(own, o)
+			}
+		}
+		if len(own) > 0 {
+			origins = own
+		}
+	}
+	for _, o := range origins {
+		for _, d := range t.linked {
+			if d == "." || strings.HasPrefix(o, d+"/") {
+				return nil, fmt.Errorf("%s comes from %s, under %s/realm.json at the base, which %w", full, o, d, errDiffLink)
+			}
+		}
+	}
 	lists := [][]entity.Contributor{baseList}
 	crosses, listed := false, false
 	for _, o := range origins {
@@ -426,12 +541,7 @@ func (t *baseTree) realmOf(full string) (dir, id string, err error) {
 		return "", "", nil
 	}
 	dir = relSlash(t.root, d)
-	for rid, rd := range t.ids {
-		if rd == dir {
-			id = rid
-		}
-	}
-	return dir, id, nil
+	return dir, t.dirs[dir], nil
 }
 
 // originsOf returns the slash paths of the base files the entity of headData
@@ -454,8 +564,20 @@ func (t *baseTree) originsOf(full string, headData []byte) ([]string, error) {
 		}
 		return nil, nil //nolint:nilerr // no entity to have come from anywhere; Compare reports the file
 	}
+	id := ef.Entity.ID
+	// Edited in place, the common case: the base file at full holds the
+	// entity, and no other file need be read.
+	if e := t.entries[full]; isRegularBlob(e) && isEntityFileName(path.Base(full)) && !underSchemaDir(full) {
+		data, err := t.blob(e.sha)
+		if err != nil {
+			return nil, fmt.Errorf("reading %s at the base: %w", full, err)
+		}
+		if bf, err := entity.Parse(data); err == nil && bf.Entity.ID == id {
+			return []string{full}, nil
+		}
+	}
 	if t.entityIDs == nil {
-		ids := map[string][]string{}
+		var files, shas []string
 		for _, p := range slices.Sorted(maps.Keys(t.entries)) {
 			e := t.entries[p]
 			// Regular files only. A link's blob is its target, not an
@@ -463,21 +585,25 @@ func (t *baseTree) originsOf(full string, headData []byte) ([]string, error) {
 			// read on its own. Skipped rather than refused: one outside
 			// the compared directory is none of the diff's business, and
 			// one inside it is refused by the listing of that directory.
-			if e.kind != "blob" || (e.mode != "100644" && e.mode != "100755") ||
-				underSchemaDir(p) || !isEntityFileName(path.Base(p)) {
+			if !isRegularBlob(e) || underSchemaDir(p) || !isEntityFileName(path.Base(p)) {
 				continue
 			}
-			data, err := readBlob(e.sha, t.repoDir)
-			if err != nil {
-				return nil, fmt.Errorf("reading %s at the base: %w", p, err)
-			}
-			if bf, err := entity.Parse(data); err == nil && bf.Entity.ID != "" {
+			files = append(files, p)
+			shas = append(shas, e.sha)
+		}
+		// Read in one batch, and not cached: the index keeps the IDs only.
+		blobs, err := readBlobs(shas, t.repoDir)
+		if err != nil {
+			return nil, fmt.Errorf("reading the entity files at the base: %w", err)
+		}
+		ids := map[string][]string{}
+		for i, p := range files {
+			if bf, err := entity.Parse(blobs[shas[i]]); err == nil && bf.Entity.ID != "" {
 				ids[bf.Entity.ID] = append(ids[bf.Entity.ID], p)
 			}
 		}
 		t.entityIDs = ids
 	}
-	id := ef.Entity.ID
 	held := t.entityIDs[id]
 	if slices.Contains(held, full) {
 		return []string{full}, nil
@@ -543,20 +669,33 @@ func (t *baseTree) realmList(id string) ([]entity.Contributor, bool, error) {
 	// Climb the whole ID ancestry to the nearest Realm the base holds:
 	// strspc-manager climbs one level, so a sub-realm two levels below the
 	// base's would have no list there.
-	dir, ok := t.ids[id]
-	for !ok {
+	asked := id
+	dirs := t.ids[id]
+	for len(dirs) == 0 {
 		k := strings.LastIndex(id, ".")
 		if k <= 0 {
+			if len(t.linked) > 0 {
+				// A linked manifest isn't read, so its Realm ID is unknown:
+				// it could be this Realm or an ancestor, whose list would
+				// then be missed.
+				return nil, false, fmt.Errorf("the Realm %s, or an ancestor of it, could be the one of a realm.json the base holds as a link (%s/realm.json), which %w",
+					asked, t.linked[0], errDiffLink)
+			}
 			return nil, false, nil
 		}
 		id = id[:k]
-		dir, ok = t.ids[id]
+		dirs = t.ids[id]
 	}
-	list, err := t.contributorsOf(path.Join(dir, "realm.json"))
-	if err != nil {
-		return nil, false, err
+	// A Realm ID the base holds twice gives the lists of both.
+	var lists [][]entity.Contributor
+	for _, dir := range dirs {
+		list, err := t.contributorsOf(path.Join(dir, "realm.json"))
+		if err != nil {
+			return nil, false, err
+		}
+		lists = append(lists, list)
 	}
-	return list, true, nil
+	return strictestLists(lists...), true, nil
 }
 
 // bothContributorLists returns the contributors in both a and b, an empty
@@ -591,8 +730,10 @@ func relSlash(root, p string) string {
 }
 
 // writeBaseTree writes base, the entries ls-tree listed at ref under relDir,
-// and every realm.json at ref, wherever it is; one that isn't a regular file
-// fails, as diff can't tell which Realm its files belong to. Only
+// and every realm.json at ref, wherever it is, read in one batch. One that
+// isn't a regular file, in a Realm the diff compares (comparesRealm), fails,
+// as diff can't tell which Realm its files belong to; one elsewhere is
+// recorded, and a rule moved from under it refused (contributorsFor). Only
 // regular files are written, so no link of the base is followed or recreated,
 // and all through an os.Root, so nothing is written outside the tree.
 func writeBaseTree(base map[string]baseEntry, ref, relDir, repoDir string) (*baseTree, error) {
@@ -600,7 +741,7 @@ func writeBaseTree(base map[string]baseEntry, ref, relDir, repoDir string) (*bas
 	if err != nil {
 		return nil, fmt.Errorf("creating the base tree: %w", err)
 	}
-	t := &baseTree{tmp: tmp, ids: map[string]string{}, repoDir: repoDir}
+	t := &baseTree{tmp: tmp, ids: map[string][]string{}, dirs: map[string]string{}, repoDir: repoDir, blobs: map[string][]byte{}}
 	if resolved, err := filepath.EvalSymlinks(tmp); err == nil {
 		tmp = resolved
 	}
@@ -637,6 +778,7 @@ func writeBaseTree(base map[string]baseEntry, ref, relDir, repoDir string) (*bas
 	}
 	t.entries = all
 
+	var shas []string
 	for _, full := range slices.Sorted(maps.Keys(entries)) {
 		e := entries[full]
 		if e.kind == "commit" {
@@ -644,23 +786,34 @@ func writeBaseTree(base map[string]baseEntry, ref, relDir, repoDir string) (*bas
 			return nil, fmt.Errorf("%s at the base %w", full, errDiffSubmodule)
 		}
 		// Regular files only: no link is recreated or followed. A manifest
-		// that isn't one fails: skipped, its Realm would look gone, and its
-		// files unchecked (RD023).
-		if e.kind != "blob" || (e.mode != "100644" && e.mode != "100755") {
+		// that isn't one, in a Realm the diff compares, fails: skipped, its
+		// Realm would look gone, and its files unchecked (RD023). One
+		// elsewhere is recorded, and a file moved from under it refused.
+		if !isRegularBlob(e) {
 			if path.Base(full) == "realm.json" {
-				t.close()
-				return nil, fmt.Errorf("%s at the base %w", full, errDiffLink)
+				if dir := path.Dir(full); comparesRealm(dir, relDir) {
+					t.close()
+					return nil, fmt.Errorf("%s at the base %w", full, errDiffLink)
+				} else {
+					t.linked = append(t.linked, dir)
+				}
 			}
+			delete(entries, full)
 			continue
 		}
-		data, err := readBlob(e.sha, repoDir)
-		if err != nil {
-			t.close()
-			return nil, fmt.Errorf("reading %s at the base: %w", full, err)
-		}
+		shas = append(shas, e.sha)
+	}
+	if err := t.prefetch(shas); err != nil {
+		t.close()
+		return nil, fmt.Errorf("reading the base tree: %w", err)
+	}
+	for _, full := range slices.Sorted(maps.Keys(entries)) {
+		data := t.blobs[entries[full].sha]
 		if path.Base(full) == "realm.json" {
 			if rf, err := entity.ParseRealm(data); err == nil && rf.Realm.ID != "" {
-				t.ids[rf.Realm.ID] = path.Dir(full)
+				dir := path.Dir(full)
+				t.ids[rf.Realm.ID] = append(t.ids[rf.Realm.ID], dir)
+				t.dirs[dir] = rf.Realm.ID
 			}
 		}
 		name := filepath.FromSlash(full)
@@ -691,6 +844,24 @@ func compareBaseRealms(t *baseTree, relDir, headDir string, strict bool) (*resul
 		return nil, fmt.Errorf("contributors of %s: %w", headDir, err)
 	}
 	return rulediff.CompareRealms(baseDir, headDir, diffOpts(strict, contributors)...), nil
+}
+
+// isRegularBlob reports whether e is a regular file, executable or not.
+func isRegularBlob(e baseEntry) bool {
+	return e.kind == "blob" && (e.mode == "100644" || e.mode == "100755")
+}
+
+// comparesRealm reports whether a Realm in dir is one a diff of relDir
+// compares: dir is relDir, above it (its files' Realm or a parent's list,
+// CTRB-006), or below it.
+func comparesRealm(dir, relDir string) bool {
+	switch {
+	case dir == "." || relDir == "." || dir == relDir:
+		return true
+	case strings.HasPrefix(relDir, dir+"/"), strings.HasPrefix(dir, relDir+"/"):
+		return true
+	}
+	return false
 }
 
 // joinRepo joins rel, relative to the compared directory, to its slash path

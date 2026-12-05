@@ -213,10 +213,15 @@ nearest ancestor the base holds, and a Realm moved to another directory keeps it
 Rules the base holds keep the list of the Realm they come from, wherever in the repository that is,
 even when only part of it is diffed. A moved entity is found by its ID where the base held it and
 the change no longer does, so another Realm's entity of the same ID, left in place, isn't taken for
-its origin. Moved into another Realm, they are checked against both
-Realms' base lists. A move from a Realm with a list into one that is new or has no list at the base
-is refused: add the Realm, with its contributors, in a change of its own first. Between Realms that
-list no one, themselves or through an ancestor, rules move freely. Here `strspc diff` is stricter than
+its origin, and a file edited where it is is never a move. A rule moved within its Realm keeps that
+Realm's list alone, even if another Realm deletes an entity of the same ID. Moved into another
+Realm, they are checked against both Realms' base lists, so a move between Realms that list no one
+in common fails `RD023`. A move from a Realm with a list into one that is new or has no list at the
+base is refused, as is a change that renames a Realm's ID and edits its rules: structural changes
+and content edits go in separate changes, the structural one first. Between Realms that list no
+one, themselves or through an ancestor, rules move freely. A `realm.json` the base holds as a link
+fails a diff that compares its Realm, a parent of it or a Realm below it, and a rule moved from
+under it; one elsewhere in the repository doesn't. Here `strspc diff` is stricter than
 strspc-manager's `CompareDir`, which matches files by path, so a moved file is new to it and only
 the Realm it lands in counts; it also climbs a single level of new sub-realms.
 
