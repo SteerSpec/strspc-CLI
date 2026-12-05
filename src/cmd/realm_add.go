@@ -69,14 +69,23 @@ func newRealmAddCmd() *cobra.Command {
 				RuleSet: entity.RuleSet{
 					Version:   "0.1.0",
 					Timestamp: time.Now().UTC().Format(time.RFC3339),
-					Hash:      nil,
 				},
 				Rules: []entity.Rule{},
 				Notes: []entity.Note{},
 			}
 
+			// The Rule Set Hash of the empty rule set, never null
+			// (RSTHSH-007): computed over the file without it.
 			data, marshalErr := marshalJSON(f)
 			if marshalErr != nil {
+				return fmt.Errorf("marshaling entity: %w", marshalErr)
+			}
+			hash, hashErr := entity.ComputeHash(data)
+			if hashErr != nil {
+				return fmt.Errorf("hashing entity: %w", hashErr)
+			}
+			f.RuleSet.Hash = &hash
+			if data, marshalErr = marshalJSON(f); marshalErr != nil {
 				return fmt.Errorf("marshaling entity: %w", marshalErr)
 			}
 
