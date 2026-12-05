@@ -269,3 +269,62 @@ func TestDiffClimbStopsAtAnUnresolvedLevelWithALink(t *testing.T) {
 		t.Errorf("diff a: %v\n%s", err, out)
 	}
 }
+
+// linkedBase commits files and, as a link, each path of links, then returns
+// the repository.
+func linkedBase(t *testing.T, files map[string][]byte, links ...string) string {
+	t.Helper()
+	repo := t.TempDir()
+	gitRun(t, repo, "init", "-q")
+	for name, data := range files {
+		writeFile(t, repo, name, string(data))
+	}
+	gitRun(t, repo, "add", "-A")
+	for _, l := range links {
+		commitBlob(t, repo, "120000", l, "real.json")
+	}
+	gitRun(t, repo, "-c", "user.email=t@example.com", "-c", "user.name=T", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "base")
+	return repo
+}
+
+// A rule moved from under a linked manifest is refused even when the head's
+// Realm also deletes an entity of the same ID: the linked origin is seen
+// before the origins are narrowed to the head's Realm.
+func TestDiffLinkedOriginBeforeNarrowing(t *testing.T) {
+	repo := linkedBase(t, map[string][]byte{
+		"a/realm.json":     manifestJSON(t, "dev.a", aliceOnly),
+		"a/ENT.json":       diffEntity("ENT", "0.1.0", "github:alice"),
+		"vendor/real.json": manifestJSON(t, "dev.v", carolOnly),
+		"vendor/ENT.json":  diffEntity("ENT", "0.1.0", "github:carol"),
+	}, "vendor/realm.json")
+	if err := os.Remove(filepath.Join(repo, "a", "ENT.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(repo, "vendor", "ENT.json")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, repo, "a/sub/ENT.json", string(diffEntity("ENT", "0.2.0", "github:alice", "github:alice")))
+	for _, target := range []string{filepath.Join(repo, "a", "sub"), filepath.Join(repo, "a", "sub", "ENT.json")} {
+		if _, err := testutil.ExecuteCommand(NewRootCmd(), "diff", target); !errors.Is(err, errDiffLink) {
+			t.Errorf("diff %s: err = %v, want errDiffLink", target, err)
+		}
+	}
+}
+
+// While the base holds a link, a new Realm is refused even when its ID is
+// one a readable Realm elsewhere holds: the head's Realm must be the base's,
+// at the same path.
+func TestDiffNewRealmReusingAReadableIDWithALink(t *testing.T) {
+	repo := linkedBase(t, map[string][]byte{
+		"a/realm.json":     manifestJSON(t, "dev.a", []entity.Contributor{{ID: "github:alice"}, {ID: "github:mallory"}}),
+		"a/ENT.json":       diffEntity("ENT", "0.1.0", "github:alice"),
+		"vendor/real.json": manifestJSON(t, "dev.v", aliceOnly),
+	}, "vendor/realm.json")
+	writeFile(t, repo, "copy/realm.json", string(manifestJSON(t, "dev.a", nil)))
+	writeFile(t, repo, "copy/NEW.json", string(diffEntity("NEW", "0.1.0", "github:mallory")))
+	for _, target := range []string{filepath.Join(repo, "copy"), filepath.Join(repo, "copy", "NEW.json")} {
+		if _, err := testutil.ExecuteCommand(NewRootCmd(), "diff", target); !errors.Is(err, errDiffLink) {
+			t.Errorf("diff %s: err = %v, want errDiffLink", target, err)
+		}
+	}
+}

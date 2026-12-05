@@ -457,9 +457,26 @@ func (t *baseTree) contributorsFor(full, headPath, repoDir string, headData []by
 		}
 		headID = meta.ID
 	}
+	// A linked manifest isn't read, so the base can't say which Realm it
+	// is: while the base holds one, the head's Realm must be a Realm the
+	// base holds readably in the same directory with the same ID, or the
+	// link could be it, or the parent whose list it takes.
+	if len(t.linked) > 0 && headID != "" && t.dirs[headRel] != headID {
+		return nil, fmt.Errorf("%s is in the Realm %s, which the base doesn't hold readably at %s while it holds %s/realm.json as a link, which %w",
+			full, headID, headRel, t.linked[0], errDiffLink)
+	}
 	origins, err := t.originsOf(full, headData)
 	if err != nil {
 		return nil, err
+	}
+	// Every candidate origin, before any is set aside: one under a linked
+	// manifest has a Realm the base can't read.
+	for _, o := range origins {
+		for _, d := range t.linked {
+			if d == "." || strings.HasPrefix(o, d+"/") {
+				return nil, fmt.Errorf("%s comes from %s, under %s/realm.json at the base, which %w", full, o, d, errDiffLink)
+			}
+		}
 	}
 	sameRealm := baseRel == headRel && baseID == headID
 	// Only the entity the base holds at full, and nowhere else, keeps its
@@ -493,13 +510,6 @@ func (t *baseTree) contributorsFor(full, headPath, repoDir string, headData []by
 		}
 		if len(own) > 0 {
 			origins = own
-		}
-	}
-	for _, o := range origins {
-		for _, d := range t.linked {
-			if d == "." || strings.HasPrefix(o, d+"/") {
-				return nil, fmt.Errorf("%s comes from %s, under %s/realm.json at the base, which %w", full, o, d, errDiffLink)
-			}
 		}
 	}
 	lists := [][]entity.Contributor{baseList}
