@@ -328,3 +328,31 @@ func TestDiffNewRealmReusingAReadableIDWithALink(t *testing.T) {
 		}
 	}
 }
+
+// A head realm.json with no Realm ID can't be matched to any list: a file in
+// it is refused, with errDiffLink while the base holds a link.
+func TestDiffRealmWithoutIDIsRefused(t *testing.T) {
+	noID := []byte(`{"realm":{"title":"T","version":"0.1.0"}}`)
+	for name, tc := range map[string]struct {
+		links []string
+		want  error
+	}{
+		"with a linked manifest": {[]string{"vendor/realm.json"}, errDiffLink},
+		"without one":            {nil, errRealmWithoutID},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo := linkedBase(t, map[string][]byte{
+				"a/realm.json":     manifestJSON(t, "dev.a", aliceOnly),
+				"a/ENT.json":       diffEntity("ENT", "0.1.0", "github:alice"),
+				"vendor/real.json": manifestJSON(t, "dev.v", aliceOnly),
+			}, tc.links...)
+			writeFile(t, repo, "x/realm.json", string(noID))
+			writeFile(t, repo, "x/NEW.json", string(diffEntity("NEW", "0.1.0", "github:mallory")))
+			for _, target := range []string{filepath.Join(repo, "x"), filepath.Join(repo, "x", "NEW.json")} {
+				if _, err := testutil.ExecuteCommand(NewRootCmd(), "diff", target); !errors.Is(err, tc.want) {
+					t.Errorf("diff %s: err = %v, want %v", target, err, tc.want)
+				}
+			}
+		})
+	}
+}

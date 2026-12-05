@@ -418,6 +418,10 @@ func (t *baseTree) contributorsOf(full string) ([]entity.Contributor, error) {
 // (RD023). Structural changes and content edits go in separate changes.
 var errRealmBoundaryMove = errors.New("moves rules the base holds into a Realm with no contributor list at the base, or renames their Realm, in the same change as it edits them: split the change, making the structural one (adding, renaming or moving the Realm, with its contributors) first, then edit the rules")
 
+// errRealmWithoutID refuses a file whose Realm's realm.json in the work tree
+// has no Realm ID: no base list can be matched to it (RD023).
+var errRealmWithoutID = errors.New("is in a Realm whose realm.json has no Realm ID, so no contributor list can be matched to it: give the Realm its ID")
+
 // contributorsFor returns the contributors RD023 checks the entity file full
 // (a slash path from the repository root, at headPath in the work tree,
 // headData its content) against, all from the base (CTRB-005).
@@ -456,6 +460,15 @@ func (t *baseTree) contributorsFor(full, headPath, repoDir string, headData []by
 			return nil, fmt.Errorf("the Realm of %s: %w", full, err)
 		}
 		headID = meta.ID
+	}
+	// A head realm.json with no Realm ID can't be matched to any list: it
+	// is refused, as a linked one would be when the base holds a link.
+	if headDir != "" && headID == "" {
+		if len(t.linked) > 0 {
+			return nil, fmt.Errorf("%s is in a Realm with no ID at %s while the base holds %s/realm.json as a link, which %w",
+				full, headRel, t.linked[0], errDiffLink)
+		}
+		return nil, fmt.Errorf("%s %w", full, errRealmWithoutID)
 	}
 	// A linked manifest isn't read, so the base can't say which Realm it
 	// is: while the base holds one, the head's Realm must be a Realm the
