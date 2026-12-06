@@ -459,6 +459,11 @@ func TestCheckConfigValidationExits2(t *testing.T) {
 			want:   []string{`fail_on state "R"`, "(fail_on [I R], evaluate_on [D P I]; SPCFG-013)"},
 		},
 		{
+			name:   "two fail_on states outside the default evaluate_on",
+			config: "rules:\n  - source: ./missing-rules/\n    scope: local\nevaluator:\n  provider: claude\nfail_on: [T, I, R]\n",
+			want:   []string{`fail_on states "R", "T" are not in evaluate_on`, "(fail_on [I R T], evaluate_on [D P I]; SPCFG-013)"},
+		},
+		{
 			name:   "fail_on R with the default evaluate_on",
 			config: "rules:\n  - source: ./missing-rules/\n    scope: local\nevaluator:\n  provider: null\nfail_on: [R]\n",
 			want:   []string{`fail_on state "R" is not in evaluate_on`, "(fail_on [R], evaluate_on [D P I]; SPCFG-013)"},

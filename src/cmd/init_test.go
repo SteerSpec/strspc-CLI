@@ -3,6 +3,8 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -371,9 +373,26 @@ func TestInitConfigMeetsFailOnRules(t *testing.T) {
 
 // ci init writes a consumer config whose fail_on can fail a run.
 func TestCIInitConfigMeetsFailOnRules(t *testing.T) {
-	dir := t.TempDir()
-	if _, err := testutil.ExecuteCommand(NewRootCmd(), "ci", "init", dir); err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	for _, kind := range ciKinds {
+		for _, gated := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s gated=%v", kind, gated), func(t *testing.T) {
+				dir := t.TempDir()
+				args := []string{"ci", "init", dir, "--kind", kind}
+				if gated {
+					args = append(args, "--gated")
+				}
+				if out, err := testutil.ExecuteCommand(NewRootCmd(), args...); err != nil {
+					t.Fatalf("ci init %v: %v\n%s", args, err, out)
+				}
+				// A realm repository gets no config to check.
+				if _, err := os.Stat(filepath.Join(dir, ".strspc", "config.yaml")); errors.Is(err, os.ErrNotExist) {
+					if kind == ciKindConsumer {
+						t.Fatal("a consumer repository got no .strspc/config.yaml")
+					}
+					return
+				}
+				assertFailOnConfigRules(t, dir)
+			})
+		}
 	}
-	assertFailOnConfigRules(t, dir)
 }

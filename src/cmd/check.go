@@ -1335,17 +1335,26 @@ func effectiveEvaluateOn(evaluateOn []string) []string {
 // checkFailOnEvaluated refuses a fail_on state that the effective
 // evaluate_on leaves out (SPCFG-013): a violation is found only by
 // evaluating the rule, so such a state could never fail a run. Both lists
-// hold normalized, valid codes. The message mirrors ruleeval.New's, naming
-// the first missing state and both lists in lifecycle order.
+// hold normalized, valid codes. The message names every missing state and
+// both lists in lifecycle order; with one state missing it reads as
+// ruleeval.New's.
 func checkFailOnEvaluated(failOn, evaluateOn []string) error {
 	evaluated := effectiveEvaluateOn(evaluateOn)
+	var missing []string
 	for _, s := range allStateCodes {
 		if slices.Contains(failOn, s) && !slices.Contains(evaluated, s) {
-			return fmt.Errorf("fail_on state %q is not in evaluate_on, so no violation of it can fail a run (fail_on %v, evaluate_on %v; SPCFG-013)",
-				s, lifecycleOrdered(failOn), lifecycleOrdered(evaluated))
+			missing = append(missing, fmt.Sprintf("%q", s))
 		}
 	}
-	return nil
+	switch len(missing) {
+	case 0:
+		return nil
+	case 1:
+		return fmt.Errorf("fail_on state %s is not in evaluate_on, so no violation of it can fail a run (fail_on %v, evaluate_on %v; SPCFG-013)",
+			missing[0], lifecycleOrdered(failOn), lifecycleOrdered(evaluated))
+	}
+	return fmt.Errorf("fail_on states %s are not in evaluate_on, so no violation of them can fail a run (fail_on %v, evaluate_on %v; SPCFG-013)",
+		strings.Join(missing, ", "), lifecycleOrdered(failOn), lifecycleOrdered(evaluated))
 }
 
 // checkFailOnHasEvaluator refuses a configuration whose fail_on names a
