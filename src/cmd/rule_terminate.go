@@ -36,8 +36,14 @@ Examples:
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runRuleTransition(cmd.Context(), cmd.OutOrStdout(), dir, args[0], "terminating", jsonOut,
-				func(f *entity.File, ruleID string, realm *entity.RealmMeta) error {
-					return entityops.TerminateRuleWith(f, ruleID, entityops.TerminateOptions{Realm: realm})
+				func(f *entity.File, ruleID string, realm func() (*entity.RealmMeta, error)) error {
+					// A manifest that can't be read refuses the change: it
+					// is never taken for a Standard Realm's (fail closed).
+					meta, err := realm()
+					if err != nil {
+						return err
+					}
+					return entityops.TerminateRuleWith(f, ruleID, entityops.TerminateOptions{Realm: meta})
 				})
 		},
 	}

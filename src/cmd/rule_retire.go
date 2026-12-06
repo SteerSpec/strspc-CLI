@@ -30,7 +30,9 @@ Examples:
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runRuleTransition(cmd.Context(), cmd.OutOrStdout(), dir, args[0], "retiring", jsonOut,
-				func(f *entity.File, ruleID string, _ *entity.RealmMeta) error { return entityops.RetireRule(f, ruleID) })
+				func(f *entity.File, ruleID string, _ func() (*entity.RealmMeta, error)) error {
+					return entityops.RetireRule(f, ruleID)
+				})
 		},
 	}
 
