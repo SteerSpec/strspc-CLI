@@ -51,16 +51,21 @@ func TestRuleTerminateStandardRealmWithoutSuccessor(t *testing.T) {
 
 // diff accepts the termination in a Standard Realm, as strspc-manager's
 // CompareDir does (rulediff.WithStandardRealm), and refuses it (RD003) in a
-// code Realm, or when the file sits below its Standard Realm's directory,
-// where a source rooted in between sees a code Realm.
+// code Realm, when the file sits below its Standard Realm's directory, where
+// a source rooted in between sees a code Realm, or when the same change
+// flips the Realm's kind: the base must be a Standard Realm's too (one
+// change for the structure, another for the rules).
 func TestDiffStandardRealmTerminationMatchesCompareDir(t *testing.T) {
 	for name, tc := range map[string]struct {
 		kind, sub string
+		headKind  string // the kind the change gives the Realm, "" to keep kind
 		wantOK    bool
 	}{
-		"standard":                   {"standard", "", true},
-		"code":                       {"code", "", false},
-		"standard, file in a subdir": {"standard", "sub", false},
+		"standard":                        {"standard", "", "", true},
+		"code":                            {"code", "", "", false},
+		"standard, file in a subdir":      {"standard", "sub", "", false},
+		"code base made standard in head": {"code", "", "standard", false},
+		"standard base made code in head": {"standard", "", "code", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			setup := func(root string) string {
@@ -78,6 +83,10 @@ func TestDiffStandardRealmTerminationMatchesCompareDir(t *testing.T) {
 			rules := setup(repo)
 			gitRun(t, repo, "add", "-A")
 			gitRun(t, repo, "-c", "user.email=t@example.com", "-c", "user.name=T", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "base")
+
+			if tc.headKind != "" {
+				writeFile(t, rules, "realm.json", realmManifest(tc.headKind))
+			}
 
 			// Terminated by hand: in a code Realm the command refuses.
 			entDir := filepath.Join(rules, tc.sub)
