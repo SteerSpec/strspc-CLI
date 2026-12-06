@@ -200,7 +200,7 @@ func TestRuleTransitionWrapsCause(t *testing.T) {
 	setupEntityFile(t, dir, "TST", makeRule("TST-001", "R", "Retired rule", "github:alice"))
 
 	err := runRuleTransition(context.Background(), io.Discard, dir, "TST-001", "terminating", false,
-		func(*entity.File, string) error { return cause })
+		func(*entity.File, string, *entity.RealmMeta) error { return cause })
 	if !errors.Is(err, cause) {
 		t.Fatalf("error %v does not wrap the cause", err)
 	}

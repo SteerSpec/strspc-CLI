@@ -9,8 +9,10 @@ import (
 )
 
 // ruleTransitionFunc moves one rule of an entity file to its next state, as
-// entityops.RetireRule and entityops.TerminateRule do.
-type ruleTransitionFunc func(f *entity.File, ruleID string) error
+// entityops.RetireRule and entityops.TerminateRuleWith do. realm is the
+// manifest of the Realm holding the entity, nil when there is none: its kind
+// decides what a Standard Realm's rule may do.
+type ruleTransitionFunc func(f *entity.File, ruleID string, realm *entity.RealmMeta) error
 
 // runRuleTransition applies op to ruleID in the entity file under dir that
 // holds it, then reports the state change and the entity version change to
@@ -27,6 +29,12 @@ func runRuleTransition(ctx context.Context, w io.Writer, dir, ruleID, action str
 	if err != nil {
 		return fmt.Errorf("%s %s: %w", action, ruleID, err)
 	}
+	// The Realm holding the entity: a sub-realm's own manifest, as for
+	// rule promote.
+	realm, err := realmManifestOf(target.path, dir)
+	if err != nil {
+		return fmt.Errorf("%s %s: finding the Realm of %s: %w", action, ruleID, target.path, err)
+	}
 
 	var oldVersion, version string
 	var oldState, newState string
@@ -36,7 +44,7 @@ func runRuleTransition(ctx context.Context, w io.Writer, dir, ruleID, action str
 		if r := findRule(f, ruleID); r != nil {
 			oldState = r.State
 		}
-		if opErr := op(f, ruleID); opErr != nil {
+		if opErr := op(f, ruleID, realm); opErr != nil {
 			return opErr // modifyEntity returns it as is; wrapped with %w below
 		}
 		version = f.RuleSet.Version
