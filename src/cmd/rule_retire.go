@@ -3,6 +3,7 @@ package cmd
 import (
 	"github.com/spf13/cobra"
 
+	"github.com/SteerSpec/strspc-manager/src/entity"
 	"github.com/SteerSpec/strspc-manager/src/entityops"
 )
 
@@ -28,7 +29,10 @@ Examples:
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runRuleTransition(cmd.Context(), cmd.OutOrStdout(), dir, args[0], "retiring", jsonOut, entityops.RetireRule)
+			return runRuleTransition(cmd.Context(), cmd.OutOrStdout(), dir, args[0], "retiring", jsonOut,
+				func(f *entity.File, ruleID string, _ func() (*entity.RealmMeta, error)) error {
+					return entityops.RetireRule(f, ruleID)
+				})
 		},
 	}
 
