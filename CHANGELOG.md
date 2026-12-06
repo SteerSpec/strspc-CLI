@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.54.0](https://github.com/SteerSpec/strspc-CLI/compare/v1.53.0...v1.54.0) (2026-12-06)
+
+
+### Features
+
+* **check:** name every fail_on state that evaluate_on leaves out (SPCFG-013) ([#480](https://github.com/SteerSpec/strspc-CLI/issues/480)) ([95c42e5](https://github.com/SteerSpec/strspc-CLI/commit/95c42e57a3b02043a637b8530340ed3737308185))
+* **rule:** terminate a Standard Realm's Published rule with no successor; manager v1.69.0 ([#477](https://github.com/SteerSpec/strspc-CLI/issues/477)) ([4dc963a](https://github.com/SteerSpec/strspc-CLI/commit/4dc963a806c0e3427463a5543a1448bed09cd399))
+
+
+### Bug Fixes
+
+* **rule:** terminate a Retired rule without reading realm.json ([#478](https://github.com/SteerSpec/strspc-CLI/issues/478)) ([2be695e](https://github.com/SteerSpec/strspc-CLI/commit/2be695e989eef88a69bc0dfd0fd8d03a61a0a251))
+
 ## [1.53.0](https://github.com/SteerSpec/strspc-CLI/compare/v1.52.1...v1.53.0) (2026-12-05)
 
 
