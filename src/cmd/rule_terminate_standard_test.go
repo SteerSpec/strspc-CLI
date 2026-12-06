@@ -137,15 +137,17 @@ func TestDiffStandardRealmTerminationMatchesCompareDir(t *testing.T) {
 	}
 }
 
-// A realm.json that can't be read doesn't stop rule retire, which doesn't
-// depend on the Realm's kind, and refuses rule terminate, which does: it is
-// never taken for a Standard Realm's.
+// A realm.json that can't be read doesn't stop rule retire, nor rule
+// terminate of a Retired rule, neither of which depends on the Realm's kind,
+// and refuses rule terminate of a Published rule, which does: it is never
+// taken for a Standard Realm's.
 func TestRuleTransitionsWithAMalformedManifest(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, dir, "realm.json", "{not json")
 	setupEntityFile(t, dir, "TST",
 		makeRule("TST-001", "I", "Implemented rule", "github:alice"),
-		makeRule("TST-002", "P", "Published rule", "github:alice"))
+		makeRule("TST-002", "P", "Published rule", "github:alice"),
+		makeRule("TST-003", "R", "Retired rule", "github:alice"))
 
 	if out, err := testutil.ExecuteCommand(NewRootCmd(), "rule", "retire", "TST-001", "--dir", dir); err != nil {
 		t.Fatalf("retire with a malformed manifest: %v\n%s", err, out)
@@ -160,5 +162,13 @@ func TestRuleTransitionsWithAMalformedManifest(t *testing.T) {
 	}
 	if got := loadEntityFile(t, dir, "TST").Rules[1].State; got != "P" {
 		t.Errorf("TST-002 state = %s, want P", got)
+	}
+
+	// R → T doesn't depend on the Realm's kind either.
+	if out, err := testutil.ExecuteCommand(NewRootCmd(), "rule", "terminate", "TST-003", "--dir", dir); err != nil {
+		t.Fatalf("terminate a Retired rule with a malformed manifest: %v\n%s", err, out)
+	}
+	if got := loadEntityFile(t, dir, "TST").Rules[2].State; got != "T" {
+		t.Errorf("TST-003 state = %s, want T", got)
 	}
 }
