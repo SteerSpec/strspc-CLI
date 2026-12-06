@@ -29,7 +29,7 @@ flowchart LR
     P -->|rule promote, once verified| I
     I -->|rule retire| R
     R -->|rule terminate| T
-    P -->|rule terminate, once superseded| T
+    P -->|rule terminate, once superseded or in a Standard Realm| T
     D -->|rule abandon| A
 
     classDef draft fill:#161B22,stroke:#6E7681,color:#A0A8B1
@@ -174,7 +174,9 @@ must be Retired, or Terminated if it never left Published; otherwise `strspc dif
 moves a Published rule, never in force, to Terminated, in or after the change in which its successor
 enters Published (RULST-012); it's refused while no successor is Published or later. A rule that's
 already Retired needs nothing; `rule terminate` (or `rule retire`, kept for compatibility) moves it
-on to Terminated.
+on to Terminated. In a Standard Realm, whose rules never become Implemented (STDRLM-010), `rule
+terminate` moves a Published rule to Terminated with no successor, and `strspc diff` accepts it, as
+strspc-manager's `CompareDir` does, when the entity file sits in the Standard Realm's own directory.
 
 **Notes.** Types are `rationale`, `example`, `counter_example`, `reference`, `applies_to`, `changelog`,
 `clarification`, `deprecation_notice`, `supersedes`, `extends`, `related`, `standard` and `structured`. A

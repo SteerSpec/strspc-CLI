@@ -118,7 +118,7 @@ When neither schema is cached and the network can't be reached, the check exits 
 latest copy that is there but isn't a usable schema also exits 2, without falling back to the release
 copy: run `strspc schema clear`, then `strspc schema fetch`. A
 config that passes the schema still exits 2 on an unknown `evaluator.provider`, on a `fail_on`
-state that `evaluate_on` leaves out (SPCFG-013), and on a `fail_on` that names a state in a config
+state that `evaluate_on` leaves out (SPCFG-013; D, P and I when it is absent, SPCFG-012), naming every such state, and on a `fail_on` that names a state in a config
 with no evaluator: `evaluator.provider` null, absent, `static` or `static-only` (SPCFGFAIL-004, SPCFG-014).
 Both hold even with `--static-only` or without an API key: they judge the config, not the run.
 

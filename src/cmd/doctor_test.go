@@ -231,6 +231,7 @@ func TestDoctorConfigFailures(t *testing.T) {
 		{"fail_on not evaluated", "fail_on: [I]\nevaluate_on: [D]\n", "config.states", `fail_on state "I" is not in evaluate_on`},
 		{"fail_on with empty evaluate_on", "fail_on: [I]\nevaluate_on: []\n", "config.states", "(fail_on [I], evaluate_on []; SPCFG-013)"},
 		{"fail_on outside the default", "fail_on: [R]\n", "config.states", "(fail_on [R], evaluate_on [D P I]; SPCFG-013)"},
+		{"two fail_on states outside the default", "fail_on: [R, T]\n", "config.states", `fail_on states "R", "T" are not in evaluate_on`},
 		{"fail_on without an evaluator", "evaluator:\n  provider: null\nfail_on: [I]\n", "config.states", "needs an evaluator, but evaluator.provider is null or not set, so no violation can fail a run (SPCFGFAIL-004, SPCFG-014)"},
 		{"fail_on with no evaluator object", "fail_on: [I]\n", "config.states", "SPCFGFAIL-004"},
 		{"scope", "rules:\n  - source: ./rules\n    scope: world\n", "config.scopes", "invalid scope"},

@@ -868,6 +868,29 @@ func compareBaseRealms(t *baseTree, relDir, headDir string, strict bool) (*resul
 	return rulediff.CompareRealms(baseDir, headDir, diffOpts(strict, contributors)...), nil
 }
 
+// standardFile reports whether the entity file full, at headPath in the work
+// tree, is a Standard Realm's, as strspc-manager's CompareDir decides it for
+// rulediff.WithStandardRealm: for every directory a source could be rooted
+// at, which holds only when the realm.json in the file's own directory says
+// kind standard, in head and, when the base held the file, in the base too.
+// A file below its Realm's directory is a code Realm's for a source rooted
+// in between. Anything unreadable counts as not standard, which keeps
+// RULST-012 (fail closed).
+func (t *baseTree) standardFile(full, headPath string, inBase bool) bool {
+	isStandard := func(manifest string) bool {
+		fi, err := os.Lstat(manifest)
+		if err != nil || !fi.Mode().IsRegular() {
+			return false
+		}
+		rf, err := entity.LoadRealm(manifest)
+		return err == nil && rf.Realm.Kind == entity.KindStandard
+	}
+	if !isStandard(filepath.Join(filepath.Dir(headPath), "realm.json")) {
+		return false
+	}
+	return !inBase || isStandard(t.path(path.Join(path.Dir(full), "realm.json")))
+}
+
 // isRegularBlob reports whether e is a regular file, executable or not.
 func isRegularBlob(e baseEntry) bool {
 	return e.kind == "blob" && (e.mode == "100644" || e.mode == "100755")
