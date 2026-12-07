@@ -287,7 +287,7 @@ func (b *batchStubProvider) EvaluateBatch(ctx context.Context, req ruleeval.Batc
 		rule := req.Inputs[i].Rule
 		v, err := b.Evaluate(ctx, ruleeval.EvalRequest{Rule: rule, Diff: req.Diff, Files: req.Files})
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("evaluate %s: %w", rule.ID, err)
 		}
 		out.Verdicts[rule.ID] = v
 	}
@@ -306,7 +306,7 @@ func stubEvalProvider(t *testing.T, p ruleeval.Provider, err error) *providers.O
 			return nil, providers.ErrStatic
 		}
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("provider %s: %w", name, err)
 		}
 		return p, nil
 	}
@@ -1099,7 +1099,7 @@ func listFiles(t *testing.T, dir string) map[string]bool {
 	out := map[string]bool{}
 	err := filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
 		if err != nil {
-			return err
+			return fmt.Errorf("walking %s: %w", p, err)
 		}
 		if !d.IsDir() {
 			rel, _ := filepath.Rel(dir, p)
