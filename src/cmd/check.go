@@ -267,7 +267,7 @@ func (r *checkRun) useConfig(cfg *strspcConfig) error {
 
 	r.entries, err = buildSourceEntries(cfg)
 	if err != nil {
-		return err
+		return fmt.Errorf("rules in .strspc/config.yaml: %w", err)
 	}
 	if err := checkLocalSources(r.cwd, r.entries); err != nil {
 		return err
