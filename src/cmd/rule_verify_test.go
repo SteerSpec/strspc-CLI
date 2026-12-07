@@ -945,7 +945,7 @@ func (s *storeSpy) EvaluateBatch(ctx context.Context, req ruleeval.BatchRequest)
 	if req.Store != nil {
 		_, s.hit, _ = req.Store.GetBlob("spy")
 		if err := req.Store.PutBlobs(map[string][]byte{"spy": []byte("findings")}); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("storing findings: %w", err)
 		}
 	}
 	return s.batchStubProvider.EvaluateBatch(ctx, req)
@@ -1066,7 +1066,7 @@ type refusingStub struct {
 func (r *refusingStub) EvaluateBatch(ctx context.Context, req ruleeval.BatchRequest) (*ruleeval.BatchResponse, error) { //nolint:gocritic // ruleeval.BatchProvider signature
 	out, err := r.batchStubProvider.EvaluateBatch(ctx, req)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("evaluating %s: %w", req.EntityID, err)
 	}
 	for _, id := range r.refused {
 		delete(out.Verdicts, id)
