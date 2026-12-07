@@ -11,7 +11,7 @@ Back to the [README](../README.md).
 
 ```yaml
 rules:
-  - source: github://SteerSpec/strspc-rules@v1.29.0/rules/core   # bumped per rules release
+  - source: github://SteerSpec/strspc-rules@v1.30.0/rules/core   # bumped per rules release
     scope: global
   - source: ./rules/
     scope: global
@@ -56,7 +56,7 @@ output below is a sample:
 
 ```text
 $ strspc status
-SteerSpec CLI 1.36.0
+SteerSpec CLI 1.54.0
 
 Config: .strspc/config.yaml
   Evaluator: claude
@@ -64,14 +64,14 @@ Config: .strspc/config.yaml
   Cache TTL: 24h0m0s
 
 Sources:
-  - github://SteerSpec/strspc-rules@v1.29.0/rules/core (global): pinned, cached, 154 rule(s)
-  - ./rules/ (global): local, 13 rule(s)
+  - github://SteerSpec/strspc-rules@v1.30.0/rules/core (global): pinned, cached, 340 rule(s)
+  - ./rules/ (global): local, 22 rule(s)
 
-Rules: 167 total
-  53 Draft  44 Published  70 Implemented  0 Abandoned  0 Retired  0 Terminated
+Rules: 362 total
+  61 Draft  197 Published  93 Implemented  1 Abandoned  9 Retired  1 Terminated
 
 Realm: dev.steerspec.cli 0.1.0
-  Entities: CFG, CMD, CONV
+  Entities: CFG, CMD, CONV, SEC
   Sub-realms: none
 ```
 
