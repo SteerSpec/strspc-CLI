@@ -30,6 +30,7 @@ hosted service is planned and not available.
 ## Installation
 
 Each [release](https://github.com/SteerSpec/strspc-CLI/releases) has builds for macOS, Linux and
+<!-- strspc-refs: ignore -->
 Windows, each for amd64 and arm64, and a `strspc-CLI_<version>_checksums.txt` file with their SHA-256
 sums. The commands below install 1.48.0; replace it with the [latest
 release](https://github.com/SteerSpec/strspc-CLI/releases/latest).
