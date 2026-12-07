@@ -56,7 +56,7 @@ output below is a sample:
 
 ```text
 $ strspc status
-SteerSpec CLI 1.53.0
+SteerSpec CLI 1.54.0
 
 Config: .strspc/config.yaml
   Evaluator: claude
