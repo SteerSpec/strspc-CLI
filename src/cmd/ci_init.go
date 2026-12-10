@@ -10,7 +10,11 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+
+	"github.com/SteerSpec/strspc-manager/src/ruleeval/jev"
+	"gopkg.in/yaml.v3"
 
 	"github.com/spf13/cobra"
 )
@@ -145,12 +149,17 @@ const gatedKeyNotice = `      # No API key: the organization's strspc-required g
 `
 
 // ciKeyBlock returns the lines under secrets: of the check workflow that pass
-// keyEnv, or gatedKeyNotice when keyEnv is "" (ci init --gated).
-func ciKeyBlock(keyEnv string) string {
+// keyEnv, and the Jev key when triageKey is set (evaluator.triage), or
+// gatedKeyNotice when keyEnv is "" (ci init --gated): no key at all.
+func ciKeyBlock(keyEnv string, triageKey bool) string {
 	if keyEnv == "" {
 		return gatedKeyNotice
 	}
-	return fmt.Sprintf("      # Optional: without it the job runs structural checks only.\n      %[1]s: ${{ secrets.%[1]s }}\n", keyEnv)
+	block := fmt.Sprintf("      # Optional: without it the job runs structural checks only.\n      %[1]s: ${{ secrets.%[1]s }}\n", keyEnv)
+	if triageKey {
+		block += fmt.Sprintf("      # evaluator.triage: Jev, in front of the provider, with no fallback.\n      %[1]s: ${{ secrets.%[1]s }}\n", jev.EnvAPIKey)
+	}
+	return block
 }
 
 // ciSafeValue matches the characters allowed in values interpolated into the
@@ -250,7 +259,13 @@ Examples:
 				}
 				gated = keptGated
 			}
-			files := ciFiles(kind, rulesPath, rulesSource, workflowRef, branch, cliVersion, depsBump, gated)
+			var triage *triageConfig
+			if kind == ciKindConsumer {
+				if triage, err = existingTriage(targetDir); err != nil {
+					return err
+				}
+			}
+			files := ciFiles(kind, rulesPath, rulesSource, workflowRef, branch, cliVersion, depsBump, gated, triage)
 
 			for _, f := range files {
 				if err := checkCIDest(targetDir, f.path, force); err != nil {
@@ -432,8 +447,10 @@ func isGatedCheckWorkflow(dir string) (bool, error) {
 // ciFiles returns the files to write for a repository kind. An empty
 // cliVersion leaves the input out, so the workflow's own default applies.
 // gated leaves the API key out of the check workflow.
-func ciFiles(kind, rulesPath, rulesSource, workflowRef, branch, cliVersion string, depsBump, gated bool) []ciFile {
-	in := ciInputs{Ref: workflowRef, RealmPath: rulesPath, Branch: branch, CLIVersion: cliVersion, KeyEnv: ciKeySecret()}
+// triage, the evaluator.triage of the config ci init replaces, is kept in the
+// new one, and the check workflow then passes the Jev key too.
+func ciFiles(kind, rulesPath, rulesSource, workflowRef, branch, cliVersion string, depsBump, gated bool, triage *triageConfig) []ciFile {
+	in := ciInputs{Ref: workflowRef, RealmPath: rulesPath, Branch: branch, CLIVersion: cliVersion, KeyEnv: ciKeySecret(), TriageKey: triage != nil}
 	if gated {
 		in.KeyEnv = ""
 	}
@@ -453,7 +470,7 @@ func ciFiles(kind, rulesPath, rulesSource, workflowRef, branch, cliVersion strin
 	return []ciFile{
 		{
 			path:    filepath.Join(".strspc", "config.yaml"),
-			content: renderConfig(rulesSource, defaultEvalProvider),
+			content: withTriageBlock(renderConfig(rulesSource, defaultEvalProvider), triage),
 		},
 		{
 			path:    filepath.Join(".strspc", ".gitignore"),
@@ -468,8 +485,10 @@ func ciFiles(kind, rulesPath, rulesSource, workflowRef, branch, cliVersion strin
 
 // ciInputs are the values ci init writes into a workflow: the ones its flags
 // set, and the API key secret a check workflow passes, "" for none (--gated).
+// TriageKey adds the Jev key beside it, for a config with evaluator.triage.
 type ciInputs struct {
 	Ref, RealmPath, Branch, CLIVersion, KeyEnv string
+	TriageKey                                  bool
 }
 
 // renderCIWorkflow returns the workflow ci init writes to call reusable, one
@@ -490,7 +509,7 @@ func renderCIWorkflow(reusable string, in *ciInputs) string {
 	if versionInput != "" {
 		withBlock = "    with:\n" + versionInput
 	}
-	return fmt.Sprintf(consumerWorkflowTemplate, in.Ref, in.Branch, withBlock, ciKeyBlock(in.KeyEnv))
+	return fmt.Sprintf(consumerWorkflowTemplate, in.Ref, in.Branch, withBlock, ciKeyBlock(in.KeyEnv, in.TriageKey))
 }
 
 func newCICmd() *cobra.Command {
@@ -575,4 +594,47 @@ func writeAndClose(f *os.File, content string) error {
 		return fmt.Errorf("closing %s: %w", f.Name(), err)
 	}
 	return nil
+}
+
+// existingTriage returns the evaluator.triage of the .strspc/config.yaml
+// under dir, nil when there is none, or no config ci init can read as a
+// regular file (it refuses to write through anything else). One that check
+// would refuse is an error: kept as is, the new config would fail too.
+func existingTriage(dir string) (*triageConfig, error) {
+	p := filepath.Join(dir, ".strspc", "config.yaml")
+	if fi, err := os.Lstat(p); err != nil || !fi.Mode().IsRegular() {
+		return nil, nil //nolint:nilerr // nothing to keep; checkCIDest reports what it can't write through
+	}
+	data, err := os.ReadFile(p)
+	if err != nil {
+		return nil, fmt.Errorf("reading %s: %w", p, err)
+	}
+	var cfg strspcConfig
+	if yaml.Unmarshal(data, &cfg) != nil {
+		return nil, nil // a config that doesn't parse has no triage to keep
+	}
+	t := cfg.Evaluator.Triage
+	if err := checkTriage(t, defaultEvalProvider); err != nil {
+		return nil, fmt.Errorf("keeping evaluator.triage of %s: %w", p, err)
+	}
+	return t, nil
+}
+
+// withTriageBlock adds t to config, a config.yaml renderConfig wrote, under
+// evaluator. t has passed checkTriage, so each value is safe in YAML.
+func withTriageBlock(config string, t *triageConfig) string {
+	if t == nil {
+		return config
+	}
+	var b strings.Builder
+	b.WriteString("  triage:                 # Jev in front of the provider; needs " + jev.EnvAPIKey + "\n")
+	b.WriteString("    provider: " + triageProviderJev + "\n")
+	if m := strings.TrimSpace(t.Model); m != "" {
+		b.WriteString("    model: " + m + "\n")
+	}
+	if t.Threshold != nil {
+		b.WriteString("    threshold: " + strconv.FormatFloat(*t.Threshold, 'g', -1, 64) + "\n")
+	}
+	const anchor = "\n\n# Local cache settings"
+	return strings.Replace(config, anchor, "\n"+strings.TrimSuffix(b.String(), "\n")+anchor, 1)
 }

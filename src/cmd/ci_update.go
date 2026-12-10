@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/SteerSpec/strspc-manager/src/ruleeval/jev"
+
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 )
@@ -256,7 +258,11 @@ func ciInputsOf(wf *ciWorkflow) (ciInputs, error) {
 	if wf.Reusable == reusableCheck {
 		var keys []string
 		for _, s := range wf.Secrets {
-			if s != "STRSPC_GITHUB_TOKEN" {
+			switch s {
+			case "STRSPC_GITHUB_TOKEN":
+			case jev.EnvAPIKey:
+				in.TriageKey = true // beside the provider's key (evaluator.triage)
+			default:
 				keys = append(keys, s)
 			}
 		}

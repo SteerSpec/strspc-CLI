@@ -24,6 +24,8 @@ type strspcConfig struct {
 		Endpoint string `yaml:"endpoint"`
 		Model    string `yaml:"model"`
 		Effort   string `yaml:"effort"`
+		// Triage is nil when the key is absent (SPCFGTRIAGE).
+		Triage *triageConfig `yaml:"triage"`
 	} `yaml:"evaluator"`
 	EvaluateOn []string `yaml:"evaluate_on"`
 	FailOn     []string `yaml:"fail_on"`

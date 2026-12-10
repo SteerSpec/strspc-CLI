@@ -193,11 +193,11 @@ func TestParseCIWorkflow(t *testing.T) {
 		files []ciFile
 		want  ciWorkflow
 	}{
-		{"realm", ciFiles(ciKindRealm, "rules/", defaultCoreSource, "v1", "develop", "1.40.0", true, false), ciWorkflow{
+		{"realm", ciFiles(ciKindRealm, "rules/", defaultCoreSource, "v1", "develop", "1.40.0", true, false, nil), ciWorkflow{
 			Path: lintWF, Reusable: reusableLint, Kind: ciKindRealm, Ref: "v1", CLIVersion: "1.40.0",
 			RealmPath: "rules/", Branch: "develop", Notice: true,
 		}},
-		{"consumer", ciFiles(ciKindConsumer, "rules/", defaultCoreSource, "v2", "main", "", false, false), ciWorkflow{
+		{"consumer", ciFiles(ciKindConsumer, "rules/", defaultCoreSource, "v2", "main", "", false, false, nil), ciWorkflow{
 			Path: checkWF, Reusable: reusableCheck, Kind: ciKindConsumer, Ref: "v2", Branch: "main",
 			Secrets: []string{ciKeySecret(), "STRSPC_GITHUB_TOKEN"}, Notice: true,
 		}},
@@ -225,7 +225,7 @@ func TestParseCIWorkflow(t *testing.T) {
 	}
 
 	// The deps bump workflow is a realm's too, and gates no pull request.
-	files := ciFiles(ciKindRealm, "rules/", defaultCoreSource, "v1", "main", "", true, false)
+	files := ciFiles(ciKindRealm, "rules/", defaultCoreSource, "v1", "main", "", true, false, nil)
 	wf, err := parseCIWorkflow(".github/workflows/strspc-deps-bump.yml", []byte(files[1].content))
 	if err != nil || wf == nil || wf.Reusable != reusableDepsBump || wf.Kind != ciKindRealm || wf.Notice {
 		t.Errorf("deps bump: %+v, %v", wf, err)

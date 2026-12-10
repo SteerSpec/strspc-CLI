@@ -325,6 +325,14 @@ func (r *checkRun) buildProvider() (int, error) {
 		r.effort = strings.TrimSpace(r.opts.effort)
 	}
 
+	// Triage with a static-only provider is an error, not a static run: the
+	// configuration would run without it unnoticed. --static-only asks for
+	// no AI at all, so it skips both.
+	if !r.opts.staticOnly {
+		if err := checkTriage(r.cfg.Evaluator.Triage, r.providerName); err != nil {
+			return exitConfig, err
+		}
+	}
 	if r.opts.staticOnly || isStaticProviderName(r.providerName) {
 		// No provider will be built, so a custom endpoint left in the config
 		// is irrelevant and must not fail the static modes.
@@ -349,10 +357,13 @@ func (r *checkRun) buildProvider() (int, error) {
 		return exitConfig, err
 	}
 
+	// The model a run reports is the provider's, which with triage names
+	// both models (jev-1.14.0+claude-…), as the cache keys do.
 	p, err := newEvalProvider(r.providerName, providers.Options{
 		Model:    r.model,
 		Endpoint: endpoint,
 		Effort:   r.effort,
+		Triage:   r.cfg.Evaluator.Triage.options(),
 	})
 	switch {
 	case err == nil:

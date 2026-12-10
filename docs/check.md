@@ -39,7 +39,7 @@ never evaluated. The check only writes inside `.strspc/` (`cache/`, `cache.db`).
 | `0` | No violation of a rule in a `fail_on` state (warnings may have been reported) |
 | `1` | At least one rule in a `fail_on` state was violated, or got no result from the provider (SPCFGFAIL-003) |
 | `2` | Configuration (empty `rules:`, unknown state code or provider, unsafe endpoint, a `fail_on` without an evaluator), rule resolution or diff collection failed |
-| `3` | AI provider unavailable: no `ANTHROPIC_API_KEY`, rejected credentials (401/403), unreachable endpoint, or every request failed (a key without workspace scope, a rejected schema) |
+| `3` | AI provider unavailable: no `ANTHROPIC_API_KEY` (or, with `evaluator.triage`, no `JEV_API_KEY` or `TYPESAFE_API_KEY`), rejected credentials (401/403), unreachable endpoint, or every request failed (a key without workspace scope, a rejected schema) |
 
 ## How evaluation works
 
