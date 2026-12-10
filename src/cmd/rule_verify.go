@@ -211,7 +211,21 @@ func (r *verifyRun) run(ids []string, o *verifyOptions) error {
 	if err := r.loadConfig(); err != nil {
 		return r.verifyFail(exitConfig, err)
 	}
-	if !o.dryRun {
+	if o.dryRun {
+		// No provider is built, but the configuration is judged as the real
+		// run judges it: a triage it would refuse exits 2 here too, and the
+		// estimate counts triage only when it would run.
+		name := strings.TrimSpace(r.cfg.Evaluator.Provider)
+		if r.opts.provider != "" {
+			name = strings.TrimSpace(r.opts.provider)
+		}
+		r.static = r.opts.staticOnly || isStaticProviderName(name)
+		if !r.opts.staticOnly {
+			if err := checkTriage(r.cfg.Evaluator.Triage, name); err != nil {
+				return r.verifyFail(exitConfig, err)
+			}
+		}
+	} else {
 		code, err := r.buildProvider()
 		if err != nil {
 			return r.verifyFail(code, err)

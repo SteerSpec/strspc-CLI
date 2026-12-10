@@ -297,3 +297,37 @@ func TestVerifyDryRunTriageEstimate(t *testing.T) {
 	assertExit(t, err, exitOK)
 	testutil.AssertNotContains(t, human, "Triage:")
 }
+
+// A dry run judges evaluator.triage as the real run does: refused with exit
+// 2, and counted in the estimate only when it would run. rule verify has no
+// --static-only; --provider null is its way to a static provider.
+func TestVerifyDryRunJudgesTriage(t *testing.T) {
+	for name, tc := range map[string]struct {
+		provider, triage string
+		args             []string
+		wantExit         int
+		wantTriage       bool
+	}{
+		"null provider":   {"null", "    provider: jev\n", nil, exitConfig, false},
+		"unknown triage":  {"claude", "    provider: gpt\n", nil, exitConfig, false},
+		"threshold 1":     {"claude", "    provider: jev\n    threshold: 1\n", nil, exitConfig, false},
+		"--provider null": {"claude", "    provider: jev\n", []string{"--provider", "null"}, exitConfig, false},
+		"valid":           {"claude", "    provider: jev\n", nil, exitOK, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			allowAnyConfig(t)
+			dir := setupVerifyRepo(t, "claude")
+			cfg := triageConfigYAML(tc.provider, tc.triage)
+			if tc.provider == "null" {
+				cfg = strings.TrimSuffix(cfg, "fail_on: [I]\n") // SPCFGFAIL-004 would refuse it first
+			}
+			writeRawCheckConfig(t, dir, cfg)
+			stubEvalProvider(t, &stubProvider{}, nil)
+			out, err := runVerifyCmd(t, append([]string{"TST-001", "--project", dir, "--dry-run"}, tc.args...)...)
+			assertExit(t, err, tc.wantExit)
+			if got := strings.Contains(out, "Triage:"); got != tc.wantTriage {
+				t.Errorf("Triage line %v, want %v\n%s", got, tc.wantTriage, out)
+			}
+		})
+	}
+}
