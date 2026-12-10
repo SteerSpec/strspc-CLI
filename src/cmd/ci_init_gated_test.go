@@ -74,7 +74,7 @@ func TestCIUpdateKeepsGatedKeyless(t *testing.T) {
 // update refuses the file, and so it does with the note but a key too.
 func TestCIUpdateRefusesHandKeyless(t *testing.T) {
 	dir := ciInitRepo(t, false)
-	editWorkflow(t, dir, "strspc-check.yml", ciKeyBlock(ciKeySecret()), "")
+	editWorkflow(t, dir, "strspc-check.yml", ciKeyBlock(ciKeySecret(), false), "")
 	if _, err := testutil.ExecuteCommand(NewRootCmd(), "ci", "update", dir); err == nil {
 		t.Error("ci update rewrote a check workflow whose key was deleted by hand")
 	}

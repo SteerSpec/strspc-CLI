@@ -92,7 +92,8 @@ func TestCheckProviderConstructionOutcomes(t *testing.T) {
 		stubEvalProvider(t, nil, errors.New("bad effort"))
 		_, err := runCheckCmd(t, dir, "--diff-file", diff)
 		assertExit(t, err, exitConfig)
-		testutil.AssertContains(t, err.Error(), `configuring evaluator "claude": bad effort`)
+		// The stub wraps the error it is given (CONV-004).
+		testutil.AssertContains(t, err.Error(), `configuring evaluator "claude": provider claude: bad effort`)
 	})
 }
 
