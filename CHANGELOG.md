@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.55.0](https://github.com/SteerSpec/strspc-CLI/compare/v1.54.0...v1.55.0) (2026-12-10)
+
+
+### Features
+
+* **check:** wire evaluator.triage (Jev) through to the manager; manager v1.70.0 ([#488](https://github.com/SteerSpec/strspc-CLI/issues/488)) ([043c94e](https://github.com/SteerSpec/strspc-CLI/commit/043c94e246520841464a0a2af29626b999115375))
+
+
+### Documentation
+
+* **readme:** mark SHA-256 as no rule citation for strspc refs ([#485](https://github.com/SteerSpec/strspc-CLI/issues/485)) ([63bfae6](https://github.com/SteerSpec/strspc-CLI/commit/63bfae6fe9cc94235de0e72ea46f4e24caa91c47))
+
 ## [1.54.0](https://github.com/SteerSpec/strspc-CLI/compare/v1.53.0...v1.54.0) (2026-12-06)
 
 
