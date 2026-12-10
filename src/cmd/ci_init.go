@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -259,9 +260,11 @@ Examples:
 				}
 				gated = keptGated
 			}
+			// Only --force replaces an existing config: without it, the
+			// usual refusal of an existing file comes first.
 			var triage *triageConfig
-			if kind == ciKindConsumer {
-				if triage, err = existingTriage(targetDir); err != nil {
+			if kind == ciKindConsumer && force {
+				if triage, err = existingTriage(cmd.Context(), targetDir); err != nil {
 					return err
 				}
 			}
@@ -597,27 +600,41 @@ func writeAndClose(f *os.File, content string) error {
 }
 
 // existingTriage returns the evaluator.triage of the .strspc/config.yaml
-// under dir, nil when there is none, or no config ci init can read as a
-// regular file (it refuses to write through anything else). One that check
-// would refuse is an error: kept as is, the new config would fail too.
-func existingTriage(dir string) (*triageConfig, error) {
+// under dir that ci init --force replaces, nil when there is no config or it
+// has no triage. Nothing of the file is trusted before it passes what every
+// command checks first: a config that doesn't parse is refused, since it
+// may hold a triage --force would lose; one with a triage is validated
+// against config.v1 (validateConfig, SEC-006) and refused when check would
+// refuse it, its own evaluator.provider included, rather than rewritten
+// under the provider ci init writes.
+func existingTriage(ctx context.Context, dir string) (*triageConfig, error) {
 	p := filepath.Join(dir, ".strspc", "config.yaml")
 	if fi, err := os.Lstat(p); err != nil || !fi.Mode().IsRegular() {
 		return nil, nil //nolint:nilerr // nothing to keep; checkCIDest reports what it can't write through
 	}
-	data, err := os.ReadFile(p)
+	raw, err := readStrspcConfig(dir)
 	if err != nil {
-		return nil, fmt.Errorf("reading %s: %w", p, err)
+		return nil, fmt.Errorf("reading %s to keep its evaluator.triage: %w", p, err)
 	}
-	var cfg strspcConfig
-	if yaml.Unmarshal(data, &cfg) != nil {
-		return nil, nil // a config that doesn't parse has no triage to keep
+	var probe struct {
+		Evaluator struct {
+			Triage any `yaml:"triage"`
+		} `yaml:"evaluator"`
 	}
-	t := cfg.Evaluator.Triage
-	if err := checkTriage(t, defaultEvalProvider); err != nil {
+	if err := yaml.Unmarshal(raw, &probe); err != nil {
+		return nil, fmt.Errorf("%s doesn't parse, so ci init --force can't tell whether it would lose an evaluator.triage: fix or remove it first: %w", p, err)
+	}
+	if probe.Evaluator.Triage == nil {
+		return nil, nil
+	}
+	cfg, err := loadStrspcConfig(ctx, dir)
+	if err != nil {
 		return nil, fmt.Errorf("keeping evaluator.triage of %s: %w", p, err)
 	}
-	return t, nil
+	if err := checkTriage(cfg.Evaluator.Triage, cfg.Evaluator.Provider); err != nil {
+		return nil, fmt.Errorf("keeping evaluator.triage of %s: %w", p, err)
+	}
+	return cfg.Evaluator.Triage, nil
 }
 
 // withTriageBlock adds t to config, a config.yaml renderConfig wrote, under

@@ -238,12 +238,27 @@ func TestCIInitKeepsTriage(t *testing.T) {
 		}
 		testutil.AssertNotContains(t, readFile(t, filepath.Join(dir, ".github", "workflows", "strspc-check.yml")), jev.EnvAPIKey)
 	})
-	t.Run("an invalid triage is refused", func(t *testing.T) {
+	for name, tc := range map[string]struct{ config, want string }{
+		"an unknown triage provider": {triageConfigYAML("claude", "    provider: gpt\n"), "not a known triage provider"},
+		// The existing provider decides, not the one ci init writes.
+		"triage with a static provider": {strings.TrimSuffix(triageConfigYAML("null", "    provider: jev\n"), "fail_on: [I]\n"), "needs an AI evaluator.provider"},
+		"a config that doesn't parse":   {"evaluator: [\n", "doesn't parse"},
+	} {
+		t.Run(name+" is refused", func(t *testing.T) {
+			dir := t.TempDir()
+			writeFile(t, dir, ".strspc/config.yaml", tc.config)
+			_, err := testutil.ExecuteCommand(NewRootCmd(), "ci", "init", dir, "--kind", "consumer", "--force")
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("err = %v, want it to contain %q", err, tc.want)
+			}
+		})
+	}
+	t.Run("without --force, the existing file is refused first", func(t *testing.T) {
 		dir := t.TempDir()
 		writeFile(t, dir, ".strspc/config.yaml", triageConfigYAML("claude", "    provider: gpt\n"))
-		_, err := testutil.ExecuteCommand(NewRootCmd(), "ci", "init", dir, "--kind", "consumer", "--force")
-		if err == nil || !strings.Contains(err.Error(), "keeping evaluator.triage") {
-			t.Errorf("err = %v, want a refusal", err)
+		_, err := testutil.ExecuteCommand(NewRootCmd(), "ci", "init", dir, "--kind", "consumer")
+		if err == nil || !strings.Contains(err.Error(), "already exists") {
+			t.Errorf("err = %v, want the existing file refused", err)
 		}
 	})
 }
