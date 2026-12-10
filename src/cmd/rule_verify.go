@@ -18,6 +18,7 @@ import (
 	"github.com/SteerSpec/strspc-manager/src/result"
 	"github.com/SteerSpec/strspc-manager/src/ruleeval"
 	"github.com/SteerSpec/strspc-manager/src/ruleeval/claude"
+	"github.com/SteerSpec/strspc-manager/src/ruleeval/jev"
 	"github.com/SteerSpec/strspc-manager/src/ruleeval/prompt"
 )
 
@@ -132,6 +133,24 @@ type verifyEstimate struct {
 	RuleGroups      int            `json:"rule_groups"`
 	EstRequests     int            `json:"est_requests"`
 	PerRequestLimit int            `json:"per_request_input_tokens"`
+	// Triage, with evaluator.triage set: one triage request per rule group,
+	// each carrying the file set, and its input cost, apart from the
+	// provider's.
+	Triage               string  `json:"triage,omitempty"`
+	EstTriageInputTokens int     `json:"est_triage_input_tokens,omitempty"`
+	EstTriageCostUSD     float64 `json:"est_triage_cost_usd,omitempty"`
+}
+
+// addTriage adds to e the triage evaluator's input: the file set, read at
+// jev.BytesPerToken, once for each rule group, priced at jevInputUSDPerMTok.
+// It is a lower bound: the probes for violated rules are left out.
+func (e *verifyEstimate) addTriage(t *triageConfig) {
+	if t == nil {
+		return
+	}
+	e.Triage = t.describe()
+	e.EstTriageInputTokens = (e.Bytes + jev.BytesPerToken - 1) / jev.BytesPerToken * max(e.RuleGroups, 1)
+	e.EstTriageCostUSD = float64(e.EstTriageInputTokens) * jevInputUSDPerMTok / 1e6
 }
 
 // verifyOutput is the JSON report of a verify run.
@@ -192,7 +211,21 @@ func (r *verifyRun) run(ids []string, o *verifyOptions) error {
 	if err := r.loadConfig(); err != nil {
 		return r.verifyFail(exitConfig, err)
 	}
-	if !o.dryRun {
+	if o.dryRun {
+		// No provider is built, but the configuration is judged as the real
+		// run judges it: a triage it would refuse exits 2 here too, and the
+		// estimate counts triage only when it would run.
+		name := strings.TrimSpace(r.cfg.Evaluator.Provider)
+		if r.opts.provider != "" {
+			name = strings.TrimSpace(r.opts.provider)
+		}
+		r.static = r.opts.staticOnly || isStaticProviderName(name)
+		if !r.opts.staticOnly {
+			if err := checkTriage(r.cfg.Evaluator.Triage, name); err != nil {
+				return r.verifyFail(exitConfig, err)
+			}
+		}
+	} else {
 		code, err := r.buildProvider()
 		if err != nil {
 			return r.verifyFail(code, err)
@@ -225,13 +258,16 @@ func (r *verifyRun) run(ids []string, o *verifyOptions) error {
 	}
 	r.inputs = oneVerifyGroup(selected)
 	est := estimateVerify(r.files, evaluableInputs(r.inputs), maxRulesPerRequest(r.provider))
+	if !r.static {
+		est.addTriage(r.cfg.Evaluator.Triage)
+	}
 
 	if o.dryRun {
-		vo := r.verifyOutput(exitOK, est, nil)
+		vo := r.verifyOutput(exitOK, &est, nil)
 		vo.DryRun = true
 		return r.writeVerify(&vo, nil)
 	}
-	return r.runVerifyEvaluation(est)
+	return r.runVerifyEvaluation(&est)
 }
 
 // collectVerifyTree reads the tracked files of the project into r.files.
@@ -494,7 +530,7 @@ func contentLines(content string) []string {
 }
 
 // runVerifyEvaluation audits the files and reports one verdict per rule.
-func (r *verifyRun) runVerifyEvaluation(est verifyEstimate) error {
+func (r *verifyRun) runVerifyEvaluation(est *verifyEstimate) error {
 	rec := newVerdictRecorder()
 	obs := &checkObserver{}
 	ctx, cancel := context.WithCancel(r.ctx)
@@ -568,7 +604,7 @@ func (r *verifyRun) runVerifyEvaluation(est verifyEstimate) error {
 	return r.writeVerify(&vo, nil)
 }
 
-func (r *verifyRun) verifyOutput(code int, est verifyEstimate, diags []result.Diagnostic) verifyOutput {
+func (r *verifyRun) verifyOutput(code int, est *verifyEstimate, diags []result.Diagnostic) verifyOutput {
 	vo := verifyOutput{
 		OK:          code == exitOK,
 		ExitCode:    code,
@@ -577,7 +613,7 @@ func (r *verifyRun) verifyOutput(code int, est verifyEstimate, diags []result.Di
 		Effort:      r.effort,
 		Scope:       r.diffSource.String(),
 		Skipped:     r.skipped,
-		Estimate:    est,
+		Estimate:    *est,
 		Rules:       []verifyRule{},
 		Diagnostics: explainDiagnostics(diags, false),
 	}
@@ -655,6 +691,10 @@ func (r *checkRun) printVerify(vo *verifyOutput) {
 		}
 		writeln(w, fmt.Sprintf("Estimate: ~%d part(s) of ≤%d input tokens, %d rule group(s): at most ~%d request(s) on a cold cache",
 			est.EstParts, est.PerRequestLimit, est.RuleGroups, est.EstRequests))
+		if est.Triage != "" {
+			writeln(w, sanitizeLine(fmt.Sprintf("Triage: %s: ~%d input tokens, ~$%.4f at $%.3f per million input tokens, apart from the provider's",
+				est.Triage, est.EstTriageInputTokens, est.EstTriageCostUSD, jevInputUSDPerMTok)))
+		}
 	}
 	if vo.DryRun {
 		writeln(w, brandStyle.Render("Dry run: nothing was sent. A rerun reads only the files that changed since the cached run."))

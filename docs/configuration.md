@@ -19,6 +19,9 @@ evaluator:
   provider: claude          # requires ANTHROPIC_API_KEY; use "null" to skip AI evaluation
   model: claude-haiku-5-5   # the default
   effort: medium            # low | medium | high | xhigh | max
+  # triage:                 # optional: Jev clears rules before the provider (JEV_API_KEY)
+  #   provider: jev
+  #   threshold: 0.05       # the default
 cache:
   ttl: 24h
 evaluate_on: [D, P, I]      # the default
@@ -37,6 +40,7 @@ refs:
 | `evaluator.provider` | `claude`, or `null` for structural checks only (`static` and `static-only` are aliases). `openai` and `ollama` are reserved and fail with a not-implemented error |
 | `evaluator.endpoint` | Provider endpoint, subject to [endpoint safety](check.md#safety-and-configuration-checks) |
 | `evaluator.model`, `evaluator.effort` | Model and reasoning effort passed to the provider |
+| `evaluator.triage` | Optional: a cheap evaluator strspc-manager puts in front of the provider (SPCFGTRIAGE). It clears a rule it finds compliant or not applicable with a probability of violation under `threshold`; the others go to the provider. `provider` is required and must be `jev` (TypeSafe's Jev); `model` defaults to `jev-1.14.0`; `threshold` defaults to 0.05, `0` is valid (triage then clears nothing), and `1` or a negative value is refused (exit 2), though core's schema allows 1. The key comes from `JEV_API_KEY`, else `TYPESAFE_API_KEY`; without one `strspc check` exits 3, as without the provider's. There is no fallback: a Jev failure fails its rules (`RE002`). Triage with a null or static-only `evaluator.provider` is refused (exit 2); `--static-only` skips both. `rule verify` and `rule promote` let triage clear only not-applicable rules. Reported models and cache keys name both (`jev-1.14.0+claude-haiku-5-5`). `strspc doctor` checks the object and the key, and `strspc ci init --force` keeps it and passes `JEV_API_KEY` to the check workflow, once the existing config passes the checks `strspc check` runs (it refuses one that doesn't parse, rather than lose a triage it can't read) |
 | `cache.ttl` | How long evaluations and `@latest` lookups stay valid |
 | `evaluate_on` | Rule states sent to the evaluator; other states are skipped. Absent, it is D, P and I (SPCFG-012); an empty list evaluates nothing |
 | `fail_on` | Rule states whose violations fail the check; other violations are warnings. A rule in one of them that is sent to the evaluator and gets no result counts as violated (SPCFGFAIL-003). Each state must be in `evaluate_on` (D, P and I when absent, SPCFG-012), since only an evaluated rule can be violated (SPCFG-013); the error names every state missing from it, and a `fail_on` that names a state needs an evaluator: an `evaluator.provider` that isn't null, absent, `static` or `static-only` (SPCFGFAIL-004, SPCFG-014). Otherwise `strspc check` exits 2, as do `rule verify`, `refs` and `standards`, and `strspc doctor` fails `config.states`. `strspc init --provider null` leaves `fail_on` commented out |

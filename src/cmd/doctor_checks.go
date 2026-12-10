@@ -17,6 +17,7 @@ import (
 	"github.com/SteerSpec/strspc-manager/src/entity"
 	"github.com/SteerSpec/strspc-manager/src/remote"
 	"github.com/SteerSpec/strspc-manager/src/result"
+	"github.com/SteerSpec/strspc-manager/src/ruleeval/jev"
 	"github.com/SteerSpec/strspc-manager/src/ruleeval/providers"
 	"github.com/SteerSpec/strspc-manager/src/schema"
 )
@@ -191,7 +192,25 @@ func doctorConfigChecks(env *doctorEnv) ([]doctorResult, *doctorProject) {
 		out = append(out, doctorScopesCheck(env, cfg))
 	}
 	out = append(out, doctorProviderCheck(env, cfg, project))
+	if cfg.Evaluator.Triage != nil {
+		out = append(out, doctorTriageCheck(cfg))
+	}
 	return out, project
+}
+
+// doctorTriageCheck refuses an evaluator.triage strspc check exits 2 on: an
+// unknown triage provider, a static-only evaluator.provider, a model that
+// isn't a versioned Jev ID, or a threshold outside [0, 1).
+func doctorTriageCheck(cfg *strspcConfig) doctorResult {
+	const g = "config"
+	if err := checkTriage(cfg.Evaluator.Triage, cfg.Evaluator.Provider); err != nil {
+		remedy := "fix evaluator.triage in .strspc/config.yaml"
+		if errors.Is(err, errTriageWithoutProvider) {
+			remedy = "set evaluator.provider to " + aiProviderChoices() + ", or remove evaluator.triage"
+		}
+		return doctorOutcome(g, "triage", "", doctorFail, err.Error(), remedy)
+	}
+	return doctorOutcome(g, "triage", "", doctorPass, cfg.Evaluator.Triage.describe(), "")
 }
 
 // doctorConfigSchemaCheck validates the config as every command does before
@@ -329,6 +348,19 @@ func doctorCredentialChecks(env *doctorEnv, project *doctorProject) []doctorResu
 			"export "+project.ai.keyEnv+", or set evaluator.provider: null and remove fail_on"))
 	default:
 		out = append(out, doctorOutcome(g, "provider", "", doctorPass, project.ai.keyEnv+" is set", ""))
+	}
+
+	if t := project.cfg.Evaluator.Triage; t != nil && checkTriage(t, project.cfg.Evaluator.Provider) == nil {
+		switch {
+		case env.getenv(jev.EnvAPIKey) != "":
+			out = append(out, doctorOutcome(g, "triage", "", doctorPass, jev.EnvAPIKey+" is set", ""))
+		case env.getenv(jev.EnvAPIKeyFallback) != "":
+			out = append(out, doctorOutcome(g, "triage", "", doctorPass, jev.EnvAPIKeyFallback+" is set", ""))
+		default:
+			out = append(out, doctorOutcome(g, "triage", "", doctorWarn,
+				jev.EnvAPIKey+" is not set, nor "+jev.EnvAPIKeyFallback+": strspc check exits 3 until one is, since triage has no fallback",
+				"export "+jev.EnvAPIKey+", or remove evaluator.triage"))
+		}
 	}
 
 	n := len(out)
