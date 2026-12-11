@@ -57,7 +57,7 @@ func skipped(group, why string, names ...string) []doctorResult {
 
 // --- install ---
 
-const doctorInstallRemedy = "install a release: see https://github.com/SteerSpec/strspc-CLI#install"
+const doctorInstallRemedy = "install a release: see https://github.com/SteerSpec/strspc-CLI#installation"
 
 // tokenEnvVars names the variables remote.TokenFromEnv reads, in order.
 const tokenEnvVars = "GITHUB_TOKEN or GH_TOKEN"
