@@ -1510,14 +1510,16 @@ func TestCheckStaticProviderNames(t *testing.T) {
 		flag     string
 		wantExit int
 	}{
-		"config static":       {"static", "", exitConfig},
-		"config string null":  {`"null"`, "", exitConfig},
-		"config static-only":  {"static-only", "", exitOK},
-		"config YAML null":    {"null", "", exitOK},
-		"flag null":           {"claude", "null", exitOK},
-		"flag static-only":    {"claude", "static-only", exitOK},
-		"flag static":         {"claude", "static", exitConfig},
-		"flag NULL, any case": {"claude", " NULL ", exitOK},
+		"config static":             {"static", "", exitConfig},
+		"config string null":        {`"null"`, "", exitConfig},
+		"config static-only":        {"static-only", "", exitOK},
+		"config YAML null":          {"null", "", exitOK},
+		"flag null":                 {"claude", "null", exitOK},
+		"flag static-only":          {"claude", "static-only", exitOK},
+		"flag static":               {"claude", "static", exitConfig},
+		"flag NULL, any case":       {"claude", " NULL ", exitOK},
+		"config padded static-only": {`" static-only "`, "", exitOK},
+		"config of spaces":          {`"   "`, "", exitConfig},
 	} {
 		t.Run(name, func(t *testing.T) {
 			allowAnyConfig(t)
@@ -1532,11 +1534,53 @@ func TestCheckStaticProviderNames(t *testing.T) {
 			newEvalProvider = providers.New
 			out, err := runCheckCmd(t, args...)
 			assertExit(t, err, tc.wantExit)
-			if tc.wantExit == exitConfig {
+			switch {
+			case tc.config == `"   "`:
+				testutil.AssertContains(t, err.Error(), "is not a known provider")
+			case tc.wantExit == exitConfig:
 				testutil.AssertContains(t, err.Error(), "for no evaluator, write static-only or leave provider null (SPCFG-014)")
-			} else {
+			default:
 				testutil.AssertContains(t, out, "static-only")
 			}
 		})
 	}
+}
+
+// A padded provider name is the provider it names, as the factory matches
+// it: " claude " builds Claude, its key looked up as claude's, and is shown
+// trimmed.
+func TestCheckPaddedProviderName(t *testing.T) {
+	allowAnyConfig(t)
+	t.Setenv("ANTHROPIC_API_KEY", "")
+	dir, diff := setupCheckProject(t, "claude", nil)
+	writeRawCheckConfig(t, dir, "rules:\n  - source: ./rules/\n    scope: local\nevaluator:\n  provider: \" claude \"\n")
+	newEvalProvider = providers.New // the real factory and its key lookup
+	t.Cleanup(func() { newEvalProvider = providers.New })
+	_, err := runCheckCmd(t, dir, "--diff-file", diff)
+	assertExit(t, err, exitUnavailable) // claude without its key, not an unknown provider
+	testutil.AssertContains(t, err.Error(), `provider "claude" unavailable`)
+	testutil.AssertContains(t, err.Error(), "ANTHROPIC_API_KEY")
+
+	stubEvalProvider(t, &stubProvider{}, nil)
+	out, err := runCheckCmd(t, dir, "--diff-file", diff, "--format", "json")
+	assertExit(t, err, exitOK)
+	testutil.AssertContains(t, out, `"provider": "claude"`)
+}
+
+// doctor reads a padded name as check does, and refuses one of spaces.
+func TestDoctorPaddedProviderName(t *testing.T) {
+	h := fakeDoctorHost(t)
+	report, _ := runDoctorJSON(t, writeDoctorProject(t, "evaluator:\n  provider: \" claude \"\n"))
+	c := assertDoctorStatus(t, report, "config.provider", "", doctorPass)
+	if c.Message != "claude" {
+		t.Errorf("message %q, want claude", c.Message)
+	}
+	c = assertDoctorStatus(t, report, "credentials.provider", "", doctorWarn)
+	testutil.AssertContains(t, c.Message, "ANTHROPIC_API_KEY")
+	h.env["ANTHROPIC_API_KEY"] = "sk-x"
+	report, _ = runDoctorJSON(t, writeDoctorProject(t, "evaluator:\n  provider: \" claude \"\n"))
+	assertDoctorStatus(t, report, "credentials.provider", "", doctorPass)
+
+	report, _ = runDoctorJSON(t, writeDoctorProject(t, "evaluator:\n  provider: \"   \"\n"))
+	assertDoctorStatus(t, report, "config.provider", "", doctorFail)
 }

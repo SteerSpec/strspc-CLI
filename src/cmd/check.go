@@ -339,6 +339,11 @@ func (r *checkRun) buildProvider() (int, error) {
 		r.static = true
 		return exitOK, nil
 	}
+	// HasEvaluator and the factory take the name as written: only a null
+	// is no provider, so one of spaces is unknown (SPCFG-014). Lookups and
+	// messages take it trimmed, as the factory matches it.
+	rawProvider := r.providerName
+	r.providerName = strings.TrimSpace(rawProvider)
 	if err := rejectControlChars("evaluator.provider", r.providerName); err != nil {
 		return exitConfig, err
 	}
@@ -359,7 +364,7 @@ func (r *checkRun) buildProvider() (int, error) {
 
 	// The model a run reports is the provider's, which with triage names
 	// both models (jev-1.14.0+claude-…), as the cache keys do.
-	p, err := newEvalProvider(r.providerName, providers.Options{
+	p, err := newEvalProvider(rawProvider, providers.Options{
 		Model:    r.model,
 		Endpoint: endpoint,
 		Effort:   r.effort,
