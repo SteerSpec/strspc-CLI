@@ -312,9 +312,9 @@ func (r *checkRun) useConfig(cfg *strspcConfig) error {
 // reported as "provider unavailable" (exit 3) even when the sources cannot
 // be reached.
 func (r *checkRun) buildProvider() (int, error) {
-	r.providerName = strings.TrimSpace(r.cfg.Evaluator.Provider)
+	r.providerName = r.cfg.Evaluator.Provider
 	if r.opts.provider != "" {
-		r.providerName = strings.TrimSpace(r.opts.provider)
+		r.providerName = flagProviderName(r.opts.provider)
 	}
 	r.model = r.cfg.Evaluator.Model
 	if r.opts.model != "" {
@@ -333,12 +333,17 @@ func (r *checkRun) buildProvider() (int, error) {
 			return exitConfig, err
 		}
 	}
-	if r.opts.staticOnly || isStaticProviderName(r.providerName) {
+	if r.opts.staticOnly || !providers.HasEvaluator(r.providerName) {
 		// No provider will be built, so a custom endpoint left in the config
 		// is irrelevant and must not fail the static modes.
 		r.static = true
 		return exitOK, nil
 	}
+	// HasEvaluator and the factory take the name as written: only a null
+	// is no provider, so one of spaces is unknown (SPCFG-014). Lookups and
+	// messages take it trimmed, as the factory matches it.
+	rawProvider := r.providerName
+	r.providerName = strings.TrimSpace(rawProvider)
 	if err := rejectControlChars("evaluator.provider", r.providerName); err != nil {
 		return exitConfig, err
 	}
@@ -359,7 +364,7 @@ func (r *checkRun) buildProvider() (int, error) {
 
 	// The model a run reports is the provider's, which with triage names
 	// both models (jev-1.14.0+claude-…), as the cache keys do.
-	p, err := newEvalProvider(r.providerName, providers.Options{
+	p, err := newEvalProvider(rawProvider, providers.Options{
 		Model:    r.model,
 		Endpoint: endpoint,
 		Effort:   r.effort,
@@ -380,13 +385,34 @@ func (r *checkRun) buildProvider() (int, error) {
 		return exitOK, nil
 	case errors.Is(err, ruleeval.ErrUnavailable):
 		return exitUnavailable, fmt.Errorf("provider %q unavailable: %w (run with --static-only to skip AI evaluation)", r.providerName, err)
-	case errors.Is(err, providers.ErrProviderNotImplemented):
-		return exitConfig, fmt.Errorf("evaluator.provider %q is not implemented yet; use %s, or null for static checks: %w", r.providerName, aiProviderChoices(), err)
-	case errors.Is(err, providers.ErrUnknownProvider):
-		return exitConfig, fmt.Errorf("evaluator.provider %q is not a known provider (%s): %w", r.providerName, providerChoices(), err)
+	case errors.Is(err, providers.ErrProviderNotImplemented), errors.Is(err, providers.ErrUnknownProvider):
+		return exitConfig, providerNameError(r.providerName, err)
 	default:
 		return exitConfig, fmt.Errorf("configuring evaluator %q: %w", r.providerName, err)
 	}
+}
+
+// providerNameError says why providers.New refused the provider name: not
+// implemented yet, or unknown, which carries SPCFG-014's advice for static
+// and "null".
+func providerNameError(name string, err error) error {
+	if errors.Is(err, providers.ErrProviderNotImplemented) {
+		return fmt.Errorf("evaluator.provider %q is not implemented yet; use %s, or static-only (or a bare null) for static checks: %w", name, aiProviderChoices(), err)
+	}
+	return fmt.Errorf("evaluator.provider %q is not a known provider (%s): %w", name, providerChoices(), err)
+}
+
+// checkProviderName refuses a provider name the factory refuses as such
+// (unknown or not implemented, exit 2), without building it: it is asked
+// with no key, so a missing or refused key (ruleeval.ErrUnavailable), which
+// says nothing of the name, passes. For runs that build no provider, such
+// as rule verify --dry-run.
+func checkProviderName(name string) error {
+	_, err := providers.New(name, providers.Options{})
+	if errors.Is(err, providers.ErrProviderNotImplemented) || errors.Is(err, providers.ErrUnknownProvider) {
+		return providerNameError(strings.TrimSpace(name), err)
+	}
+	return nil
 }
 
 // resolveRules fetches every configured source (github:// ones into
@@ -1234,15 +1260,6 @@ func isUnavailable(err error) bool {
 	return errors.As(err, &urlErr) || errors.As(err, &netErr)
 }
 
-// isStaticProviderName mirrors the aliases providers.New maps to ErrStatic.
-func isStaticProviderName(name string) bool {
-	switch strings.ToLower(strings.TrimSpace(name)) {
-	case "", "null", "static", "static-only":
-		return true
-	}
-	return false
-}
-
 // rejectControlChars refuses repository-controlled values that could smuggle
 // a line break into stdout, where GitHub parses `::` workflow commands, or an
 // escape sequence into a terminal. Invalid UTF-8 is refused too: a lone 0x9b
@@ -1375,7 +1392,7 @@ func checkFailOnEvaluated(failOn, evaluateOn []string) error {
 // on none. It judges the configuration: a --provider or --static-only flag
 // changes the run, not what the file says. failOn holds normalized codes.
 func checkFailOnHasEvaluator(failOn []string, provider string) error {
-	if len(failOn) == 0 || !isStaticProviderName(provider) {
+	if len(failOn) == 0 || providers.HasEvaluator(provider) {
 		return nil
 	}
 	configured := "null or not set"

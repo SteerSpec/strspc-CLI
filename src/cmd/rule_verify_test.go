@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SteerSpec/strspc-manager/src/ruleeval/providers"
+
 	"github.com/SteerSpec/strspc-CLI/src/internal/testutil"
 	"github.com/SteerSpec/strspc-manager/src/entity"
 	"github.com/SteerSpec/strspc-manager/src/ruleeval"
@@ -24,7 +26,7 @@ import (
 func setupVerifyRepo(t *testing.T, provider string) string {
 	t.Helper()
 	var failOn []string // none without an evaluator (SPCFGFAIL-004)
-	if !isStaticProviderName(provider) {
+	if providers.HasEvaluator(flagProviderName(provider)) {
 		failOn = []string{"I"}
 	}
 	dir, _ := setupCheckProject(t, provider, failOn)

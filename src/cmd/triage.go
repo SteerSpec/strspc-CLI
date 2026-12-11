@@ -73,7 +73,7 @@ func checkTriage(t *triageConfig, provider string) error {
 	if name != triageProviderJev {
 		return fmt.Errorf("evaluator.triage.provider %q is not a known triage provider (%s): %w", t.Provider, triageProviderJev, providers.ErrUnknownProvider)
 	}
-	if isStaticProviderName(provider) {
+	if !providers.HasEvaluator(provider) {
 		return fmt.Errorf("%w (evaluator.provider %q)", errTriageWithoutProvider, printableText(provider))
 	}
 	if err := rejectControlChars("evaluator.triage.model", t.Model); err != nil {

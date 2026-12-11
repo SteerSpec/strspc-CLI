@@ -290,9 +290,12 @@ func doctorStatesCheck(cfg *strspcConfig) doctorResult {
 // placeholder key and no network, to find the errors check exits 2 on.
 func doctorProviderCheck(env *doctorEnv, cfg *strspcConfig, project *doctorProject) doctorResult {
 	const g = "config"
-	remedy := "set evaluator.provider to " + aiProviderChoices() + ", or null for static checks"
-	name := strings.TrimSpace(cfg.Evaluator.Provider)
-	if isStaticProviderName(name) {
+	remedy := "set evaluator.provider to " + aiProviderChoices() + ", or static-only (or a bare null) for static checks"
+	// As check does: the raw value decides whether there is an evaluator and
+	// what the factory builds; the trimmed one is looked up and shown.
+	raw := cfg.Evaluator.Provider
+	name := strings.TrimSpace(raw)
+	if !providers.HasEvaluator(raw) {
 		return doctorOutcome(g, "provider", "", doctorPass, "none: static checks only", "")
 	}
 	if err := rejectControlChars("evaluator.provider", name); err != nil {
@@ -309,7 +312,7 @@ func doctorProviderCheck(env *doctorEnv, cfg *strspcConfig, project *doctorProje
 	if err := checkEffort(name, cfg.Evaluator.Effort); err != nil {
 		return doctorOutcome(g, "provider", "", doctorFail, err.Error(), "remove evaluator.effort from .strspc/config.yaml")
 	}
-	_, err = providers.New(name, providers.Options{
+	_, err = providers.New(raw, providers.Options{
 		APIKey:     "doctor-placeholder", // only the configuration is checked
 		Model:      cfg.Evaluator.Model,
 		Endpoint:   endpoint,

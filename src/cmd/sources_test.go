@@ -72,7 +72,7 @@ func setupSourcesProject(t *testing.T, extra ...string) string {
 	writeInheritEntity(t, filepath.Join(dir, "lib"), "ACCT", "dev.base:BASE", inheritRule{id: "ACCT-001", state: "P"})
 	writeRealmManifest(t, filepath.Join(dir, "base"), "dev.base")
 	writeInheritEntity(t, filepath.Join(dir, "base"), "BASE", "", inheritRule{id: "BASE-001", state: "P"})
-	writeRawCheckConfig(t, dir, "rules:\n  - source: ./rules/\n    scope: local\nevaluator:\n  provider: \"null\"\n")
+	writeRawCheckConfig(t, dir, "rules:\n  - source: ./rules/\n    scope: local\nevaluator:\n  provider: static-only\n")
 	return dir
 }
 
@@ -170,7 +170,7 @@ func TestSourcesLocalCoversWhatCheckReads(t *testing.T) {
 			if err := os.Symlink("rules", filepath.Join(dir, "rules-link")); err != nil {
 				t.Fatal(err)
 			}
-			writeRawCheckConfig(t, dir, "rules:\n  - source: ./rules-link/\n    scope: local\nevaluator:\n  provider: \"null\"\n")
+			writeRawCheckConfig(t, dir, "rules:\n  - source: ./rules-link/\n    scope: local\nevaluator:\n  provider: static-only\n")
 		},
 		"unused local dependency of a dependency": func(t *testing.T, dir string) {
 			writeRealmManifest(t, filepath.Join(dir, "lib"), "dev.lib",

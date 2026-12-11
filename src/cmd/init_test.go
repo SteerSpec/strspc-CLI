@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SteerSpec/strspc-manager/src/ruleeval/providers"
+
 	"github.com/SteerSpec/strspc-CLI/src/internal/testutil"
 )
 
@@ -358,7 +360,7 @@ func TestInitConfigMeetsFailOnRules(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if isStaticProviderName(provider) {
+			if !providers.HasEvaluator(flagProviderName(provider)) {
 				if len(cfg.FailOn) != 0 {
 					t.Errorf("fail_on %v without an evaluator", cfg.FailOn)
 				}
@@ -395,4 +397,31 @@ func TestCIInitConfigMeetsFailOnRules(t *testing.T) {
 			})
 		}
 	}
+}
+
+// init without an evaluator, --provider null (a YAML null) or static-only
+// (written as is), names no key and no model, and leaves fail_on commented
+// out (SPCFGFAIL-004); with claude it names claude's key and model.
+func TestInitRendersNoEvaluator(t *testing.T) {
+	for provider, wantLine := range map[string]string{"null": "  provider: null ", "static-only": "  provider: static-only "} {
+		t.Run(provider, func(t *testing.T) {
+			dir := t.TempDir()
+			if out, err := testutil.ExecuteCommand(NewRootCmd(), "init", "--provider", provider, dir); err != nil {
+				t.Fatalf("init: %v\n%s", err, out)
+			}
+			cfg := readFile(t, filepath.Join(dir, ".strspc", "config.yaml"))
+			testutil.AssertContains(t, cfg, wantLine)
+			testutil.AssertContains(t, cfg, "# no AI evaluation (SPCFG-014); set claude, which requires ANTHROPIC_API_KEY, to evaluate")
+			testutil.AssertContains(t, cfg, "# fail_on:")
+			testutil.AssertNotContains(t, cfg, "# model:")
+			testutil.AssertNotContains(t, cfg, `use "null"`)
+		})
+	}
+	dir := t.TempDir()
+	if _, err := testutil.ExecuteCommand(NewRootCmd(), "init", dir); err != nil {
+		t.Fatal(err)
+	}
+	cfg := readFile(t, filepath.Join(dir, ".strspc", "config.yaml"))
+	testutil.AssertContains(t, cfg, "  provider: claude          # requires ANTHROPIC_API_KEY; static-only or a bare null skips AI evaluation")
+	testutil.AssertContains(t, cfg, "  # model: ")
 }

@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/SteerSpec/strspc-manager/src/ruleeval/providers"
+
 	"github.com/spf13/cobra"
 )
 
@@ -18,13 +20,14 @@ const defaultCoreSource = "github://SteerSpec/strspc-rules@v1.32.0/rules/core"
 // pages do not exist yet (CFG-002).
 const readmeURL = "https://github.com/SteerSpec/strspc-CLI#readme"
 
-// initProviders lists the evaluator providers `strspc init --provider` accepts.
-var initProviders = availableProviderNames()
+// initProviders lists the evaluator providers `strspc init --provider` accepts:
+// the configurable ones, and null, which writes a YAML null.
+var initProviders = append(availableProviderNames(), "null")
 
 // defaultConfigTemplate is the config.yaml written by `strspc init`. It satisfies
 // core rule SPCFG-004 (at least one rule source) out of the box. The slots
-// are the core source, the evaluator provider, what the provider needs (its
-// API key) and its default model: see renderConfig.
+// are the core source, the evaluator provider, the comment on it (what the
+// provider needs), the model line and fail_on: see renderConfig.
 const defaultConfigTemplate = `# SteerSpec configuration
 # Reference: ` + readmeURL + `
 
@@ -41,9 +44,8 @@ rules:
 
 # AI evaluator settings
 evaluator:
-  provider: %[2]s          # %[3]s; use "null" to skip AI evaluation
-  # model: %[4]s    # model override (the default)
-  # effort: medium             # low | medium | high | xhigh | max
+  provider: %[2]s          # %[3]s
+%[4]s  # effort: medium             # low | medium | high | xhigh | max
 
 # Local cache settings
 cache:
@@ -73,24 +75,25 @@ const failOnBlockNoEvaluator = `# A fail_on needs an evaluator (SPCFGFAIL-004): 
 #   - I                   # Implemented rules block merges when violated
 `
 
-// renderConfig fills defaultConfigTemplate with source and provider. The
-// comments name what the provider needs and its default model; for null,
-// those of the default provider, which uncommenting the provider brings back.
-// Without an evaluator, fail_on is left commented out (SPCFGFAIL-004).
+// renderConfig fills defaultConfigTemplate with source and provider. With an
+// evaluator, the comments name what the provider needs and its default
+// model. Without one (null, written as a YAML null, or static-only), they
+// say so and name what the default provider needs instead, with no model,
+// and fail_on is left commented out (SPCFGFAIL-004).
 func renderConfig(source, provider string) string {
-	p := lookupEvalProvider(provider)
-	if p == nil {
-		p = lookupEvalProvider(defaultEvalProvider)
+	if !providers.HasEvaluator(flagProviderName(provider)) {
+		def := lookupEvalProvider(defaultEvalProvider)
+		comment := fmt.Sprintf("no AI evaluation (SPCFG-014); set %s, which requires %s, to evaluate", def.name, def.keyEnv)
+		return fmt.Sprintf(defaultConfigTemplate, source, provider, comment, "", failOnBlockNoEvaluator)
 	}
+	p := lookupEvalProvider(provider)
 	needs := "needs no API key"
 	if p.keyEnv != "" {
 		needs = "requires " + p.keyEnv
 	}
-	failOn := failOnBlock
-	if isStaticProviderName(provider) {
-		failOn = failOnBlockNoEvaluator
-	}
-	return fmt.Sprintf(defaultConfigTemplate, source, provider, needs, p.defaultModel, failOn)
+	comment := needs + "; static-only or a bare null skips AI evaluation"
+	model := fmt.Sprintf("  # model: %s    # model override (the default)\n", p.defaultModel)
+	return fmt.Sprintf(defaultConfigTemplate, source, provider, comment, model, failOnBlock)
 }
 
 // strspcGitignore keeps cache artifacts out of version control.
