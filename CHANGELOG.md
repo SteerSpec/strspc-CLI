@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.55.1](https://github.com/SteerSpec/strspc-CLI/compare/v1.55.0...v1.55.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* **deps:** bump Go to 1.26.12 (GO-2026-7049, GO-2026-7051, GO-2026-7052) ([#494](https://github.com/SteerSpec/strspc-CLI/issues/494)) ([baecd99](https://github.com/SteerSpec/strspc-CLI/commit/baecd99203afd4ef7dd4366ab76b50302e639af0))
+* **doctor:** link the README's Installation section, which #install missed ([#493](https://github.com/SteerSpec/strspc-CLI/issues/493)) ([059cf8f](https://github.com/SteerSpec/strspc-CLI/commit/059cf8f17fa8671bc63d602a3882fb6b1930193f))
+
 ## [1.55.0](https://github.com/SteerSpec/strspc-CLI/compare/v1.54.0...v1.55.0) (2026-12-10)
 
 
