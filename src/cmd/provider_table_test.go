@@ -71,7 +71,7 @@ func TestResolveEndpointErrors(t *testing.T) {
 		{"claude", "http://api.anthropic.com", `evaluator.endpoint "http://api.anthropic.com" is not an https URL`},
 		{"openai", "https://other.example", "points outside api.openai.com: the API key"},
 		{"ollama", "http://gpu.example:11434", "points outside a loopback host: the code under evaluation"},
-		{"claud", "https://api.anthropic.com", `evaluator.provider "claud" is not a known provider (claude|null)`},
+		{"claud", "https://api.anthropic.com", `evaluator.provider "claud" is not a known provider (claude|static-only)`},
 	} {
 		_, err := resolveEndpoint(c.provider, c.cfg, "", "")
 		if err == nil || !strings.Contains(err.Error(), c.want) {
@@ -81,7 +81,7 @@ func TestResolveEndpointErrors(t *testing.T) {
 }
 
 func TestEvalProviderTable(t *testing.T) {
-	if got := providerChoices(); got != "claude|null" {
+	if got := providerChoices(); got != "claude|static-only" {
 		t.Errorf("providerChoices = %q", got)
 	}
 	if got := aiProviderChoices(); got != "claude" {
@@ -104,7 +104,7 @@ func TestEvalProviderTable(t *testing.T) {
 	if got := aiProviderChoices(); got != "claude, openai or openrouter" {
 		t.Errorf("aiProviderChoices with three = %q", got)
 	}
-	if got := providerChoices(); got != "claude|openai|openrouter|null" {
+	if got := providerChoices(); got != "claude|openai|openrouter|static-only" {
 		t.Errorf("providerChoices with three = %q", got)
 	}
 }

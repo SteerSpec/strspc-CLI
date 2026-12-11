@@ -28,7 +28,7 @@ func TestCheckTriage(t *testing.T) {
 		"threshold 0":                {&triageConfig{Provider: "jev", Threshold: ptr(0)}, "claude", nil, ""},
 		"threshold 0.2, model":       {&triageConfig{Provider: "jev", Model: "jev-1.14.0", Threshold: ptr(0.2)}, "claude", nil, ""},
 		"unknown triage provider":    {&triageConfig{Provider: "gpt"}, "claude", providers.ErrUnknownProvider, `evaluator.triage.provider "gpt"`},
-		"static provider":            {&triageConfig{Provider: "jev"}, "null", errTriageWithoutProvider, ""},
+		"static-only, any case":      {&triageConfig{Provider: "jev"}, " STATIC-ONLY ", errTriageWithoutProvider, ""},
 		"absent provider":            {&triageConfig{Provider: "jev"}, "", errTriageWithoutProvider, ""},
 		"static-only provider":       {&triageConfig{Provider: "jev"}, "static-only", errTriageWithoutProvider, ""},
 		"threshold 1":                {&triageConfig{Provider: "jev", Threshold: ptr(1)}, "claude", nil, "threshold 1 is not in [0, 1)"},

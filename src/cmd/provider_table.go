@@ -38,8 +38,20 @@ type evalProvider struct {
 // defaultEvalProvider is the provider init and ci init write.
 const defaultEvalProvider = "claude"
 
-// staticProviderName is the provider name that turns AI evaluation off.
-const staticProviderName = "null"
+// staticProviderName is the provider name that turns AI evaluation off, in
+// the config (SPCFG-014) and on the command line. A YAML null does too.
+const staticProviderName = "static-only"
+
+// flagProviderName returns the provider a --provider value names: "null"
+// on the command line is no evaluator, as a YAML null is in the config. The
+// config string "null" is not: SPCFG-014 governs the config, not a flag.
+func flagProviderName(v string) string {
+	v = strings.TrimSpace(v)
+	if strings.EqualFold(v, "null") {
+		return ""
+	}
+	return v
+}
 
 // evalProviders lists the providers the CLI knows, available or not.
 // strspc-manager#67 tracks openai, openrouter and ollama.
@@ -85,7 +97,7 @@ func lookupEvalProvider(name string) *evalProvider {
 }
 
 // availableProviderNames lists the providers that can be configured today,
-// null last: the values evaluator.provider takes.
+// static-only last: the values evaluator.provider takes, beside a YAML null.
 func availableProviderNames() []string {
 	var names []string
 	for i := range evalProviders {
@@ -96,10 +108,10 @@ func availableProviderNames() []string {
 	return append(names, staticProviderName)
 }
 
-// providerChoices is availableProviderNames for help text: "claude|null".
+// providerChoices is availableProviderNames for help text: "claude|static-only".
 func providerChoices() string { return strings.Join(availableProviderNames(), "|") }
 
-// aiProviderNames is availableProviderNames without null.
+// aiProviderNames is availableProviderNames without static-only.
 func aiProviderNames() []string {
 	names := availableProviderNames()
 	return names[:len(names)-1]

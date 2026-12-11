@@ -26,7 +26,7 @@ strspc check --format github                 # ::error/::warning annotations + $
 | `--provider`, `--model` | Override `evaluator.provider` and `evaluator.model` |
 | `--effort low\|medium\|high\|xhigh\|max` | Override `evaluator.effort`. A provider without a reasoning-effort setting refuses it (exit 2). JSON output reports it as `effort` |
 | `--endpoint <url>` | Provider endpoint; needed to opt in to a host the config may not set ([endpoint safety](#safety-and-configuration-checks)). `https://`, or `http://` to a loopback host |
-| `--static-only` | Skip AI evaluation (also implied by `evaluator.provider: null`) |
+| `--static-only` | Skip AI evaluation (also implied by `evaluator.provider: null` or `static-only`) |
 | `--no-cache` | Don't read or write `.strspc/cache.db` |
 | `--verbose` | Print resolution, diff, cache and token-usage details to stderr |
 
@@ -119,7 +119,8 @@ latest copy that is there but isn't a usable schema also exits 2, without fallin
 copy: run `strspc schema clear`, then `strspc schema fetch`. A
 config that passes the schema still exits 2 on an unknown `evaluator.provider`, on a `fail_on`
 state that `evaluate_on` leaves out (SPCFG-013; D, P and I when it is absent, SPCFG-012), naming every such state, and on a `fail_on` that names a state in a config
-with no evaluator: `evaluator.provider` null, absent, `static` or `static-only` (SPCFGFAIL-004, SPCFG-014).
+with no evaluator: `evaluator.provider` null, absent or `static-only` (SPCFGFAIL-004, SPCFG-014). A
+`provider` of `static` or the quoted string `"null"` exits 2 too: it is no provider strspc knows.
 Both hold even with `--static-only` or without an API key: they judge the config, not the run.
 
 Every command that uses the config validates it the same way first: `refs`, `rule show`,

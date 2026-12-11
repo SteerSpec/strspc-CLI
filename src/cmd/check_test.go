@@ -1391,12 +1391,17 @@ func TestCheckNullProviderIgnoresConfigEndpoint(t *testing.T) {
 	testutil.AssertContains(t, output, "static-only")
 }
 
-func TestIsStaticProviderNameMatchesFactory(t *testing.T) {
-	for _, name := range []string{"", "null", " Static-Only ", "static", "claude", "openai", "bogus"} {
-		_, err := providers.New(name, providers.Options{})
-		if got, want := isStaticProviderName(name), errors.Is(err, providers.ErrStatic); got != want {
-			t.Errorf("isStaticProviderName(%q) = %v, factory says %v", name, got, want)
+// A --provider value names no evaluator exactly when the factory says so,
+// "null" included; the config string "null" is a provider the factory refuses.
+func TestFlagProviderNameMatchesFactory(t *testing.T) {
+	for _, name := range []string{"", "null", " NULL ", " Static-Only ", "static", "claude", "openai", "bogus"} {
+		_, err := providers.New(flagProviderName(name), providers.Options{})
+		if got, want := !providers.HasEvaluator(flagProviderName(name)), errors.Is(err, providers.ErrStatic); got != want {
+			t.Errorf("flag %q: no evaluator = %v, factory says %v", name, got, want)
 		}
+	}
+	if _, err := providers.New("null", providers.Options{}); !errors.Is(err, providers.ErrUnknownProvider) {
+		t.Errorf("config string \"null\": err = %v, want ErrUnknownProvider", err)
 	}
 }
 
@@ -1493,4 +1498,45 @@ func TestCheckConfigSchemaFreshLatestDecides(t *testing.T) {
 		t.Fatalf("diagnostics = %+v, want one CHK002 error", out.Diagnostics)
 	}
 	testutil.AssertContains(t, out.Diagnostics[0].Message, "the latest config.v1 schema")
+}
+
+// SPCFG-014 (strspc-manager v1.71.0): only a YAML null and static-only mean no
+// evaluator in the config; "static" and the string "null" are refused with
+// the manager's message. On the command line, --provider null still means
+// none, beside static-only; --provider static is refused.
+func TestCheckStaticProviderNames(t *testing.T) {
+	for name, tc := range map[string]struct {
+		config   string // evaluator.provider as written in config.yaml
+		flag     string
+		wantExit int
+	}{
+		"config static":       {"static", "", exitConfig},
+		"config string null":  {`"null"`, "", exitConfig},
+		"config static-only":  {"static-only", "", exitOK},
+		"config YAML null":    {"null", "", exitOK},
+		"flag null":           {"claude", "null", exitOK},
+		"flag static-only":    {"claude", "static-only", exitOK},
+		"flag static":         {"claude", "static", exitConfig},
+		"flag NULL, any case": {"claude", " NULL ", exitOK},
+	} {
+		t.Run(name, func(t *testing.T) {
+			allowAnyConfig(t)
+			dir, diff := setupCheckProject(t, "claude", nil)
+			writeRawCheckConfig(t, dir, "rules:\n  - source: ./rules/\n    scope: local\nevaluator:\n  provider: "+tc.config+"\n")
+			stubEvalProvider(t, &stubProvider{}, nil)
+			args := []string{dir, "--diff-file", diff}
+			if tc.flag != "" {
+				args = append(args, "--provider", tc.flag)
+			}
+			// The real factory decides, as in a run without the stub.
+			newEvalProvider = providers.New
+			out, err := runCheckCmd(t, args...)
+			assertExit(t, err, tc.wantExit)
+			if tc.wantExit == exitConfig {
+				testutil.AssertContains(t, err.Error(), "for no evaluator, write static-only or leave provider null (SPCFG-014)")
+			} else {
+				testutil.AssertContains(t, out, "static-only")
+			}
+		})
+	}
 }

@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/SteerSpec/strspc-manager/src/ruleeval/providers"
+
 	"github.com/spf13/cobra"
 )
 
@@ -18,8 +20,9 @@ const defaultCoreSource = "github://SteerSpec/strspc-rules@v1.31.0/rules/core"
 // pages do not exist yet (CFG-002).
 const readmeURL = "https://github.com/SteerSpec/strspc-CLI#readme"
 
-// initProviders lists the evaluator providers `strspc init --provider` accepts.
-var initProviders = availableProviderNames()
+// initProviders lists the evaluator providers `strspc init --provider` accepts:
+// the configurable ones, and null, which writes a YAML null.
+var initProviders = append(availableProviderNames(), "null")
 
 // defaultConfigTemplate is the config.yaml written by `strspc init`. It satisfies
 // core rule SPCFG-004 (at least one rule source) out of the box. The slots
@@ -87,7 +90,7 @@ func renderConfig(source, provider string) string {
 		needs = "requires " + p.keyEnv
 	}
 	failOn := failOnBlock
-	if isStaticProviderName(provider) {
+	if !providers.HasEvaluator(flagProviderName(provider)) {
 		failOn = failOnBlockNoEvaluator
 	}
 	return fmt.Sprintf(defaultConfigTemplate, source, provider, needs, p.defaultModel, failOn)

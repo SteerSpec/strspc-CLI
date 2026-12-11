@@ -312,9 +312,9 @@ func (r *checkRun) useConfig(cfg *strspcConfig) error {
 // reported as "provider unavailable" (exit 3) even when the sources cannot
 // be reached.
 func (r *checkRun) buildProvider() (int, error) {
-	r.providerName = strings.TrimSpace(r.cfg.Evaluator.Provider)
+	r.providerName = r.cfg.Evaluator.Provider
 	if r.opts.provider != "" {
-		r.providerName = strings.TrimSpace(r.opts.provider)
+		r.providerName = flagProviderName(r.opts.provider)
 	}
 	r.model = r.cfg.Evaluator.Model
 	if r.opts.model != "" {
@@ -333,7 +333,7 @@ func (r *checkRun) buildProvider() (int, error) {
 			return exitConfig, err
 		}
 	}
-	if r.opts.staticOnly || isStaticProviderName(r.providerName) {
+	if r.opts.staticOnly || !providers.HasEvaluator(r.providerName) {
 		// No provider will be built, so a custom endpoint left in the config
 		// is irrelevant and must not fail the static modes.
 		r.static = true
@@ -381,7 +381,7 @@ func (r *checkRun) buildProvider() (int, error) {
 	case errors.Is(err, ruleeval.ErrUnavailable):
 		return exitUnavailable, fmt.Errorf("provider %q unavailable: %w (run with --static-only to skip AI evaluation)", r.providerName, err)
 	case errors.Is(err, providers.ErrProviderNotImplemented):
-		return exitConfig, fmt.Errorf("evaluator.provider %q is not implemented yet; use %s, or null for static checks: %w", r.providerName, aiProviderChoices(), err)
+		return exitConfig, fmt.Errorf("evaluator.provider %q is not implemented yet; use %s, or static-only (or a bare null) for static checks: %w", r.providerName, aiProviderChoices(), err)
 	case errors.Is(err, providers.ErrUnknownProvider):
 		return exitConfig, fmt.Errorf("evaluator.provider %q is not a known provider (%s): %w", r.providerName, providerChoices(), err)
 	default:
@@ -1234,15 +1234,6 @@ func isUnavailable(err error) bool {
 	return errors.As(err, &urlErr) || errors.As(err, &netErr)
 }
 
-// isStaticProviderName mirrors the aliases providers.New maps to ErrStatic.
-func isStaticProviderName(name string) bool {
-	switch strings.ToLower(strings.TrimSpace(name)) {
-	case "", "null", "static", "static-only":
-		return true
-	}
-	return false
-}
-
 // rejectControlChars refuses repository-controlled values that could smuggle
 // a line break into stdout, where GitHub parses `::` workflow commands, or an
 // escape sequence into a terminal. Invalid UTF-8 is refused too: a lone 0x9b
@@ -1375,7 +1366,7 @@ func checkFailOnEvaluated(failOn, evaluateOn []string) error {
 // on none. It judges the configuration: a --provider or --static-only flag
 // changes the run, not what the file says. failOn holds normalized codes.
 func checkFailOnHasEvaluator(failOn []string, provider string) error {
-	if len(failOn) == 0 || !isStaticProviderName(provider) {
+	if len(failOn) == 0 || providers.HasEvaluator(provider) {
 		return nil
 	}
 	configured := "null or not set"

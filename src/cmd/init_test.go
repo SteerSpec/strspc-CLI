@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SteerSpec/strspc-manager/src/ruleeval/providers"
+
 	"github.com/SteerSpec/strspc-CLI/src/internal/testutil"
 )
 
@@ -358,7 +360,7 @@ func TestInitConfigMeetsFailOnRules(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if isStaticProviderName(provider) {
+			if !providers.HasEvaluator(flagProviderName(provider)) {
 				if len(cfg.FailOn) != 0 {
 					t.Errorf("fail_on %v without an evaluator", cfg.FailOn)
 				}

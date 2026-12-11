@@ -290,9 +290,9 @@ func doctorStatesCheck(cfg *strspcConfig) doctorResult {
 // placeholder key and no network, to find the errors check exits 2 on.
 func doctorProviderCheck(env *doctorEnv, cfg *strspcConfig, project *doctorProject) doctorResult {
 	const g = "config"
-	remedy := "set evaluator.provider to " + aiProviderChoices() + ", or null for static checks"
+	remedy := "set evaluator.provider to " + aiProviderChoices() + ", or static-only (or a bare null) for static checks"
 	name := strings.TrimSpace(cfg.Evaluator.Provider)
-	if isStaticProviderName(name) {
+	if !providers.HasEvaluator(name) {
 		return doctorOutcome(g, "provider", "", doctorPass, "none: static checks only", "")
 	}
 	if err := rejectControlChars("evaluator.provider", name); err != nil {

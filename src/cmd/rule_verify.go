@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/SteerSpec/strspc-manager/src/ruleeval/providers"
+
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
@@ -215,11 +217,11 @@ func (r *verifyRun) run(ids []string, o *verifyOptions) error {
 		// No provider is built, but the configuration is judged as the real
 		// run judges it: a triage it would refuse exits 2 here too, and the
 		// estimate counts triage only when it would run.
-		name := strings.TrimSpace(r.cfg.Evaluator.Provider)
+		name := r.cfg.Evaluator.Provider
 		if r.opts.provider != "" {
-			name = strings.TrimSpace(r.opts.provider)
+			name = flagProviderName(r.opts.provider)
 		}
-		r.static = r.opts.staticOnly || isStaticProviderName(name)
+		r.static = r.opts.staticOnly || !providers.HasEvaluator(name)
 		if !r.opts.staticOnly {
 			if err := checkTriage(r.cfg.Evaluator.Triage, name); err != nil {
 				return r.verifyFail(exitConfig, err)
