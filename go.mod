@@ -1,6 +1,6 @@
 module github.com/SteerSpec/strspc-CLI
 
-go 1.26.11
+go 1.26.12
 
 require (
 	github.com/Masterminds/semver/v3 v3.5.0
