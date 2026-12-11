@@ -40,9 +40,14 @@ depcheck:
 fmt:
 	golangci-lint fmt
 
+# install-hooks writes where git looks for hooks: .git/hooks in a clone, the
+# common directory's hooks in a worktree, where .git is a file.
 install-hooks:
-	cp scripts/commit-msg .git/hooks/commit-msg
-	chmod +x .git/hooks/commit-msg
+	@hooks="$$(git rev-parse --git-path hooks)" && \
+	mkdir -p "$$hooks" && \
+	cp scripts/commit-msg "$$hooks/commit-msg" && \
+	chmod +x "$$hooks/commit-msg" && \
+	echo "installed $$hooks/commit-msg"
 
 strspc-lint: build
 	./strspc lint rules/
