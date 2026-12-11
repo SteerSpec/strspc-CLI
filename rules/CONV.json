@@ -5,15 +5,15 @@
     "title": "Conventions"
   },
   "rule_set": {
-    "version": "0.5.0",
-    "timestamp": "2026-11-07T09:50:02Z",
-    "hash": "blake3:c72e0a133c161aad39a5e0432f5310d926e2ad7fba1773c36d8db85a6a031fb4"
+    "version": "0.8.0",
+    "timestamp": "2026-12-11T08:20:45Z",
+    "hash": "blake3:f3e7e4619ed1512cf10980cd4896a4d4c05507d0da9548971d6e13831aa0b1cb"
   },
   "rules": [
     {
       "id": "CONV-001",
       "revision": 1,
-      "state": "D",
+      "state": "P",
       "body": "MUST use Conventional Commits format for all commits (type(scope): description), with a type from feat, fix, docs, style, refactor, perf, test, build, ci, chore or revert.",
       "added_by": "github:pleberre",
       "added_at": "2026-03-25",
@@ -22,7 +22,7 @@
     {
       "id": "CONV-002",
       "revision": 0,
-      "state": "D",
+      "state": "P",
       "body": "MUST format all Go source files with gofumpt before committing.",
       "added_by": "github:pleberre",
       "added_at": "2026-03-25",
@@ -31,7 +31,7 @@
     {
       "id": "CONV-003",
       "revision": 1,
-      "state": "D",
+      "state": "P",
       "body": "MUST pass golangci-lint v2 with the linters configured in .golangci.yml (errcheck, errorlint, gocritic, govet, ineffassign, staticcheck).",
       "added_by": "github:pleberre",
       "added_at": "2026-10-19",
