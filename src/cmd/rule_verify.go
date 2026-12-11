@@ -227,6 +227,11 @@ func (r *verifyRun) run(ids []string, o *verifyOptions) error {
 				return r.verifyFail(exitConfig, err)
 			}
 		}
+		if !r.static {
+			if err := checkProviderName(name); err != nil {
+				return r.verifyFail(exitConfig, err)
+			}
+		}
 	} else {
 		code, err := r.buildProvider()
 		if err != nil {

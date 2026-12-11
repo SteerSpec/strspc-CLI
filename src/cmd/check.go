@@ -385,13 +385,34 @@ func (r *checkRun) buildProvider() (int, error) {
 		return exitOK, nil
 	case errors.Is(err, ruleeval.ErrUnavailable):
 		return exitUnavailable, fmt.Errorf("provider %q unavailable: %w (run with --static-only to skip AI evaluation)", r.providerName, err)
-	case errors.Is(err, providers.ErrProviderNotImplemented):
-		return exitConfig, fmt.Errorf("evaluator.provider %q is not implemented yet; use %s, or static-only (or a bare null) for static checks: %w", r.providerName, aiProviderChoices(), err)
-	case errors.Is(err, providers.ErrUnknownProvider):
-		return exitConfig, fmt.Errorf("evaluator.provider %q is not a known provider (%s): %w", r.providerName, providerChoices(), err)
+	case errors.Is(err, providers.ErrProviderNotImplemented), errors.Is(err, providers.ErrUnknownProvider):
+		return exitConfig, providerNameError(r.providerName, err)
 	default:
 		return exitConfig, fmt.Errorf("configuring evaluator %q: %w", r.providerName, err)
 	}
+}
+
+// providerNameError says why providers.New refused the provider name: not
+// implemented yet, or unknown, which carries SPCFG-014's advice for static
+// and "null".
+func providerNameError(name string, err error) error {
+	if errors.Is(err, providers.ErrProviderNotImplemented) {
+		return fmt.Errorf("evaluator.provider %q is not implemented yet; use %s, or static-only (or a bare null) for static checks: %w", name, aiProviderChoices(), err)
+	}
+	return fmt.Errorf("evaluator.provider %q is not a known provider (%s): %w", name, providerChoices(), err)
+}
+
+// checkProviderName refuses a provider name the factory refuses as such
+// (unknown or not implemented, exit 2), without building it: it is asked
+// with no key, so a missing or refused key (ruleeval.ErrUnavailable), which
+// says nothing of the name, passes. For runs that build no provider, such
+// as rule verify --dry-run.
+func checkProviderName(name string) error {
+	_, err := providers.New(name, providers.Options{})
+	if errors.Is(err, providers.ErrProviderNotImplemented) || errors.Is(err, providers.ErrUnknownProvider) {
+		return providerNameError(strings.TrimSpace(name), err)
+	}
+	return nil
 }
 
 // resolveRules fetches every configured source (github:// ones into

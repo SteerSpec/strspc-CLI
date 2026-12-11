@@ -331,3 +331,30 @@ func TestVerifyDryRunJudgesTriage(t *testing.T) {
 		})
 	}
 }
+
+// rule verify --dry-run judges the provider name as a real run does (SPCFG-014):
+// static and "null" exit 2, while claude with no key still estimates.
+func TestVerifyDryRunJudgesProviderName(t *testing.T) {
+	for name, tc := range map[string]struct {
+		provider string
+		wantExit int
+	}{
+		"static":         {"static", exitConfig},
+		"string null":    {`"null"`, exitConfig},
+		"claude, no key": {"claude", exitOK},
+	} {
+		t.Run(name, func(t *testing.T) {
+			allowAnyConfig(t)
+			t.Setenv("ANTHROPIC_API_KEY", "")
+			dir := setupVerifyRepo(t, "claude")
+			writeRawCheckConfig(t, dir, "rules:\n  - source: ./rules/\n    scope: local\nevaluator:\n  provider: "+tc.provider+"\n")
+			out, err := runVerifyCmd(t, "TST-001", "--project", dir, "--dry-run")
+			assertExit(t, err, tc.wantExit)
+			if tc.wantExit == exitConfig {
+				testutil.AssertContains(t, err.Error(), "for no evaluator, write static-only or leave provider null (SPCFG-014)")
+			} else {
+				testutil.AssertContains(t, out, "Estimate:")
+			}
+		})
+	}
+}

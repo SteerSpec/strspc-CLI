@@ -16,7 +16,7 @@ rules:
   - source: ./rules/
     scope: global
 evaluator:
-  provider: claude          # requires ANTHROPIC_API_KEY; use "null" to skip AI evaluation
+  provider: claude          # requires ANTHROPIC_API_KEY; static-only or a bare null skips AI evaluation
   model: claude-haiku-5-5   # the default
   effort: medium            # low | medium | high | xhigh | max
   # triage:                 # optional: Jev clears rules before the provider (JEV_API_KEY)
