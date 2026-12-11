@@ -11,7 +11,7 @@ Back to the [README](../README.md).
 
 ```yaml
 rules:
-  - source: github://SteerSpec/strspc-rules@v1.31.0/rules/core   # bumped per rules release
+  - source: github://SteerSpec/strspc-rules@v1.32.0/rules/core   # bumped per rules release
     scope: global
   - source: ./rules/
     scope: global
@@ -68,7 +68,7 @@ Config: .strspc/config.yaml
   Cache TTL: 24h0m0s
 
 Sources:
-  - github://SteerSpec/strspc-rules@v1.31.0/rules/core (global): pinned, cached, 340 rule(s)
+  - github://SteerSpec/strspc-rules@v1.32.0/rules/core (global): pinned, cached, 340 rule(s)
   - ./rules/ (global): local, 22 rule(s)
 
 Rules: 362 total
