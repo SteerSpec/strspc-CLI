@@ -73,7 +73,7 @@ func TestRefsCoverageSkipsSubRealmRuleFiles(t *testing.T) {
 	}
 	testutil.AssertContains(t, out, "APP-001 (entity APP) is not cited in any file of this coverage set")
 
-	project, perr := loadRefsProject(t.Context(), &strings.Builder{}, dir, true)
+	project, perr := loadRefsProject(t.Context(), &strings.Builder{}, dir, true, "")
 	if perr != nil {
 		t.Fatal(perr)
 	}

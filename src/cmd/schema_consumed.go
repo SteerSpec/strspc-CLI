@@ -493,11 +493,13 @@ func (v *schemaValidator) checkManifest(dir string, used, parent *entity.RealmFi
 		return fmt.Errorf("can't validate %s: %w", dir, err)
 	}
 	if ok := v.manifests[abs]; ok != nil {
-		want := *ok
+		want := *withCoreDependency(ok, v.coreTag)
 		if parent != nil {
-			want.Dependencies = effectiveDeps(parent.Dependencies, ok.Dependencies)
+			want.Dependencies = effectiveDeps(parent.Dependencies, want.Dependencies)
 		}
-		if reflect.DeepEqual(want, *used) {
+		// Under --core-version a source realm was resolved with its core
+		// dependency moved, and a realm it depends on as read.
+		if reflect.DeepEqual(want, *used) || reflect.DeepEqual(want, *withCoreDependency(used, v.coreTag)) {
 			return nil
 		}
 	}
