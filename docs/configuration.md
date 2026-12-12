@@ -154,5 +154,6 @@ since lint and realm validation work without it.
 | ----- | -------------- |
 | `online.latest` | The version is not older than the latest strspc release (a warning); development builds are skipped, and a failed lookup is a warning |
 | `online.sources` | The ref and path of each `github://` source exist. Not found or an invalid token fails; rate limiting is a warning |
+| `online.core` | Each `dev.steerspec.core` pin, the core rule source of the config (`github://SteerSpec/strspc-rules@vX.Y.Z/rules/core`) and the core dependency of each local realm, is not older than core's latest release: `core pin v1.31.0, latest v1.32.0` is a warning, never a failure, since rules a newer core added, which a specification may cite, are unknown to the older one. `@latest` passes, a commit SHA or a branch isn't compared, and a failed lookup is a warning |
 
 The GitHub token goes only to the owners it is allowed for, as when fetching sources.
