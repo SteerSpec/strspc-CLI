@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,6 +20,9 @@ const defaultCoreSource = "github://SteerSpec/strspc-rules@v1.32.0/rules/core"
 // readmeURL is the only documentation link the CLI prints; steerspec.dev/docs
 // pages do not exist yet (CFG-002).
 const readmeURL = "https://github.com/SteerSpec/strspc-CLI#readme"
+
+// maxGitignoreSize bounds the .gitignore init reads before appending to it.
+const maxGitignoreSize = 1 << 20
 
 // initProviders lists the evaluator providers `strspc init --provider` accepts:
 // the configurable ones, and null, which writes a YAML null.
@@ -131,24 +135,15 @@ Examples:
 			}
 
 			strspcDir := filepath.Join(targetDir, ".strspc")
-			configPath := filepath.Join(strspcDir, "config.yaml")
 
 			if !force {
-				if _, err := os.Stat(strspcDir); err == nil {
+				if _, err := os.Lstat(strspcDir); err == nil {
 					return fmt.Errorf(".strspc/ already exists in %s — use --force to overwrite", targetDir)
 				}
 			}
 
-			if err := os.MkdirAll(strspcDir, 0o755); err != nil {
-				return fmt.Errorf("creating .strspc/: %w", err)
-			}
-
-			if err := os.WriteFile(configPath, []byte(renderDefaultConfig(provider)), 0o644); err != nil {
-				return fmt.Errorf("writing config.yaml: %w", err)
-			}
-
-			if err := os.WriteFile(filepath.Join(strspcDir, ".gitignore"), []byte(strspcGitignore), 0o644); err != nil {
-				return fmt.Errorf("writing .strspc/.gitignore: %w", err)
+			if err := writeInitFiles(targetDir, provider); err != nil {
+				return err
 			}
 
 			if err := appendGitignore(targetDir); err != nil {
@@ -180,27 +175,87 @@ Examples:
 	return cmd
 }
 
+// writeInitFiles writes .strspc/config.yaml and .strspc/.gitignore under
+// targetDir the way ci init and skill write theirs: targetDir is followed
+// like any path the user typed, but nothing below it is written through a
+// symbolic link (checkCIDest), and every write goes through an os.Root
+// (writeCIFile), so the files are replaced only with --force.
+func writeInitFiles(targetDir, provider string) error {
+	files := []struct{ rel, content, name string }{
+		{filepath.Join(".strspc", "config.yaml"), renderDefaultConfig(provider), "config.yaml"},
+		{filepath.Join(".strspc", ".gitignore"), strspcGitignore, ".strspc/.gitignore"},
+	}
+	if fi, err := os.Lstat(filepath.Join(targetDir, ".strspc")); err == nil && fi.Mode().Type() == 0 {
+		return fmt.Errorf("creating .strspc/: %s is a file", filepath.Join(targetDir, ".strspc"))
+	}
+	for _, f := range files {
+		// Called with force: an existing .strspc/ was refused earlier
+		// without it, and its files may be replaced with it.
+		if err := checkCIDest(targetDir, f.rel, true); err != nil {
+			return fmt.Errorf("writing %s: %w", f.name, err)
+		}
+	}
+	if err := os.MkdirAll(targetDir, 0o755); err != nil {
+		return fmt.Errorf("creating %s: %w", targetDir, err)
+	}
+	root, err := os.OpenRoot(targetDir)
+	if err != nil {
+		return fmt.Errorf("opening %s: %w", targetDir, err)
+	}
+	defer func() { _ = root.Close() }()
+	if err := root.MkdirAll(".strspc", 0o755); err != nil {
+		return fmt.Errorf("creating .strspc/: %w", err)
+	}
+	for _, f := range files {
+		// --force replaces what is there; without it .strspc/ was just
+		// created, so each file is created exclusively.
+		if err := writeCIFile(root, f.rel, f.content, true); err != nil {
+			return fmt.Errorf("writing %s: %w", f.name, err)
+		}
+	}
+	return nil
+}
+
 // appendGitignore adds .strspc/cache.db to .gitignore if the file exists
 // and doesn't already contain the entry. Returns nil if .gitignore doesn't
-// exist (nothing to do) or if the entry was added successfully.
+// exist (nothing to do) or if the entry was added successfully. Like the
+// files of .strspc/, it is reached through an os.Root and never through a
+// symbolic link, and it must be a regular file; it is read and appended to
+// through one handle.
 func appendGitignore(dir string) error {
-	gitignorePath := filepath.Join(dir, ".gitignore")
-
-	data, err := os.ReadFile(gitignorePath)
+	if fi, err := os.Lstat(filepath.Join(dir, ".gitignore")); err != nil {
+		return nil //nolint:nilerr // no .gitignore — nothing to do
+	} else if fi.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("opening .gitignore: %s is a symlink — refusing to write through it", filepath.Join(dir, ".gitignore"))
+	}
+	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return nil // no .gitignore — nothing to do
+		return fmt.Errorf("opening %s: %w", dir, err)
+	}
+	defer func() { _ = root.Close() }()
+
+	f, err := root.OpenFile(".gitignore", os.O_RDWR|os.O_APPEND|openNoBlock, 0o644)
+	if err != nil {
+		return fmt.Errorf("opening .gitignore: %w", err)
+	}
+	defer func() { _ = f.Close() }()
+	if fi, err := f.Stat(); err != nil {
+		return fmt.Errorf("opening .gitignore: %w", err)
+	} else if !fi.Mode().IsRegular() {
+		return fmt.Errorf("opening .gitignore: %w", errNotRegularWorkflow)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxGitignoreSize+1))
+	if err != nil {
+		return fmt.Errorf("reading .gitignore: %w", err)
+	}
+	if len(data) > maxGitignoreSize {
+		return fmt.Errorf("reading .gitignore: larger than %d bytes", maxGitignoreSize)
 	}
 
 	entry := ".strspc/cache.db"
 	if strings.Contains(string(data), entry) {
 		return nil // already present
 	}
-
-	f, err := os.OpenFile(gitignorePath, os.O_APPEND|os.O_WRONLY, 0o644)
-	if err != nil {
-		return fmt.Errorf("opening .gitignore: %w", err)
-	}
-	defer func() { _ = f.Close() }()
 
 	// Ensure we start on a new line.
 	if len(data) > 0 && data[len(data)-1] != '\n' {
