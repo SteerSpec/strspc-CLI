@@ -142,7 +142,7 @@ Examples:
 				}
 			}
 
-			if err := writeInitFiles(targetDir, provider); err != nil {
+			if err := writeInitFiles(targetDir, provider, force); err != nil {
 				return err
 			}
 
@@ -180,7 +180,7 @@ Examples:
 // like any path the user typed, but nothing below it is written through a
 // symbolic link (checkCIDest), and every write goes through an os.Root
 // (writeCIFile), so the files are replaced only with --force.
-func writeInitFiles(targetDir, provider string) error {
+func writeInitFiles(targetDir, provider string, force bool) error {
 	files := []struct{ rel, content, name string }{
 		{filepath.Join(".strspc", "config.yaml"), renderDefaultConfig(provider), "config.yaml"},
 		{filepath.Join(".strspc", ".gitignore"), strspcGitignore, ".strspc/.gitignore"},
@@ -189,9 +189,9 @@ func writeInitFiles(targetDir, provider string) error {
 		return fmt.Errorf("creating .strspc/: %s is a file", filepath.Join(targetDir, ".strspc"))
 	}
 	for _, f := range files {
-		// Called with force: an existing .strspc/ was refused earlier
-		// without it, and its files may be replaced with it.
-		if err := checkCIDest(targetDir, f.rel, true); err != nil {
+		// Without --force, a file there now was not there when the
+		// command looked for .strspc/: it is refused, not replaced.
+		if err := checkCIDest(targetDir, f.rel, force); err != nil {
 			return fmt.Errorf("writing %s: %w", f.name, err)
 		}
 	}
@@ -207,9 +207,9 @@ func writeInitFiles(targetDir, provider string) error {
 		return fmt.Errorf("creating .strspc/: %w", err)
 	}
 	for _, f := range files {
-		// --force replaces what is there; without it .strspc/ was just
-		// created, so each file is created exclusively.
-		if err := writeCIFile(root, f.rel, f.content, true); err != nil {
+		// --force replaces what is there; without it each file is created
+		// exclusively, so one made since the checks above is refused.
+		if err := writeCIFile(root, f.rel, f.content, force); err != nil {
 			return fmt.Errorf("writing %s: %w", f.name, err)
 		}
 	}
@@ -223,8 +223,10 @@ func writeInitFiles(targetDir, provider string) error {
 // symbolic link, and it must be a regular file; it is read and appended to
 // through one handle.
 func appendGitignore(dir string) error {
-	if fi, err := os.Lstat(filepath.Join(dir, ".gitignore")); err != nil {
-		return nil //nolint:nilerr // no .gitignore — nothing to do
+	if fi, err := os.Lstat(filepath.Join(dir, ".gitignore")); os.IsNotExist(err) {
+		return nil // no .gitignore — nothing to do
+	} else if err != nil {
+		return fmt.Errorf("looking at .gitignore: %w", err)
 	} else if fi.Mode()&os.ModeSymlink != 0 {
 		return fmt.Errorf("opening .gitignore: %s is a symlink — refusing to write through it", filepath.Join(dir, ".gitignore"))
 	}

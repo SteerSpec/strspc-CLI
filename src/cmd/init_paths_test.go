@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -159,4 +160,43 @@ func TestInitGitignoreOnlyRegularFiles(t *testing.T) {
 			t.Errorf("got %v, want a size refusal", err)
 		}
 	})
+}
+
+// Without --force, a file of .strspc/ that is there by the time init writes
+// is refused and left as it is, not replaced.
+func TestInitWithoutForceKeepsAFileThatAppeared(t *testing.T) {
+	for _, name := range []string{"config.yaml", ".gitignore"} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, ".strspc", name)
+			writeInitTestFile(t, path, "theirs\n")
+			err := writeInitFiles(dir, defaultEvalProvider, false)
+			if err == nil || !strings.Contains(err.Error(), "already exists") {
+				t.Fatalf("got %v, want a refusal", err)
+			}
+			if got := readBytes(t, path); got != "theirs\n" {
+				t.Errorf("%s replaced: %q", name, got)
+			}
+			if err := writeInitFiles(dir, defaultEvalProvider, true); err != nil {
+				t.Errorf("with --force: %v", err)
+			}
+		})
+	}
+}
+
+// Only a .gitignore that isn't there means nothing to do: one that can't be
+// looked at is an error, which init prints as its .gitignore warning.
+func TestInitGitignoreLookupError(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a directory the current user cannot search")
+	}
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+	err := appendGitignore(dir)
+	if err == nil || !strings.Contains(err.Error(), "looking at .gitignore") {
+		t.Errorf("got %v, want the lookup error", err)
+	}
 }
