@@ -27,6 +27,7 @@ strspc check --format github                 # ::error/::warning annotations + $
 | `--effort low\|medium\|high\|xhigh\|max` | Override `evaluator.effort`. A provider without a reasoning-effort setting refuses it (exit 2). JSON output reports it as `effort` |
 | `--endpoint <url>` | Provider endpoint; needed to opt in to a host the config may not set ([endpoint safety](#safety-and-configuration-checks)). `https://`, or `http://` to a loopback host |
 | `--static-only` | Skip AI evaluation (also implied by `evaluator.provider: null` or `static-only`) |
+| `--core-version <X.Y.Z\|latest>` | Use this `dev.steerspec.core` release for this run instead of the one the config pins ([try another core release](#try-another-core-release)) |
 | `--no-cache` | Don't read or write `.strspc/cache.db` |
 | `--verbose` | Print resolution, diff, cache and token-usage details to stderr |
 
@@ -38,8 +39,34 @@ never evaluated. The check only writes inside `.strspc/` (`cache/`, `cache.db`).
 | --------- | ------- |
 | `0` | No violation of a rule in a `fail_on` state (warnings may have been reported) |
 | `1` | At least one rule in a `fail_on` state was violated, or got no result from the provider (SPCFGFAIL-003) |
-| `2` | Configuration (empty `rules:`, unknown state code or provider, unsafe endpoint, a `fail_on` without an evaluator), rule resolution or diff collection failed |
+| `2` | Configuration (empty `rules:`, unknown state code or provider, unsafe endpoint, a `fail_on` without an evaluator, a `--core-version` refused), rule resolution or diff collection failed |
 | `3` | AI provider unavailable: no `ANTHROPIC_API_KEY` (or, with `evaluator.triage`, no `JEV_API_KEY` or `TYPESAFE_API_KEY`), rejected credentials (401/403), unreachable endpoint, or every request failed (a key without workspace scope, a rejected schema) |
+
+## Try another core release
+
+`--core-version` runs the check against another `dev.steerspec.core` release without editing the
+config, for example to see what a pin bump would report before making it:
+
+```bash
+strspc check --static-only --core-version 1.25.0
+strspc check --core-version latest
+```
+
+It takes a release version, `X.Y.Z` or `vX.Y.Z`, as `realm init --core-version` does, or `latest`,
+which is looked up in SteerSpec/strspc-rules' releases when the run starts. A branch, a commit or a
+prerelease is refused with exit 2, as rule-diff refuses a changed github source that doesn't pin a
+release (RD031); so is `latest` when the lookup fails.
+
+For that run only, it moves the ref of every `github://SteerSpec/strspc-rules@<ref>/rules/core`
+source in `.strspc/config.yaml`, and of the `dev.steerspec.core` dependency of each source realm whose
+`realm.json` pins it from GitHub, so the rules reached through the realm come from the same release. It
+writes neither file. Schemas still follow each `realm.json` pin. A config with no `github://` core
+source, or whose core is a local directory, has no release to swap: the check exits 2.
+
+The summary names the release used and the one pinned (`core v1.25.0 (--core-version; the config pins
+v1.20.0)`), `--verbose` says so on stderr, and `--format json` adds `core_version` and `core_pinned`.
+Without the flag, the JSON has neither key. `strspc refs` and `strspc lint` take the same flag
+([Validate rule citations](validate.md#validate-rule-citations), [Schemas](validate.md#validate-rules)).
 
 ## How evaluation works
 

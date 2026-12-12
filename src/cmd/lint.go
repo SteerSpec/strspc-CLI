@@ -40,6 +40,7 @@ func newLintCmd() *cobra.Command {
 		core          bool
 		explain       bool
 		schemaVersion string
+		coreVersion   string
 	)
 
 	cmd := &cobra.Command{
@@ -47,7 +48,8 @@ func newLintCmd() *cobra.Command {
 		Short: "Validate entity JSON files",
 		Long: "Validate SteerSpec entity JSON files against schema and business rules. Accepts a single file or directory.\n\n" +
 			"Schemas come from the core version pinned in the realm.json of the directory, or of the file's\n" +
-			"directory. Without a pin, the latest published schemas are used.\n\n" +
+			"directory. Without a pin, the latest published schemas are used. --core-version X.Y.Z (or\n" +
+			"latest) uses that core release's schemas for this run instead, without changing realm.json.\n\n" +
 			"When that directory holds a realm.json, lint also runs the checks that need the Realm, as realm\n" +
 			"validate does: standard notes resolve against the declared standards (RL031), and the rules of\n" +
 			"a Standard Realm, or of a code Realm, meet the rules of their kind (RL033 to RL041, RL045). Each\n" +
@@ -68,11 +70,24 @@ func newLintCmd() *cobra.Command {
 			if !info.IsDir() {
 				realmDir = filepath.Dir(inputPath)
 			}
+			// --core-version selects the schemas of that core release for every
+			// Realm linted, sub-realms included, in place of their pins.
+			var coreOverride []schema.Option
+			coreUsed, corePinned := "", ""
+			if coreVersion != "" {
+				if coreUsed, err = resolveCoreVersion(cmd.Context(), coreVersion); err != nil {
+					return withExitCode(exitConfig, err)
+				}
+				coreOverride = []schema.Option{schema.WithCoreVersion(strings.TrimPrefix(coreUsed, "v"))}
+				if rf, lerr := entity.LoadRealm(filepath.Join(realmDir, "realm.json")); lerr == nil {
+					corePinned = realmCorePin(rf)
+				}
+			}
 			// The Realm's kind turns off the body checks a Standard Realm's
 			// wording is exempt from (RL021, RL026).
 			newLinter := func(schemaOpts []schema.Option, kind string) *rulelint.Linter {
 				return rulelint.New(
-					rulelint.WithSchemaFetcher(newSchemaFetcher(schemaOpts...)),
+					rulelint.WithSchemaFetcher(newSchemaFetcher(append(slices.Clip(schemaOpts), coreOverride...)...)),
 					rulelint.WithStrict(strict),
 					rulelint.WithSchemaVersion(schemaVersion),
 					rulelint.WithRealmKind(kind),
@@ -120,6 +135,13 @@ func newLintCmd() *cobra.Command {
 			}
 
 			w := cmd.OutOrStdout()
+			if coreUsed != "" {
+				lw := w
+				if jsonOutput {
+					lw = cmd.ErrOrStderr() // the JSON stays one document
+				}
+				writeln(lw, coreVersionLine(coreUsed, "realm.json pins core", corePinned))
+			}
 
 			if jsonOutput {
 				if err := writeJSON(w, res, explain); err != nil {
@@ -148,6 +170,8 @@ func newLintCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&core, "core", false, "the path is in the core realm: validate against its own _schema/")
 	cmd.Flags().BoolVar(&explain, "explain", false, "explain what each diagnostic code means and how to fix it")
 	cmd.Flags().StringVar(&schemaVersion, "schema-version", "v1", "entity schema version")
+	cmd.Flags().StringVar(&coreVersion, "core-version", "", "core release whose schemas to lint against for this run, X.Y.Z or latest, instead of the realm.json pin; nothing is written")
+	cmd.MarkFlagsMutuallyExclusive("core", "core-version")
 
 	return cmd
 }

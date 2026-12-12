@@ -28,7 +28,11 @@ published schemas, and a realm's own `_schema/` never decides validation. `lint`
 schemas, with one exception: under a parent, or a realm above it, that declares no
 `dev.steerspec.core`, a sub-realm that pins core itself is checked only against its own pin, also when
 linting or validating its parent. Under a realm that declares core, a sub-realm's own pin is a repeat
-it must not make (RM032, under Dependencies below) and is not used.
+it must not make (RM032, under Dependencies below) and is not used. `lint --core-version <X.Y.Z|latest>`
+uses the schemas of that core release for every realm it lints, sub-realms included, for this run
+only, and leaves `realm.json` alone; it can't be combined with `--core`. It prints `Core rules: <release>
+(--core-version; realm.json pins core @<ref>)`, naming the ref of the realm's core source as written
+(`@latest` included), or `version <X.Y.Z>` for a local one; to stderr with `--json`.
 
 **Realm-level checks.** When the directory, or the file's directory, holds a `realm.json`, `lint` also runs
 the checks that need the Realm, as `realm validate` does: a `standard` note resolves against the
@@ -109,7 +113,15 @@ strspc refs docs .claude --strict              # only these directories; warning
 strspc refs --include '*.yml' --exclude 'docs/archive/**'
 strspc refs --ignore SHA-256 --allow-state R,T # strspc-refs: ignore
 strspc refs --format github                    # annotations; --json for diagnostics as JSON
+strspc refs --core-version 1.25.0              # against that core release, for this run only
 ```
+
+`--core-version <X.Y.Z|latest>` judges the citations against another `dev.steerspec.core` release, as
+`check --core-version` resolves the rules ([Try another core release](check.md#try-another-core-release)):
+the config's core source and the realm's core dependency both move, and neither file is written. It
+prints `Core rules: <release> (--core-version; the config pins <pin>)` after the findings, to stderr
+with `--json` or `--format github`. A branch, a commit, a prerelease, a failed `latest` lookup, or a
+config without a `github://` core source exits 2.
 
 | Code | Cited rule | Default | `--strict` |
 | ---- | ---------- | ------- | ---------- |

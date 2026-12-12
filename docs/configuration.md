@@ -35,7 +35,7 @@ refs:
 
 | Field | Meaning |
 | ----- | ------- |
-| `rules[].source` | A local directory or a [`github://` reference](reference.md#github-sources). At least one is required (SPCFG-004). A local directory must not be a network or device path (`\\host\share`), nor, on Windows, reached through a symbolic link or junction; the same holds for the local `source` of a realm dependency |
+| `rules[].source` | A local directory or a [`github://` reference](reference.md#github-sources). At least one is required (SPCFG-004). `check`, `refs` and `lint` take `--core-version <X.Y.Z\|latest>` to use another core release for one run without editing this file ([Try another core release](check.md#try-another-core-release)). A local directory must not be a network or device path (`\\host\share`), nor, on Windows, reached through a symbolic link or junction; the same holds for the local `source` of a realm dependency |
 | `rules[].scope` | `global` applies to the whole repository, `local` only to files under the source's own directory |
 | `evaluator.provider` | `claude`, or `static-only` or a bare `null` (a YAML null, or no `provider`) for structural checks only (SPCFG-014). `static` and the quoted string `"null"` are refused (exit 2). On the command line, `--provider null` still means no evaluator, beside `--provider static-only`. `openai` and `ollama` are reserved and fail with a not-implemented error |
 | `evaluator.endpoint` | Provider endpoint, subject to [endpoint safety](check.md#safety-and-configuration-checks) |

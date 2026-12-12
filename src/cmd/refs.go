@@ -45,6 +45,9 @@ type refsOptions struct {
 	ignore     []string
 	allowState []string
 	strict     bool
+	// coreVersion is --core-version: the core release to judge citations
+	// against for this run.
+	coreVersion string
 }
 
 func newRefsCmd() *cobra.Command {
@@ -72,6 +75,7 @@ func newRefsCmd() *cobra.Command {
 			"rule sources can be named. A glob that matches no file is a configuration error. The sets\n" +
 			"run whatever paths, --include and --exclude select, and their files are checked for the\n" +
 			"findings above too, each file once.\n\n" +
+			coreVersionHelp +
 			"Exit codes: 0 clean, 1 findings, 2 configuration or resolution error, 4 the JSON output\n" +
 			"can't be written.\n\n" +
 			"A pattern with no slash matches a file name in any directory, and dir/** matches everything\n" +
@@ -100,6 +104,7 @@ func newRefsCmd() *cobra.Command {
 	cmd.Flags().StringSliceVar(&o.ignore, "ignore", nil, "identifier that isn't a citation, such as SHA-256")
 	cmd.Flags().StringSliceVar(&o.allowState, "allow-state", nil, "accept citations of rules in this state: D, A, P, I, R or T")
 	cmd.Flags().BoolVar(&o.strict, "strict", false, "treat warnings as errors")
+	cmd.Flags().StringVar(&o.coreVersion, "core-version", "", coreVersionFlagHelp)
 	cmd.MarkFlagsMutuallyExclusive("json", "format")
 
 	return cmd
@@ -117,7 +122,7 @@ func runRefs(ctx context.Context, out, errOut io.Writer, cwd string, paths []str
 	if err != nil {
 		return withExitCode(exitConfig, err)
 	}
-	project, err := loadRefsProject(ctx, errOut, cwd, true)
+	project, err := loadRefsProject(ctx, errOut, cwd, true, o.coreVersion)
 	if err != nil {
 		return withExitCode(exitConfig, err)
 	}
@@ -161,6 +166,13 @@ func runRefs(ctx context.Context, out, errOut io.Writer, cwd string, paths []str
 	default:
 		outputText(out, &result.Result{Diagnostics: withLineInPath(res.Diagnostics)})
 	}
+	if project.coreTag != "" {
+		w := out
+		if o.jsonOutput || o.format == formatGitHub {
+			w = errOut // JSON and annotations stay what they are
+		}
+		writeln(w, coreVersionLine(project.coreTag, "the config pins", project.corePinned))
+	}
 	if errs := res.Errors(); len(errs) > 0 {
 		return fmt.Errorf("refs found %d error(s)", len(errs))
 	}
@@ -177,7 +189,7 @@ func runRefs(ctx context.Context, out, errOut io.Writer, cwd string, paths []str
 // (RLMMNFST-007), which rulerefs can't see in a Source. Those the entities
 // declare, rulerefs finds itself.
 func refsSources(ctx context.Context, errOut io.Writer, cwd string) ([]rulerefs.Source, []string, error) {
-	p, err := loadRefsProject(ctx, errOut, cwd, false)
+	p, err := loadRefsProject(ctx, errOut, cwd, false, "")
 	if err != nil {
 		return nil, nil, err
 	}
@@ -187,9 +199,12 @@ func refsSources(ctx context.Context, errOut io.Writer, cwd string) ([]rulerefs.
 // refsProject is what refs reads from .strspc/config.yaml: the sources and
 // standards that citations are judged against, and the coverage sets.
 type refsProject struct {
-	sources   []rulerefs.Source
-	standards []string
-	coverage  []refsCoverageSet
+	// coreTag and corePinned are --core-version's release and the ref the
+	// config pins, "" without the flag.
+	coreTag, corePinned string
+	sources             []rulerefs.Source
+	standards           []string
+	coverage            []refsCoverageSet
 	// ruleFiles are the Entity files and realm.json manifests of the local
 	// rule sources and their sub-realms, as slash paths relative to cwd:
 	// they don't count toward a coverage set (SPCFGCOV-007).
@@ -200,8 +215,8 @@ type refsProject struct {
 // refsSources describes. With coverage set, refs.coverage is read and checked
 // before any source is resolved; other commands leave it alone. The sources of the configured local directories, and their
 // sub-realms, are marked Local: they hold the rules a coverage set may name.
-func loadRefsProject(ctx context.Context, errOut io.Writer, cwd string, coverage bool) (*refsProject, error) {
-	r := &checkRun{ctx: ctx, out: io.Discard, errOut: errOut, cwd: cwd, opts: checkOptions{format: formatHuman}}
+func loadRefsProject(ctx context.Context, errOut io.Writer, cwd string, coverage bool, coreVersion string) (*refsProject, error) {
+	r := &checkRun{ctx: ctx, out: io.Discard, errOut: errOut, cwd: cwd, opts: checkOptions{format: formatHuman, coreVersion: coreVersion}}
 	if err := r.loadConfig(); err != nil {
 		return nil, err
 	}
@@ -289,7 +304,10 @@ func loadRefsProject(ctx context.Context, errOut io.Writer, cwd string, coverage
 			}
 		}
 	}
-	return &refsProject{sources: sources, standards: standards, coverage: sets, ruleFiles: refsRuleFiles(cwd, r)}, nil
+	return &refsProject{
+		coreTag: r.coreTag, corePinned: r.corePinned,
+		sources: sources, standards: standards, coverage: sets, ruleFiles: refsRuleFiles(cwd, r),
+	}, nil
 }
 
 // refsRuleFiles returns the Entity files and realm.json manifests of the
