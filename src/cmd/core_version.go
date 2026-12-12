@@ -101,15 +101,35 @@ func applyCoreVersion(ctx context.Context, entries []ruleresolve.SourceEntry, v 
 
 // coreVersionLine names the core release a run used in place of the pinned
 // one, for refs and lint, whose JSON is a list of diagnostics: it goes to
-// stdout in human output and to stderr otherwise.
+// stdout in human output and to stderr otherwise. pinnedBy says where the
+// pin is, such as "the config pins" or "realm.json pins".
 //
-// pinned is read from the repository (a config ref, a realm.json version),
-// so it is escaped (printableText) like every repository value printed.
-func coreVersionLine(tag, pinned string) string {
+// pinned is read from the repository (a config ref, a realm.json source), so
+// it is escaped (printableText) like every repository value printed.
+func coreVersionLine(tag, pinnedBy, pinned string) string {
 	if pinned == "" {
 		return fmt.Sprintf("Core rules: %s (--core-version)", printableText(tag))
 	}
-	return fmt.Sprintf("Core rules: %s (--core-version; the config pins %s)", printableText(tag), printableText(pinned))
+	return fmt.Sprintf("Core rules: %s (--core-version; %s %s)", printableText(tag), pinnedBy, printableText(pinned))
+}
+
+// realmCorePin describes the dev.steerspec.core dependency of rf for lint's
+// line: the ref of its github:// core source, which may float (latest) or
+// differ from the version it declares, else, for a local source, the
+// version declared; "" without one.
+func realmCorePin(rf *entity.RealmFile) string {
+	dep := corePin(rf)
+	switch {
+	case dep == nil:
+		return ""
+	case strings.HasPrefix(dep.Source, remote.Scheme):
+		if ref, err := remote.ParseGitHub(dep.Source); err == nil {
+			return "@" + ref.Ref
+		}
+		return dep.Source
+	default:
+		return "version " + dep.Version
+	}
 }
 
 // withCoreDependency returns rf with its dev.steerspec.core dependency moved to

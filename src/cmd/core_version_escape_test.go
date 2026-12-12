@@ -25,7 +25,7 @@ func assertPinEscaped(t *testing.T, out string) {
 func TestCoreVersionEscapesTheRealmPin(t *testing.T) {
 	dir := setupCoreVersionProject(t, olderCore)
 	writeRefsFile(t, dir, "rules/realm.json", strings.Replace(readBytes(t, "rules/realm.json"),
-		`"version": "1.20.0"`, `"version": "1.20.0\u001b[31m"`, 1))
+		"@"+olderCore+"/rules/core", "@"+olderCore+`\u001b[31m/rules/core`, 1))
 	out, _ := testutil.ExecuteCommand(NewRootCmd(), "lint", "rules", "--core-version", newerCore)
 	assertPinEscaped(t, out)
 }
@@ -47,7 +47,7 @@ func TestCoreVersionEscapesTheConfigPin(t *testing.T) {
 
 	out := r.output(exitOK, nil)
 	assertPinEscaped(t, r.summaryLine(&out))
-	assertPinEscaped(t, coreVersionLine(tag, pinned))
+	assertPinEscaped(t, coreVersionLine(tag, "the config pins", pinned))
 	// JSON keeps the raw value; its own escaping makes it safe.
 	data, err := json.Marshal(out)
 	if err != nil {

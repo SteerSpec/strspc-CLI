@@ -171,7 +171,7 @@ func runRefs(ctx context.Context, out, errOut io.Writer, cwd string, paths []str
 		if o.jsonOutput || o.format == formatGitHub {
 			w = errOut // JSON and annotations stay what they are
 		}
-		writeln(w, coreVersionLine(project.coreTag, project.corePinned))
+		writeln(w, coreVersionLine(project.coreTag, "the config pins", project.corePinned))
 	}
 	if errs := res.Errors(); len(errs) > 0 {
 		return fmt.Errorf("refs found %d error(s)", len(errs))

@@ -31,7 +31,8 @@ linting or validating its parent. Under a realm that declares core, a sub-realm'
 it must not make (RM032, under Dependencies below) and is not used. `lint --core-version <X.Y.Z|latest>`
 uses the schemas of that core release for every realm it lints, sub-realms included, for this run
 only, and leaves `realm.json` alone; it can't be combined with `--core`. It prints `Core rules: <release>
-(--core-version; the config pins <pin>)`, to stderr with `--json`.
+(--core-version; realm.json pins core @<ref>)`, naming the ref of the realm's core source as written
+(`@latest` included), or `version <X.Y.Z>` for a local one; to stderr with `--json`.
 
 **Realm-level checks.** When the directory, or the file's directory, holds a `realm.json`, `lint` also runs
 the checks that need the Realm, as `realm validate` does: a `standard` note resolves against the

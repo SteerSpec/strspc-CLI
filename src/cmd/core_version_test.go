@@ -10,10 +10,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/SteerSpec/strspc-CLI/src/internal/testutil"
+	"github.com/SteerSpec/strspc-manager/src/entity"
 	"github.com/SteerSpec/strspc-manager/src/remote"
 	"github.com/SteerSpec/strspc-manager/src/ruleresolve"
 	"github.com/SteerSpec/strspc-manager/src/schema"
@@ -246,7 +248,7 @@ func TestLintCoreVersionSelectsThatReleaseSchemas(t *testing.T) {
 		versions = nil
 		out, err := testutil.ExecuteCommand(NewRootCmd(), "lint", target, "--core-version", newerCore)
 		assertExit(t, err, exitOK)
-		testutil.AssertContains(t, out, "Core rules: "+newerCore+" (--core-version; the config pins "+olderCore+")")
+		testutil.AssertContains(t, out, "Core rules: "+newerCore+" (--core-version; realm.json pins core @"+olderCore+")")
 		if len(versions) == 0 {
 			t.Fatalf("%s: no schema fetcher built", target)
 		}
@@ -315,4 +317,80 @@ func executeSplit(args ...string) (stdout, stderr string, err error) {
 	root.SetArgs(args)
 	err = root.Execute()
 	return out.String(), errOut.String(), err
+}
+
+// lint names the ref the realm's core source is written with, which may float
+// whatever version the dependency declares, and the version of a local one.
+func TestLintCoreVersionNamesTheRealmsCoreRef(t *testing.T) {
+	for name, tt := range map[string]struct{ source, want string }{
+		"latest":  {"github://SteerSpec/strspc-rules@latest/rules/core", "realm.json pins core @latest)"},
+		"release": {coreSourceFor(olderCore), "realm.json pins core @" + olderCore + ")"},
+		"local":   {"../core/", "realm.json pins core version 1.20.0)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := setupCoreVersionProject(t, olderCore)
+			writeRefsFile(t, dir, "rules/realm.json", strings.Replace(readBytes(t, "rules/realm.json"),
+				coreSourceFor(olderCore), tt.source, 1))
+			out, _ := testutil.ExecuteCommand(NewRootCmd(), "lint", "rules", "--core-version", newerCore)
+			testutil.AssertContains(t, out, "Core rules: "+newerCore+" (--core-version; "+tt.want)
+			testutil.AssertNotContains(t, out, "the config pins")
+		})
+	}
+}
+
+// Under --core-version a source realm's manifest must be the validated one
+// with exactly the move applied: a core dependency naming any other ref or
+// version is refused, as is the unmoved one; without the flag, only the
+// manifest as validated passes.
+func TestCheckSourceManifestComparesAgainstTheMovedOne(t *testing.T) {
+	dir := t.TempDir()
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	validated := &entity.RealmFile{Dependencies: []entity.RealmDep{
+		{RealmID: coreRealmID, Version: "1.20.0", Source: coreSourceFor(olderCore)},
+		{RealmID: "dev.lib", Version: "1.0.0", Source: "../lib/"},
+	}}
+	withDep := func(version, source string) *entity.RealmFile {
+		out := *validated
+		out.Dependencies = slices.Clone(validated.Dependencies)
+		out.Dependencies[0].Version, out.Dependencies[0].Source = version, source
+		return &out
+	}
+	moved := withDep("1.21.0", coreSourceFor(newerCore))
+	tests := []struct {
+		name    string
+		coreTag string
+		used    *entity.RealmFile
+		ok      bool
+	}{
+		{"moved", newerCore, moved, true},
+		{"unmoved under the flag", newerCore, validated, false},
+		{"another ref", newerCore, withDep("1.21.0", coreSourceFor("v1.22.0")), false},
+		{"another version", newerCore, withDep("1.22.0", coreSourceFor(newerCore)), false},
+		{"no flag, as validated", "", validated, true},
+		{"no flag, moved", "", moved, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			v := newSchemaValidator(t.Context())
+			v.coreTag = tt.coreTag
+			v.manifests[abs] = validated
+			err := v.checkSourceManifest(dir, tt.used)
+			if tt.ok != (err == nil) || (err != nil && !errors.Is(err, errNotValidated)) {
+				t.Errorf("got %v, want ok=%v", err, tt.ok)
+			}
+		})
+	}
+	// A dependency's manifest is compared as read, under the flag too.
+	v := newSchemaValidator(t.Context())
+	v.coreTag = newerCore
+	v.manifests[abs] = validated
+	if err := v.checkManifest(dir, validated, nil); err != nil {
+		t.Errorf("dependency manifest as read: %v", err)
+	}
+	if err := v.checkManifest(dir, moved, nil); !errors.Is(err, errNotValidated) {
+		t.Errorf("dependency manifest moved: got %v, want errNotValidated", err)
+	}
 }

@@ -80,9 +80,7 @@ func newLintCmd() *cobra.Command {
 				}
 				coreOverride = []schema.Option{schema.WithCoreVersion(strings.TrimPrefix(coreUsed, "v"))}
 				if rf, lerr := entity.LoadRealm(filepath.Join(realmDir, "realm.json")); lerr == nil {
-					if dep := corePin(rf); dep != nil {
-						corePinned = "v" + strings.TrimPrefix(dep.Version, "v")
-					}
+					corePinned = realmCorePin(rf)
 				}
 			}
 			// The Realm's kind turns off the body checks a Standard Realm's
@@ -142,7 +140,7 @@ func newLintCmd() *cobra.Command {
 				if jsonOutput {
 					lw = cmd.ErrOrStderr() // the JSON stays one document
 				}
-				writeln(lw, coreVersionLine(coreUsed, corePinned))
+				writeln(lw, coreVersionLine(coreUsed, "realm.json pins core", corePinned))
 			}
 
 			if jsonOutput {
