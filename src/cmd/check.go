@@ -55,11 +55,15 @@ type checkOutput struct {
 	RuleCount  int    `json:"rule_count"`
 	// StandardSkipped counts the rules of RuleCount that are a Standard
 	// Realm's, which are never evaluated (STDRLM-011, RE005 or RE006).
-	StandardSkipped int                   `json:"standard_skipped"`
-	SourceCount     int                   `json:"source_count"`
-	Diff            string                `json:"diff,omitempty"`
-	Usage           *ruleeval.Usage       `json:"usage,omitempty"`
-	Diagnostics     []explainedDiagnostic `json:"diagnostics"`
+	StandardSkipped int    `json:"standard_skipped"`
+	SourceCount     int    `json:"source_count"`
+	Diff            string `json:"diff,omitempty"`
+	// CoreVersion is the core release --core-version made the run use, in
+	// place of CorePinned, the ref the config pins.
+	CoreVersion string                `json:"core_version,omitempty"`
+	CorePinned  string                `json:"core_pinned,omitempty"`
+	Usage       *ruleeval.Usage       `json:"usage,omitempty"`
+	Diagnostics []explainedDiagnostic `json:"diagnostics"`
 	// Error carries the fatal cause (configuration, resolution, provider) so
 	// JSON consumers do not have to parse stderr.
 	Error string `json:"error,omitempty"`
@@ -74,10 +78,12 @@ type checkOptions struct {
 	effort     string // overrides evaluator.effort
 	endpoint   string
 	staticOnly bool
-	noCache    bool
-	verbose    bool
-	explain    bool
-	jsonAlias  bool // hidden --json, kept for scripts written against 1.x
+	// coreVersion is --core-version: the core release to use for the run.
+	coreVersion string
+	noCache     bool
+	verbose     bool
+	explain     bool
+	jsonAlias   bool // hidden --json, kept for scripts written against 1.x
 }
 
 func newCheckCmd() *cobra.Command {
@@ -95,6 +101,7 @@ func newCheckCmd() *cobra.Command {
 			"$GITHUB_BASE_REF (origin/<ref>, fetched when missing), then the working tree vs HEAD.\n" +
 			"--pr and --base diff from the merge base with HEAD. Files under .strspc/ and rules/,\n" +
 			"and .beads/issues.jsonl, are never evaluated.\n\n" +
+			coreVersionHelp +
 			"Exit codes: 0 compliant, 1 violations in fail_on states, 2 configuration or rule\n" +
 			"resolution error, 3 AI provider unavailable (no API key, rejected credentials),\n" +
 			"4 the JSON report could not be written.\n" +
@@ -126,6 +133,7 @@ func newCheckCmd() *cobra.Command {
 	f.StringVar(&o.effort, "effort", "", effortChoices)
 	f.StringVar(&o.endpoint, "endpoint", "", endpointFlagHelp)
 	f.BoolVar(&o.staticOnly, "static-only", false, "skip AI evaluation; resolve sources and run structural checks only")
+	f.StringVar(&o.coreVersion, "core-version", "", coreVersionFlagHelp)
 	f.BoolVar(&o.noCache, "no-cache", false, "do not read or write the evaluation cache (.strspc/cache.db)")
 	f.BoolVar(&o.verbose, "verbose", false, "print resolution, cache and usage details to stderr")
 	f.BoolVar(&o.explain, "explain", false, "explain what each diagnostic code means and how to fix it (human and json formats)")
@@ -151,11 +159,14 @@ type checkRun struct {
 	cwd    string
 	opts   checkOptions
 
-	cfg        *strspcConfig
-	entries    []ruleresolve.SourceEntry
-	ttl        time.Duration
-	failOn     []string
-	evaluateOn []string
+	cfg     *strspcConfig
+	entries []ruleresolve.SourceEntry
+	// coreTag is the core release --core-version set for the run, and
+	// corePinned the ref the config pins; both "" without the flag.
+	coreTag, corePinned string
+	ttl                 time.Duration
+	failOn              []string
+	evaluateOn          []string
 
 	static       bool
 	providerName string
@@ -272,6 +283,12 @@ func (r *checkRun) useConfig(cfg *strspcConfig) error {
 	if err := checkLocalSources(r.cwd, r.entries); err != nil {
 		return err
 	}
+	if r.opts.coreVersion != "" {
+		if r.coreTag, r.corePinned, err = applyCoreVersion(r.ctx, r.entries, r.opts.coreVersion); err != nil {
+			return err
+		}
+		r.logCoreVersion()
+	}
 	if len(r.entries) == 0 {
 		// `strspc init` has written a core source since 1.15, so an empty
 		// list is a broken configuration, not a fresh project.
@@ -312,9 +329,9 @@ func (r *checkRun) useConfig(cfg *strspcConfig) error {
 // reported as "provider unavailable" (exit 3) even when the sources cannot
 // be reached.
 func (r *checkRun) buildProvider() (int, error) {
-	r.providerName = strings.TrimSpace(r.cfg.Evaluator.Provider)
+	r.providerName = r.cfg.Evaluator.Provider
 	if r.opts.provider != "" {
-		r.providerName = strings.TrimSpace(r.opts.provider)
+		r.providerName = flagProviderName(r.opts.provider)
 	}
 	r.model = r.cfg.Evaluator.Model
 	if r.opts.model != "" {
@@ -333,12 +350,17 @@ func (r *checkRun) buildProvider() (int, error) {
 			return exitConfig, err
 		}
 	}
-	if r.opts.staticOnly || isStaticProviderName(r.providerName) {
+	if r.opts.staticOnly || !providers.HasEvaluator(r.providerName) {
 		// No provider will be built, so a custom endpoint left in the config
 		// is irrelevant and must not fail the static modes.
 		r.static = true
 		return exitOK, nil
 	}
+	// HasEvaluator and the factory take the name as written: only a null
+	// is no provider, so one of spaces is unknown (SPCFG-014). Lookups and
+	// messages take it trimmed, as the factory matches it.
+	rawProvider := r.providerName
+	r.providerName = strings.TrimSpace(rawProvider)
 	if err := rejectControlChars("evaluator.provider", r.providerName); err != nil {
 		return exitConfig, err
 	}
@@ -359,7 +381,7 @@ func (r *checkRun) buildProvider() (int, error) {
 
 	// The model a run reports is the provider's, which with triage names
 	// both models (jev-1.14.0+claude-…), as the cache keys do.
-	p, err := newEvalProvider(r.providerName, providers.Options{
+	p, err := newEvalProvider(rawProvider, providers.Options{
 		Model:    r.model,
 		Endpoint: endpoint,
 		Effort:   r.effort,
@@ -380,13 +402,34 @@ func (r *checkRun) buildProvider() (int, error) {
 		return exitOK, nil
 	case errors.Is(err, ruleeval.ErrUnavailable):
 		return exitUnavailable, fmt.Errorf("provider %q unavailable: %w (run with --static-only to skip AI evaluation)", r.providerName, err)
-	case errors.Is(err, providers.ErrProviderNotImplemented):
-		return exitConfig, fmt.Errorf("evaluator.provider %q is not implemented yet; use %s, or null for static checks: %w", r.providerName, aiProviderChoices(), err)
-	case errors.Is(err, providers.ErrUnknownProvider):
-		return exitConfig, fmt.Errorf("evaluator.provider %q is not a known provider (%s): %w", r.providerName, providerChoices(), err)
+	case errors.Is(err, providers.ErrProviderNotImplemented), errors.Is(err, providers.ErrUnknownProvider):
+		return exitConfig, providerNameError(r.providerName, err)
 	default:
 		return exitConfig, fmt.Errorf("configuring evaluator %q: %w", r.providerName, err)
 	}
+}
+
+// providerNameError says why providers.New refused the provider name: not
+// implemented yet, or unknown, which carries SPCFG-014's advice for static
+// and "null".
+func providerNameError(name string, err error) error {
+	if errors.Is(err, providers.ErrProviderNotImplemented) {
+		return fmt.Errorf("evaluator.provider %q is not implemented yet; use %s, or static-only (or a bare null) for static checks: %w", name, aiProviderChoices(), err)
+	}
+	return fmt.Errorf("evaluator.provider %q is not a known provider (%s): %w", name, providerChoices(), err)
+}
+
+// checkProviderName refuses a provider name the factory refuses as such
+// (unknown or not implemented, exit 2), without building it: it is asked
+// with no key, so a missing or refused key (ruleeval.ErrUnavailable), which
+// says nothing of the name, passes. For runs that build no provider, such
+// as rule verify --dry-run.
+func checkProviderName(name string) error {
+	_, err := providers.New(name, providers.Options{})
+	if errors.Is(err, providers.ErrProviderNotImplemented) || errors.Is(err, providers.ErrUnknownProvider) {
+		return providerNameError(strings.TrimSpace(name), err)
+	}
+	return nil
 }
 
 // resolveRules fetches every configured source (github:// ones into
@@ -473,6 +516,7 @@ func (r *checkRun) resolveSources() error {
 // resolving again must give the same.
 func (r *checkRun) validateRuleSchemas() error {
 	v := newSchemaValidator(r.ctx)
+	v.coreTag = r.coreTag
 	for _, rf := range r.resolved {
 		data, err := os.ReadFile(rf.Path)
 		if err != nil {
@@ -488,7 +532,7 @@ func (r *checkRun) validateRuleSchemas() error {
 		if err := v.validateManifestIn(t.dir); err != nil {
 			return fmt.Errorf("validating a source realm: %w", err)
 		}
-		if err := v.checkManifest(t.dir, t.manifest, nil); err != nil {
+		if err := v.checkSourceManifest(t.dir, t.manifest); err != nil {
 			return fmt.Errorf("checking a source realm: %w", err)
 		}
 		var subs []*realmresolve.ResolvedRealm
@@ -593,6 +637,7 @@ func (r *checkRun) resolveRealmDeps(cacheDir string) []result.Diagnostic {
 			continue
 		}
 		r.sourceRealms[e.Source] = rf.Realm.ID
+		rf = withCoreDependency(rf, r.coreTag) // --core-version
 		var origin *remote.Ref
 		if strings.HasPrefix(e.Source, remote.Scheme) {
 			if ref, err := remote.ParseGitHub(e.Source); err == nil {
@@ -983,6 +1028,8 @@ func (r *checkRun) output(code int, diags []result.Diagnostic) checkOutput {
 		RuleCount:       len(r.inputs),
 		StandardSkipped: len(r.inputs) - len(evaluableInputs(r.inputs)),
 		SourceCount:     len(r.entries),
+		CoreVersion:     r.coreTag,
+		CorePinned:      r.corePinned,
 		Diagnostics:     explainDiagnostics(diags, r.opts.explain),
 	}
 	if !r.static {
@@ -1010,6 +1057,10 @@ func evaluableInputs(inputs []ruleeval.RuleInput) []ruleeval.RuleInput {
 
 func (r *checkRun) summaryLine(out *checkOutput) string {
 	s := fmt.Sprintf("Checked %d rule(s) from %d source(s)", out.RuleCount, out.SourceCount)
+	if out.CoreVersion != "" {
+		// The pin is the config's: escaped here, raw in the JSON.
+		s += fmt.Sprintf(", core %s (--core-version; the config pins %s)", printableText(out.CoreVersion), printableText(out.CorePinned))
+	}
 	if out.StandardSkipped > 0 {
 		s += fmt.Sprintf(", %d of a Standard Realm not evaluated", out.StandardSkipped)
 	}
@@ -1028,6 +1079,12 @@ func (r *checkRun) writeJSONOutput(out *checkOutput) error {
 		return fmt.Errorf("writing JSON output: %w", err)
 	}
 	return nil
+}
+
+// logCoreVersion tells, under --verbose, the core release --core-version set
+// and the pin it replaced, which the repository wrote: escaped.
+func (r *checkRun) logCoreVersion() {
+	r.verbosef("core: %s for this run (--core-version), in place of %s", printableText(r.coreTag), printableText(r.corePinned))
 }
 
 // verbosef writes a diagnostic line to stderr. Values may come from the
@@ -1234,15 +1291,6 @@ func isUnavailable(err error) bool {
 	return errors.As(err, &urlErr) || errors.As(err, &netErr)
 }
 
-// isStaticProviderName mirrors the aliases providers.New maps to ErrStatic.
-func isStaticProviderName(name string) bool {
-	switch strings.ToLower(strings.TrimSpace(name)) {
-	case "", "null", "static", "static-only":
-		return true
-	}
-	return false
-}
-
 // rejectControlChars refuses repository-controlled values that could smuggle
 // a line break into stdout, where GitHub parses `::` workflow commands, or an
 // escape sequence into a terminal. Invalid UTF-8 is refused too: a lone 0x9b
@@ -1375,7 +1423,7 @@ func checkFailOnEvaluated(failOn, evaluateOn []string) error {
 // on none. It judges the configuration: a --provider or --static-only flag
 // changes the run, not what the file says. failOn holds normalized codes.
 func checkFailOnHasEvaluator(failOn []string, provider string) error {
-	if len(failOn) == 0 || !isStaticProviderName(provider) {
+	if len(failOn) == 0 || providers.HasEvaluator(provider) {
 		return nil
 	}
 	configured := "null or not set"

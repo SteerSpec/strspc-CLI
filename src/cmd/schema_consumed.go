@@ -488,11 +488,29 @@ func (v *schemaValidator) checkRule(source, from string, t inherit.Extended) err
 // the realm listing it: the resolver replaces a sub-realm's dependencies with
 // the effective list, so that is what the validated one must come to.
 func (v *schemaValidator) checkManifest(dir string, used, parent *entity.RealmFile) error {
+	return v.compareManifest(dir, used, parent, false)
+}
+
+// checkSourceManifest is checkManifest for the manifest of a source realm,
+// which check resolved with its core dependency moved to --core-version's
+// release (withCoreDependency): used must equal the validated manifest with
+// that same move, and nothing else. Without --core-version, it is
+// checkManifest.
+func (v *schemaValidator) checkSourceManifest(dir string, used *entity.RealmFile) error {
+	return v.compareManifest(dir, used, nil, true)
+}
+
+// compareManifest checks used against the manifest validated in dir, moved
+// to v.coreTag when moved is set. used itself is never rewritten.
+func (v *schemaValidator) compareManifest(dir string, used, parent *entity.RealmFile, moved bool) error {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
 		return fmt.Errorf("can't validate %s: %w", dir, err)
 	}
 	if ok := v.manifests[abs]; ok != nil {
+		if moved {
+			ok = withCoreDependency(ok, v.coreTag)
+		}
 		want := *ok
 		if parent != nil {
 			want.Dependencies = effectiveDeps(parent.Dependencies, ok.Dependencies)

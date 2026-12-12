@@ -127,8 +127,10 @@ func newDoctorCmd() *cobra.Command {
 			"doctor only reads: it fills no cache, and without --online it makes no network call, so\n" +
 			"what was never fetched is reported as not cached. The API key is checked for presence only;\n" +
 			"it is never printed.\n\n" +
-			"--online also asks the GitHub API whether a newer strspc is released and whether each\n" +
-			"github:// source's ref and path exist. The token goes only to the owners it is allowed for.\n\n" +
+			"--online also asks the GitHub API whether a newer strspc is released, whether each\n" +
+			"github:// source's ref and path exist, and whether the dev.steerspec.core pin of the config\n" +
+			"and of each local realm is older than core's latest release (a warning). The token goes only\n" +
+			"to the owners it is allowed for.\n\n" +
 			"Exit codes: 0 when no check failed; 1 when one did, or with --strict when one warned;\n" +
 			"2 when the flags are invalid or path can't be read; 4 when the --json report can't be written.\n\n" +
 			"Examples:\n" +

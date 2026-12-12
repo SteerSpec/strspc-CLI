@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/SteerSpec/strspc-manager/src/ruleeval/providers"
+
 	"github.com/Masterminds/semver/v3"
 )
 
@@ -226,7 +228,7 @@ func doctorCISecretChecks(wfs []*ciWorkflow, project *doctorProject) []doctorRes
 	name := project.cfg.Evaluator.Provider
 	p := lookupEvalProvider(name)
 	switch {
-	case isStaticProviderName(name) || (p != nil && p.keyEnv == ""):
+	case !providers.HasEvaluator(name) || (p != nil && p.keyEnv == ""):
 		return []doctorResult{doctorOutcome(g, "secret", "", doctorSkip, "the configured provider takes no API key", "")}
 	case p == nil:
 		return []doctorResult{doctorOutcome(g, "secret", "", doctorSkip,

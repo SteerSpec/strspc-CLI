@@ -77,3 +77,7 @@ proxied_server_client_info.json
 
 # Added by bd (missing required patterns)
 dolt-server-config.yaml
+
+# bd 1.4.0 http metadata (runtime, per-machine)
+http_target.json
+http_local_metadata.json

@@ -53,6 +53,9 @@ type schemaValidator struct {
 	// fetchOpts go to every schema fetcher, after the realm's: sources
 	// --local passes a client that makes no request.
 	fetchOpts []schema.Option
+	// coreTag is check's --core-version: the source realms were resolved
+	// with their core dependency moved to it (withCoreDependency).
+	coreTag string
 }
 
 func newSchemaValidator(ctx context.Context) *schemaValidator {
