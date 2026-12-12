@@ -62,8 +62,11 @@ func NewRootCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:           "strspc",
 		SilenceErrors: true, // Execute prints the error, sanitized
-		Short:         "SteerSpec CLI",
-		Long:          "SteerSpec CLI — manage steering specifications from the command line.",
+		// A bad flag or argument prints the error alone, not cobra's usage
+		// block, on every subcommand (CMD-002).
+		SilenceUsage: true,
+		Short:        "SteerSpec CLI",
+		Long:         "SteerSpec CLI — manage steering specifications from the command line.",
 		// Enables the --version flag; `strspc version` prints the full details.
 		Version: versionInfo.Version,
 	}
