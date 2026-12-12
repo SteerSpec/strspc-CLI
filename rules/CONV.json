@@ -6,8 +6,8 @@
   },
   "rule_set": {
     "version": "0.8.1",
-    "timestamp": "2026-12-12T14:31:39Z",
-    "hash": "blake3:e8f9657f7186ebae983c616bf9d65cd95a149653c3f73c21650294f88dde57c4"
+    "timestamp": "2026-12-12T14:45:14Z",
+    "hash": "blake3:fe1000f76d3e68611a4a069d1b5a78605c66bc511a370040155105c106e19626"
   },
   "rules": [
     {
@@ -59,7 +59,7 @@
       "id": "CONV-006",
       "revision": 0,
       "state": "D",
-      "body": "A commit that is not a merge commit MUST have a Conventional Commits header whose type is feat, fix, docs, style, refactor, perf, test, build, ci, chore or revert.",
+      "body": "A commit that is not a merge commit MUST have a Conventional Commits header of the form <type>(<scope>): <description>, with an optional scope, a required description and a type from feat, fix, docs, style, refactor, perf, test, build, ci, chore or revert.",
       "added_by": "github:pleberre",
       "added_at": "2026-12-12",
       "supersedes": "CONV-001"
