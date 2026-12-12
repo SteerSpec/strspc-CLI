@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.56.0](https://github.com/SteerSpec/strspc-CLI/compare/v1.55.1...v1.56.0) (2026-12-12)
+
+
+### Features
+
+* **cmd:** --core-version overrides the core rules version for one run ([#503](https://github.com/SteerSpec/strspc-CLI/issues/503)) ([9a332ff](https://github.com/SteerSpec/strspc-CLI/commit/9a332ff34beceb00fad5624c973cf566ffe6688c))
+* **doctor:** warn when the core pin is older than core's latest release ([#502](https://github.com/SteerSpec/strspc-CLI/issues/502)) ([7c44e59](https://github.com/SteerSpec/strspc-CLI/commit/7c44e59ac1983cac113f8b461db4de162d7aaa37))
+
+
+### Bug Fixes
+
+* **build:** install the commit-msg hook where git looks for it, worktrees included ([#497](https://github.com/SteerSpec/strspc-CLI/issues/497)) ([d0293f0](https://github.com/SteerSpec/strspc-CLI/commit/d0293f0b33f69dae4509425fe60d3d91bee4526d))
+* **check:** only a null provider and static-only mean no evaluator (SPCFG-014); manager v1.71.0 ([#501](https://github.com/SteerSpec/strspc-CLI/issues/501)) ([747da04](https://github.com/SteerSpec/strspc-CLI/commit/747da0425f39960ea65147f7996aa4a3aeeef6a4))
+
 ## [1.55.1](https://github.com/SteerSpec/strspc-CLI/compare/v1.55.0...v1.55.1) (2026-12-11)
 
 
