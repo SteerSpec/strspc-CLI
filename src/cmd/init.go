@@ -241,10 +241,10 @@ func appendGitignore(dir string) error {
 		return fmt.Errorf("opening .gitignore: %w", err)
 	}
 	defer func() { _ = f.Close() }()
-	if fi, err := f.Stat(); err != nil {
+	// The Lstat above may be stale: the opened handle itself must be the
+	// regular file at .gitignore (openedIsPath).
+	if err := openedIsPath(root, ".gitignore", f); err != nil {
 		return fmt.Errorf("opening .gitignore: %w", err)
-	} else if !fi.Mode().IsRegular() {
-		return fmt.Errorf("opening .gitignore: %w", errNotRegularWorkflow)
 	}
 	data, err := io.ReadAll(io.LimitReader(f, maxGitignoreSize+1))
 	if err != nil {
