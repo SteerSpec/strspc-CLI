@@ -287,7 +287,7 @@ func (r *checkRun) useConfig(cfg *strspcConfig) error {
 		if r.coreTag, r.corePinned, err = applyCoreVersion(r.ctx, r.entries, r.opts.coreVersion); err != nil {
 			return err
 		}
-		r.verbosef("core: %s for this run (--core-version), in place of %s", r.coreTag, r.corePinned)
+		r.logCoreVersion()
 	}
 	if len(r.entries) == 0 {
 		// `strspc init` has written a core source since 1.15, so an empty
@@ -1058,7 +1058,8 @@ func evaluableInputs(inputs []ruleeval.RuleInput) []ruleeval.RuleInput {
 func (r *checkRun) summaryLine(out *checkOutput) string {
 	s := fmt.Sprintf("Checked %d rule(s) from %d source(s)", out.RuleCount, out.SourceCount)
 	if out.CoreVersion != "" {
-		s += fmt.Sprintf(", core %s (--core-version; the config pins %s)", out.CoreVersion, out.CorePinned)
+		// The pin is the config's: escaped here, raw in the JSON.
+		s += fmt.Sprintf(", core %s (--core-version; the config pins %s)", printableText(out.CoreVersion), printableText(out.CorePinned))
 	}
 	if out.StandardSkipped > 0 {
 		s += fmt.Sprintf(", %d of a Standard Realm not evaluated", out.StandardSkipped)
@@ -1078,6 +1079,12 @@ func (r *checkRun) writeJSONOutput(out *checkOutput) error {
 		return fmt.Errorf("writing JSON output: %w", err)
 	}
 	return nil
+}
+
+// logCoreVersion tells, under --verbose, the core release --core-version set
+// and the pin it replaced, which the repository wrote: escaped.
+func (r *checkRun) logCoreVersion() {
+	r.verbosef("core: %s for this run (--core-version), in place of %s", printableText(r.coreTag), printableText(r.corePinned))
 }
 
 // verbosef writes a diagnostic line to stderr. Values may come from the

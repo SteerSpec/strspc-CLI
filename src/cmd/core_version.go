@@ -102,11 +102,14 @@ func applyCoreVersion(ctx context.Context, entries []ruleresolve.SourceEntry, v 
 // coreVersionLine names the core release a run used in place of the pinned
 // one, for refs and lint, whose JSON is a list of diagnostics: it goes to
 // stdout in human output and to stderr otherwise.
+//
+// pinned is read from the repository (a config ref, a realm.json version),
+// so it is escaped (printableText) like every repository value printed.
 func coreVersionLine(tag, pinned string) string {
 	if pinned == "" {
-		return fmt.Sprintf("Core rules: %s (--core-version)", tag)
+		return fmt.Sprintf("Core rules: %s (--core-version)", printableText(tag))
 	}
-	return fmt.Sprintf("Core rules: %s (--core-version; the config pins %s)", tag, pinned)
+	return fmt.Sprintf("Core rules: %s (--core-version; the config pins %s)", printableText(tag), printableText(pinned))
 }
 
 // withCoreDependency returns rf with its dev.steerspec.core dependency moved to
