@@ -5,9 +5,9 @@
     "title": "Conventions"
   },
   "rule_set": {
-    "version": "0.8.1",
-    "timestamp": "2026-12-12T14:53:59Z",
-    "hash": "blake3:08895a2f00b926ed642d4384ae5ff9a452141c5801d5d7bf163e6dcc43738db1"
+    "version": "0.8.2",
+    "timestamp": "2026-12-13T08:44:39Z",
+    "hash": "blake3:a8e436189e258be847f544d5fbaf1ef9ed1e3de3736cf47f1a4684b074461ff6"
   },
   "rules": [
     {
@@ -63,6 +63,15 @@
       "added_by": "github:pleberre",
       "added_at": "2026-12-12",
       "supersedes": "CONV-001"
+    },
+    {
+      "id": "CONV-007",
+      "revision": 0,
+      "state": "D",
+      "body": "The Go sources MUST pass golangci-lint v2 with every linter enabled in .golangci.yml.",
+      "added_by": "github:pleberre",
+      "added_at": "2026-12-13",
+      "supersedes": "CONV-003"
     }
   ],
   "notes": []
