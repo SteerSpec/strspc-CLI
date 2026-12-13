@@ -63,12 +63,12 @@ func TestOnlineLinkCheckCatchesDeadLinks(t *testing.T) {
 func checkPrintedURL(ctx context.Context, client *http.Client, raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil {
-		return err
+		return fmt.Errorf("parsing %s: %w", raw, err)
 	}
 	frag := u.Fragment
 	u.Fragment = ""
 	if _, err := fetchOK(ctx, client, u.String()); err != nil {
-		return err
+		return fmt.Errorf("checking %s: %w", raw, err)
 	}
 	if frag == "" {
 		return nil
@@ -90,17 +90,17 @@ func checkPrintedURL(ctx context.Context, client *http.Client, raw string) error
 func fetchOK(ctx context.Context, client *http.Client, raw string) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, http.NoBody)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("building the request for %s: %w", raw, err)
 	}
 	req.Header.Set("User-Agent", "strspc-link-check")
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("fetching %s: %w", raw, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("reading %s: %w", raw, err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return "", fmt.Errorf("HTTP %d", resp.StatusCode)
