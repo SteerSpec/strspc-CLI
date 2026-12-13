@@ -312,7 +312,7 @@ func doctorProviderCheck(env *doctorEnv, cfg *strspcConfig, project *doctorProje
 	if err := checkEffort(name, cfg.Evaluator.Effort); err != nil {
 		return doctorOutcome(g, "provider", "", doctorFail, err.Error(), "remove evaluator.effort from .strspc/config.yaml")
 	}
-	_, err = providers.New(raw, providers.Options{
+	_, err = buildEvalProvider(raw, providers.Options{
 		APIKey:     "doctor-placeholder", // only the configuration is checked
 		Model:      cfg.Evaluator.Model,
 		Endpoint:   endpoint,

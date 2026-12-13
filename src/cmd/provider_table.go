@@ -5,7 +5,9 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/SteerSpec/strspc-manager/src/ruleeval"
 	"github.com/SteerSpec/strspc-manager/src/ruleeval/claude"
+	"github.com/SteerSpec/strspc-manager/src/ruleeval/providers"
 )
 
 // evalProvider describes an AI evaluator provider: everything the CLI says
@@ -94,6 +96,18 @@ func lookupEvalProvider(name string) *evalProvider {
 		}
 	}
 	return nil
+}
+
+// buildEvalProvider is providers.New, except that a provider the CLI doesn't
+// offer yet (a row of evalProviders not available) is refused as not
+// implemented, even when strspc-manager can build it: the CLI enables a
+// provider only once its key, defaults, doctor and ci init support are in
+// place.
+func buildEvalProvider(name string, opts providers.Options) (ruleeval.Provider, error) { //nolint:gocritic // providers.New signature
+	if p := lookupEvalProvider(strings.TrimSpace(name)); p != nil && !p.available {
+		return nil, fmt.Errorf("provider %q: %w", strings.TrimSpace(name), providers.ErrProviderNotImplemented)
+	}
+	return providers.New(name, opts)
 }
 
 // availableProviderNames lists the providers that can be configured today,
