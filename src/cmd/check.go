@@ -34,7 +34,7 @@ import (
 // newEvalProvider builds the AI provider named in the configuration.
 // Package-level so tests can substitute a stub (same pattern as
 // newSchemaFetcher in lint.go).
-var newEvalProvider = providers.New
+var newEvalProvider = buildEvalProvider
 
 // Output formats accepted by --format.
 const (
@@ -425,7 +425,7 @@ func providerNameError(name string, err error) error {
 // says nothing of the name, passes. For runs that build no provider, such
 // as rule verify --dry-run.
 func checkProviderName(name string) error {
-	_, err := providers.New(name, providers.Options{})
+	_, err := buildEvalProvider(name, providers.Options{})
 	if errors.Is(err, providers.ErrProviderNotImplemented) || errors.Is(err, providers.ErrUnknownProvider) {
 		return providerNameError(strings.TrimSpace(name), err)
 	}

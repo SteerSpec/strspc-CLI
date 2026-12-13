@@ -83,8 +83,8 @@ The flow follows
 3. Look each rule up in the cache, and send only the misses, one request per owning entity.
 4. Get one verdict per rule, then re-read the diff for each violated rule to confirm it or withdraw it.
 5. Report the results. A provider failure for a rule, or a response with no verdict for it, is
-   `RE002`: a warning, except for a rule in a `fail_on` state, which counts as violated and fails the
-   check (SPCFGFAIL-003). That holds for every rule in a state of both `fail_on` and `evaluate_on`
+   `RE002`: an error for a rule in a `fail_on` state, which counts as violated and fails the check
+   (SPCFGFAIL-003), and a warning for any other rule. That holds for every rule in a state of both `fail_on` and `evaluate_on`
    that was sent and got no verdict, whatever `RE002` says: the check reads which rules the provider
    judged, and raises the `RE002` of the rule and of its entity. A request the provider reports as
    partly failed (the diff or a hunk too large to send whole, a part of it left unanswered) may have

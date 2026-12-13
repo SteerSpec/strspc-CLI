@@ -1531,7 +1531,7 @@ func TestCheckStaticProviderNames(t *testing.T) {
 				args = append(args, "--provider", tc.flag)
 			}
 			// The real factory decides, as in a run without the stub.
-			newEvalProvider = providers.New
+			newEvalProvider = buildEvalProvider
 			out, err := runCheckCmd(t, args...)
 			assertExit(t, err, tc.wantExit)
 			switch {
@@ -1554,8 +1554,8 @@ func TestCheckPaddedProviderName(t *testing.T) {
 	t.Setenv("ANTHROPIC_API_KEY", "")
 	dir, diff := setupCheckProject(t, "claude", nil)
 	writeRawCheckConfig(t, dir, "rules:\n  - source: ./rules/\n    scope: local\nevaluator:\n  provider: \" claude \"\n")
-	newEvalProvider = providers.New // the real factory and its key lookup
-	t.Cleanup(func() { newEvalProvider = providers.New })
+	newEvalProvider = buildEvalProvider // the real factory and its key lookup
+	t.Cleanup(func() { newEvalProvider = buildEvalProvider })
 	_, err := runCheckCmd(t, dir, "--diff-file", diff)
 	assertExit(t, err, exitUnavailable) // claude without its key, not an unknown provider
 	testutil.AssertContains(t, err.Error(), `provider "claude" unavailable`)

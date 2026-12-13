@@ -2,11 +2,13 @@ package cmd
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
 	"github.com/SteerSpec/strspc-CLI/src/internal/testutil"
 	"github.com/SteerSpec/strspc-manager/src/ruleeval/claude"
+	"github.com/SteerSpec/strspc-manager/src/ruleeval/providers"
 )
 
 // A config endpoint is the PR-editable case: each provider accepts only its
@@ -203,5 +205,19 @@ func TestDoctorProviderFromTable(t *testing.T) {
 	project.ai = lookupEvalProvider("claude")
 	if r := doctorCredentialChecks(env, &project)[0]; r.Status != doctorWarn || !strings.Contains(r.Message, claude.EnvAPIKey+" is not set") {
 		t.Errorf("claude without a key: %+v", r)
+	}
+}
+
+// strspc-manager can build openai, but the CLI doesn't offer it yet: it is
+// refused as not implemented, with or without a key.
+func TestBuildEvalProviderRefusesProvidersNotOffered(t *testing.T) {
+	for _, key := range []string{"", "test-key"} {
+		t.Setenv("OPENAI_API_KEY", key)
+		for _, name := range []string{"openai", " OpenAI "} {
+			_, err := buildEvalProvider(name, providers.Options{})
+			if !errors.Is(err, providers.ErrProviderNotImplemented) {
+				t.Errorf("%q, key %q: got %v, want ErrProviderNotImplemented", name, key, err)
+			}
+		}
 	}
 }
