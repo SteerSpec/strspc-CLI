@@ -5,10 +5,12 @@
 commit_msg_file="$1"
 commit_msg=$(head -1 "$commit_msg_file")
 
-# Skip merge commits
-case "$commit_msg" in
-  Merge\ *) exit 0 ;;
-esac
+# Skip merge commits. A merge is told by the repository state (git sets
+# MERGE_HEAD while it records one), not by the message: a commit whose
+# header merely starts with "Merge " is checked like any other.
+if git rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1; then
+  exit 0
+fi
 
 pattern="^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\(.+\))?!?: .+"
 
