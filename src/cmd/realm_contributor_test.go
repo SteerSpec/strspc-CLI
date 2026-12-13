@@ -14,6 +14,7 @@ import (
 
 	"github.com/SteerSpec/strspc-CLI/src/internal/testutil"
 	"github.com/SteerSpec/strspc-manager/src/entity"
+	"github.com/SteerSpec/strspc-manager/src/schema"
 )
 
 // realGitUserEmail is gitUserEmail as built, kept by TestMain before it
@@ -37,7 +38,7 @@ func validateWithSchemas(t *testing.T, dir string) (string, error) {
 	t.Helper()
 	orig := newRealmValidator
 	t.Cleanup(func() { newRealmValidator = orig })
-	newRealmValidator = func(dir string, strict, recursive, _ bool) *realmValidatorSet {
+	newRealmValidator = func(dir string, strict, recursive, _ bool, _ []schema.Option) *realmValidatorSet {
 		return buildRealmValidator(dir, strict, recursive, true, nil, fetchRealmDependency)
 	}
 	for _, name := range []string{"realm.v1.schema.json", "entity.v1.schema.json"} {

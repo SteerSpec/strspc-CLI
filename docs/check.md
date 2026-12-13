@@ -65,8 +65,10 @@ source, or whose core is a local directory, has no release to swap: the check ex
 
 The summary names the release used and the one pinned (`core v1.25.0 (--core-version; the config pins
 v1.20.0)`), `--verbose` says so on stderr, and `--format json` adds `core_version` and `core_pinned`.
-Without the flag, the JSON has neither key. `strspc refs` and `strspc lint` take the same flag
-([Validate rule citations](validate.md#validate-rule-citations), [Schemas](validate.md#validate-rules)).
+Without the flag, the JSON has neither key. `strspc refs`, `strspc lint` and `strspc realm validate`
+take the same flag ([Validate rule citations](validate.md#validate-rule-citations),
+[Schemas](validate.md#validate-rules)). `strspc diff` doesn't: it compares the files of two refs and
+reads no core release on either side.
 
 ## How evaluation works
 

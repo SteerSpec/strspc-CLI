@@ -10,6 +10,7 @@ import (
 	"github.com/SteerSpec/strspc-manager/src/entity"
 	"github.com/SteerSpec/strspc-manager/src/remote"
 	"github.com/SteerSpec/strspc-manager/src/ruleresolve"
+	"github.com/SteerSpec/strspc-manager/src/schema"
 )
 
 // coreRulesRepo is the repository dev.steerspec.core is released from, with
@@ -157,4 +158,39 @@ func withCoreDependency(rf *entity.RealmFile, tag string) *entity.RealmFile {
 	out.Dependencies[i].Source = ref.String()
 	out.Dependencies[i].Version = strings.TrimPrefix(tag, "v")
 	return &out
+}
+
+// errNoRealmCoreSource refuses realm validate --core-version for a realm with
+// no github:// core dependency to move: a local core is the files it names.
+var errNoRealmCoreSource = errors.New("--core-version needs a github:// " + coreRealmID +
+	" dependency (github://SteerSpec/strspc-rules@<ref>/rules/core) in realm.json to override; a local core path or no core dependency has no release to swap")
+
+// realmCoreVersion is --core-version for a command that judges one realm:
+// the release used, tag, and the realm's own pin as realmCorePin names it.
+// Both are "" without the flag.
+type realmCoreVersion struct{ tag, pinned string }
+
+// schemaOpts selects the schemas of the release, none without the flag.
+func (o realmCoreVersion) schemaOpts() []schema.Option {
+	if o.tag == "" {
+		return nil
+	}
+	return []schema.Option{schema.WithCoreVersion(strings.TrimPrefix(o.tag, "v"))}
+}
+
+// realmCoreOverride resolves --core-version v for the realm rf. The realm
+// must depend on core from GitHub (errNoRealmCoreSource), which is checked
+// before latest is looked up. v "" is no override.
+func realmCoreOverride(ctx context.Context, rf *entity.RealmFile, v string) (realmCoreVersion, error) {
+	if v == "" {
+		return realmCoreVersion{}, nil
+	}
+	if rf == nil || withCoreDependency(rf, "v0.0.0") == rf {
+		return realmCoreVersion{}, errNoRealmCoreSource
+	}
+	tag, err := resolveCoreVersion(ctx, v)
+	if err != nil {
+		return realmCoreVersion{}, err
+	}
+	return realmCoreVersion{tag: tag, pinned: realmCorePin(rf)}, nil
 }
