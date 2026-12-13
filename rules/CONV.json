@@ -5,15 +5,15 @@
     "title": "Conventions"
   },
   "rule_set": {
-    "version": "0.8.2",
-    "timestamp": "2026-12-13T08:44:39Z",
-    "hash": "blake3:a8e436189e258be847f544d5fbaf1ef9ed1e3de3736cf47f1a4684b074461ff6"
+    "version": "0.10.0",
+    "timestamp": "2026-12-13T09:05:47Z",
+    "hash": "blake3:46bb977778eababb50801e0229b8a7a9d9dfbaae403ce939780f4775b1af1ec8"
   },
   "rules": [
     {
       "id": "CONV-001",
       "revision": 1,
-      "state": "P",
+      "state": "T",
       "body": "MUST use Conventional Commits format for all commits (type(scope): description), with a type from feat, fix, docs, style, refactor, perf, test, build, ci, chore or revert.",
       "added_by": "github:pleberre",
       "added_at": "2026-03-25",
@@ -58,7 +58,7 @@
     {
       "id": "CONV-006",
       "revision": 0,
-      "state": "D",
+      "state": "P",
       "body": "A commit that is not a merge commit MUST have a Conventional Commits header of the form <type>(<scope>)!: <description>, with an optional scope, an optional breaking-change marker !, a required description and a type from feat, fix, docs, style, refactor, perf, test, build, ci, chore or revert.",
       "added_by": "github:pleberre",
       "added_at": "2026-12-12",
