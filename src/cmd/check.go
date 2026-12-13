@@ -34,7 +34,7 @@ import (
 // newEvalProvider builds the AI provider named in the configuration.
 // Package-level so tests can substitute a stub (same pattern as
 // newSchemaFetcher in lint.go).
-var newEvalProvider = providers.New
+var newEvalProvider = buildEvalProvider
 
 // Output formats accepted by --format.
 const (
@@ -128,7 +128,7 @@ func newCheckCmd() *cobra.Command {
 	f.IntVar(&o.diff.PR, "pr", 0, "GitHub PR number: diff against its base (requires gh CLI)")
 	f.StringVar(&o.diff.DiffFile, "diff-file", "", "read a unified diff from this file instead of git")
 	f.StringVar(&o.format, "format", formatHuman, "output format: human|json|github")
-	f.StringVar(&o.provider, "provider", "", "AI provider (overrides evaluator.provider): "+providerChoices())
+	f.StringVar(&o.provider, "provider", "", "AI provider (overrides evaluator.provider): "+providerChoices()+experimentalNote())
 	f.StringVar(&o.model, "model", "", "model identifier (overrides evaluator.model)")
 	f.StringVar(&o.effort, "effort", "", effortChoices)
 	f.StringVar(&o.endpoint, "endpoint", "", endpointFlagHelp)
@@ -425,7 +425,7 @@ func providerNameError(name string, err error) error {
 // says nothing of the name, passes. For runs that build no provider, such
 // as rule verify --dry-run.
 func checkProviderName(name string) error {
-	_, err := providers.New(name, providers.Options{})
+	_, err := buildEvalProvider(name, providers.Options{})
 	if errors.Is(err, providers.ErrProviderNotImplemented) || errors.Is(err, providers.ErrUnknownProvider) {
 		return providerNameError(strings.TrimSpace(name), err)
 	}

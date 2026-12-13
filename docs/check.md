@@ -40,7 +40,7 @@ never evaluated. The check only writes inside `.strspc/` (`cache/`, `cache.db`).
 | `0` | No violation of a rule in a `fail_on` state (warnings may have been reported) |
 | `1` | At least one rule in a `fail_on` state was violated, or got no result from the provider (SPCFGFAIL-003) |
 | `2` | Configuration (empty `rules:`, unknown state code or provider, unsafe endpoint, a `fail_on` without an evaluator, a `--core-version` refused), rule resolution or diff collection failed |
-| `3` | AI provider unavailable: no `ANTHROPIC_API_KEY` (or, with `evaluator.triage`, no `JEV_API_KEY` or `TYPESAFE_API_KEY`), rejected credentials (401/403), unreachable endpoint, or every request failed (a key without workspace scope, a rejected schema) |
+| `3` | AI provider unavailable: no `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` for the provider (or, with `evaluator.triage`, no `JEV_API_KEY` or `TYPESAFE_API_KEY`), rejected credentials (401/403), unreachable endpoint, or every request failed (a key without workspace scope, a rejected schema) |
 
 ## Try another core release
 
@@ -65,8 +65,10 @@ source, or whose core is a local directory, has no release to swap: the check ex
 
 The summary names the release used and the one pinned (`core v1.25.0 (--core-version; the config pins
 v1.20.0)`), `--verbose` says so on stderr, and `--format json` adds `core_version` and `core_pinned`.
-Without the flag, the JSON has neither key. `strspc refs` and `strspc lint` take the same flag
-([Validate rule citations](validate.md#validate-rule-citations), [Schemas](validate.md#validate-rules)).
+Without the flag, the JSON has neither key. `strspc refs`, `strspc lint` and `strspc realm validate`
+take the same flag ([Validate rule citations](validate.md#validate-rule-citations),
+[Schemas](validate.md#validate-rules)). `strspc diff` doesn't: it compares the files of two refs and
+reads no core release on either side.
 
 ## How evaluation works
 
@@ -81,16 +83,17 @@ The flow follows
 3. Look each rule up in the cache, and send only the misses, one request per owning entity.
 4. Get one verdict per rule, then re-read the diff for each violated rule to confirm it or withdraw it.
 5. Report the results. A provider failure for a rule, or a response with no verdict for it, is
-   `RE002`: a warning, except for a rule in a `fail_on` state, which counts as violated and fails the
-   check (SPCFGFAIL-003). That holds for every rule in a state of both `fail_on` and `evaluate_on`
+   `RE002`: an error for a rule in a `fail_on` state, which counts as violated and fails the check
+   (SPCFGFAIL-003), and a warning for any other rule. That holds for every rule in a state of both `fail_on` and `evaluate_on`
    that was sent and got no verdict, whatever `RE002` says: the check reads which rules the provider
    judged, and raises the `RE002` of the rule and of its entity. A request the provider reports as
    partly failed (the diff or a hunk too large to send whole, a part of it left unanswered) may have
    judged its rules on part of the diff, so only its `violated` verdicts count: its other rules in a
    `fail_on` state fail the check, and none of its verdicts is cached.
 
-Only Claude is implemented. With provider `claude` and no key the check exits 3 rather than falling
-back, so pass `--static-only` for structural checks. Cached verdicts expire after `cache.ttl`, and
+Claude and OpenAI (experimental) are implemented. With provider `claude` or `openai` and no key
+(`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`) the check exits 3 rather than falling back, so pass
+`--static-only` for structural checks. Cached verdicts expire after `cache.ttl`, and
 changing a rule, its notes, the diff or the model invalidates them.
 
 ## Inheritance and references
@@ -201,7 +204,7 @@ the config only on the provider's own hosts:
 | `openrouter` | `https://openrouter.ai` |
 | `ollama` | A loopback host, `http://` too: it takes no key |
 
-Only `claude` is available today; the others wait on
+`claude` and `openai` (experimental) are available today; the others wait on
 [strspc-manager#67](https://github.com/SteerSpec/strspc-manager/issues/67). Any other endpoint must
 be opted in from outside the repository, with `STRSPC_EVALUATOR_ENDPOINT=<url>` (highest precedence) or
 `--endpoint <url>`. Without that, it exits 2 with a message naming the host.

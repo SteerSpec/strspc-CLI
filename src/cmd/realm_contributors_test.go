@@ -11,6 +11,7 @@ import (
 
 	"github.com/SteerSpec/strspc-CLI/src/internal/testutil"
 	"github.com/SteerSpec/strspc-manager/src/entity"
+	"github.com/SteerSpec/strspc-manager/src/schema"
 )
 
 var testContributors = []entity.Contributor{
@@ -93,7 +94,7 @@ func TestRealmWritesKeepContributors(t *testing.T) {
 func TestRealmValidateAcceptsContributors(t *testing.T) {
 	orig := newRealmValidator
 	t.Cleanup(func() { newRealmValidator = orig })
-	newRealmValidator = func(dir string, strict, recursive, _ bool) *realmValidatorSet {
+	newRealmValidator = func(dir string, strict, recursive, _ bool, _ []schema.Option) *realmValidatorSet {
 		return buildRealmValidator(dir, strict, recursive, true, nil, fetchRealmDependency)
 	}
 

@@ -159,7 +159,7 @@ func diffFile(headPath, baseRef, repoDir string, strict bool) (*result.Result, e
 	if err != nil {
 		return nil, fmt.Errorf("diff %s: %w", headPath, err)
 	}
-	opts := append(diffOpts(strict, contributors), rulediff.WithStandardRealm(tree.standardFile(rel, headPath, inBase)))
+	opts := append(diffOpts(strict, contributors), rulediff.WithStandardRealm(tree.standardFile(rel, headPath, inBase, baseData)))
 
 	var res *result.Result
 	if inBase {
@@ -303,7 +303,7 @@ func diffDir(headDir, baseRef, repoDir string, strict bool) (*result.Result, err
 		if listErr != nil {
 			return listErr
 		}
-		opts := append(diffOpts(strict, list), rulediff.WithStandardRealm(tree.standardFile(full, p, inBase)))
+		opts := append(diffOpts(strict, list), rulediff.WithStandardRealm(tree.standardFile(full, p, inBase, baseData)))
 		var diags []result.Diagnostic
 		if inBase {
 			diags = rulediff.Compare(baseData, headData, opts...).Diagnostics

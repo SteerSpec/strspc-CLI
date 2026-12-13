@@ -29,10 +29,11 @@ type realmValidatorSet struct {
 	ruleLinter  *rulelint.Linter
 }
 
-// newRealmValidator creates linters for the realm in dir. Package-level so tests
-// can override it.
-var newRealmValidator = func(dir string, strict, recursive, core bool) *realmValidatorSet {
-	return buildRealmValidator(dir, strict, recursive, core, nil, fetchRealmDependency)
+// newRealmValidator creates linters for the realm in dir; every schema fetcher
+// also gets schemaOpts (--core-version's release). Package-level so tests can
+// override it.
+var newRealmValidator = func(dir string, strict, recursive, core bool, schemaOpts []schema.Option) *realmValidatorSet {
+	return buildRealmValidator(dir, strict, recursive, core, schemaOpts, fetchRealmDependency)
 }
 
 // buildRealmValidator creates the linters of newRealmValidator. Every schema
@@ -138,6 +139,7 @@ func newRealmValidateCmd() *cobra.Command {
 		core       bool
 		explain    bool
 		dirFlag    string
+		coreVer    string
 	)
 
 	cmd := &cobra.Command{
@@ -149,7 +151,12 @@ func newRealmValidateCmd() *cobra.Command {
 			"With --recursive, also validates sub-realm directories declared in realm.json and checks " +
 			"cross-entity references (e.g. supersedes) globally across the realm tree.\n\n" +
 			"The Realm directory is the path argument or --dir, as on realm init and realm add, and " +
-			"defaults to ./rules. Giving both with different directories is an error.",
+			"defaults to ./rules. Giving both with different directories is an error.\n\n" +
+			"--core-version X.Y.Z (or latest) validates against that dev.steerspec.core release for this " +
+			"run: its schemas, for the realm and its sub-realms, and the realm's github:// core dependency " +
+			"moved to it when the realm is resolved. realm.json is not written, and its own dependency " +
+			"checks still judge it as written. A branch, a commit, a prerelease, or a realm without a " +
+			"github:// core dependency is refused with exit 2.",
 		Args:          cobra.MaximumNArgs(1),
 		SilenceUsage:  true,
 		SilenceErrors: true,
@@ -164,7 +171,12 @@ func newRealmValidateCmd() *cobra.Command {
 				return fmt.Errorf("realm validate: %w", err)
 			}
 
-			vs := newRealmValidator(dir, strict, recursive, core)
+			ov, err := realmCoreOverride(cmd.Context(), rf, coreVer)
+			if err != nil {
+				return withExitCode(exitConfig, err)
+			}
+
+			vs := newRealmValidator(dir, strict, recursive, core, ov.schemaOpts())
 			res := vs.realmLinter.Lint(cmd.Context(), dir)
 
 			if recursive {
@@ -172,10 +184,17 @@ func newRealmValidateCmd() *cobra.Command {
 				mergeDiagnostics(res, realmRes)
 			}
 			if rf != nil {
-				mergeDiagnostics(res, resolveValidatedRealm(cmd.Context(), dir, rf, strict))
+				mergeDiagnostics(res, resolveValidatedRealm(cmd.Context(), dir, withCoreDependency(rf, ov.tag), strict))
 			}
 
 			w := cmd.OutOrStdout()
+			if ov.tag != "" {
+				lw := w
+				if jsonOutput {
+					lw = cmd.ErrOrStderr() // the JSON stays one document
+				}
+				writeln(lw, coreVersionLine(ov.tag, "realm.json pins core", ov.pinned))
+			}
 
 			if jsonOutput {
 				if err := writeJSON(w, res, explain); err != nil {
@@ -206,6 +225,8 @@ func newRealmValidateCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&core, "core", false, "path is the core realm: validate it against its own _schema/")
 	cmd.Flags().BoolVar(&explain, "explain", false, "explain what each diagnostic code means and how to fix it")
 	cmd.Flags().StringVar(&dirFlag, "dir", defaultRealmDir, "realm directory (same as the path argument)")
+	cmd.Flags().StringVar(&coreVer, "core-version", "", "core release to validate against for this run, X.Y.Z or latest, instead of the realm.json pin; nothing is written")
+	cmd.MarkFlagsMutuallyExclusive("core", "core-version")
 
 	return cmd
 }

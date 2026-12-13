@@ -224,7 +224,7 @@ func TestCIInitKeepsTriage(t *testing.T) {
 			testutil.AssertNotContains(t, wf, jev.EnvAPIKey)
 		} else {
 			testutil.AssertContains(t, wf, "JEV_API_KEY: ${{ secrets.JEV_API_KEY }}")
-			testutil.AssertContains(t, wf, ciKeySecret())
+			testutil.AssertContains(t, wf, ciKeySecret(defaultEvalProvider))
 		}
 		if out, err := testutil.ExecuteCommand(NewRootCmd(), "ci", "update", dir, "--check"); err != nil {
 			t.Errorf("gated=%v: ci update --check on a fresh workflow: %v\n%s", gated, err, out)

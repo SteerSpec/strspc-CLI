@@ -34,6 +34,14 @@ only, and leaves `realm.json` alone; it can't be combined with `--core`. It prin
 (--core-version; realm.json pins core @<ref>)`, naming the ref of the realm's core source as written
 (`@latest` included), or `version <X.Y.Z>` for a local one; to stderr with `--json`.
 
+`realm validate --core-version <X.Y.Z|latest>` validates against that core release for the run, and
+prints the same line. It uses the release's schemas for the realm and its sub-realms, and moves the realm's
+`github://` core dependency to the release when it resolves the realm (Inheritance below), so an
+`inherits` or `overrides` naming a rule of that release resolves. The Dependencies checks still judge
+`realm.json` as written, and nothing is written. The realm must depend on core from GitHub. That
+requirement, a branch, a commit, a prerelease and a failed `latest` lookup all exit 2. It can't be
+combined with `--core`.
+
 **Realm-level checks.** When the directory, or the file's directory, holds a `realm.json`, `lint` also runs
 the checks that need the Realm, as `realm validate` does: a `standard` note resolves against the
 standards declared around it (RL031), and the rules of a Standard Realm, or of a code Realm, meet the

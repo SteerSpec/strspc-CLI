@@ -173,7 +173,7 @@ func planCIUpdate(dir string, f workflowFile, o ciUpdateOptions) ciUpdateResult 
 	wf, err := parseCIWorkflow(f.path, f.data)
 	if err != nil || wf == nil {
 		res.want = renderCIWorkflow(reusable, &ciInputs{
-			Ref: ciWorkflowRef, RealmPath: ciDefaultRulesDir, Branch: detectDefaultBranch(dir), KeyEnv: ciKeySecret(),
+			Ref: ciWorkflowRef, RealmPath: ciDefaultRulesDir, Branch: detectDefaultBranch(dir), KeyEnv: ciKeySecret(defaultEvalProvider),
 		})
 		res.refused = "it isn't a workflow ci init wrote"
 		if err != nil {

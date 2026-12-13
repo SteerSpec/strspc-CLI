@@ -35,8 +35,14 @@ func coreSourceFor(tag string) string {
 // writeCachedCore fills the cache with core at tag, as a sync would.
 func writeCachedCore(t *testing.T, project, tag string, rules ...inheritRule) {
 	t.Helper()
+	writeCoreInCache(t, filepath.Join(project, ".strspc", "cache"), tag, rules...)
+}
+
+// writeCoreInCache writes core at tag in the fetcher cache cacheDir.
+func writeCoreInCache(t *testing.T, cacheDir, tag string, rules ...inheritRule) {
+	t.Helper()
 	sum := sha256.Sum256([]byte("rules/core"))
-	dir := filepath.Join(project, ".strspc", "cache", "github", "SteerSpec", "strspc-rules", tag, hex.EncodeToString(sum[:])[:12])
+	dir := filepath.Join(cacheDir, "github", "SteerSpec", "strspc-rules", tag, hex.EncodeToString(sum[:])[:12])
 	writeRealmManifest(t, dir, coreRealmID)
 	// The release's own version, which a dependency on it must declare (RR004).
 	writeRefsFile(t, dir, "realm.json", strings.Replace(readBytes(t, filepath.Join(dir, "realm.json")),

@@ -1,0 +1,26 @@
+name: Links
+
+# Fetches every URL strspc prints (make test-online): the website, README
+# and org README anchors, and the docs page of every diagnostic code. Not a
+# required check: a site outage must not block a merge.
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+  pull_request:
+    branches: [main, develop]
+    paths:
+      - "src/cmd/**"
+
+permissions:
+  contents: read
+
+jobs:
+  links:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: make test-online

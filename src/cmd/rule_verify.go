@@ -89,7 +89,7 @@ func addVerifyFlags(f *pflag.FlagSet, o *verifyOptions) {
 	f.StringVar(&o.project, "project", ".", "project directory holding .strspc/config.yaml")
 	f.StringArrayVar(&o.paths, "path", nil, "only read tracked files matching this glob, relative to the project (repeatable)")
 	f.StringArrayVar(&o.excludes, "exclude", nil, "skip tracked files matching this glob, relative to the project (repeatable), e.g. '**/*_test.go'")
-	f.StringVar(&o.check.provider, "provider", "", "AI provider (overrides evaluator.provider): "+strings.Join(aiProviderNames(), "|"))
+	f.StringVar(&o.check.provider, "provider", "", "AI provider (overrides evaluator.provider): "+strings.Join(aiProviderNames(), "|")+experimentalNote())
 	f.StringVar(&o.check.model, "model", "", "model identifier (overrides evaluator.model)")
 	f.StringVar(&o.check.effort, "effort", "", effortChoices)
 	f.StringVar(&o.check.endpoint, "endpoint", "", endpointFlagHelp)
@@ -141,6 +141,17 @@ type verifyEstimate struct {
 	Triage               string  `json:"triage,omitempty"`
 	EstTriageInputTokens int     `json:"est_triage_input_tokens,omitempty"`
 	EstTriageCostUSD     float64 `json:"est_triage_cost_usd,omitempty"`
+	// NoEstimate says why the requests aren't estimated: the planning above
+	// is the Claude provider's, so another provider gets the sizes only.
+	// Parts, groups, requests and the per-request limit are then 0.
+	NoEstimate string `json:"no_estimate,omitempty"`
+}
+
+// dropRequestEstimate leaves only the sizes of e for provider, which strspc
+// can't plan requests for: the plan is the Claude provider's.
+func (e *verifyEstimate) dropRequestEstimate(provider string) {
+	e.EstParts, e.RuleGroups, e.EstRequests, e.PerRequestLimit = 0, 0, 0, 0
+	e.NoEstimate = fmt.Sprintf("no request or cost estimate for %s: strspc plans requests as the Claude provider does", provider)
 }
 
 // addTriage adds to e the triage evaluator's input: the file set, read at
@@ -231,6 +242,7 @@ func (r *verifyRun) run(ids []string, o *verifyOptions) error {
 			if err := checkProviderName(name); err != nil {
 				return r.verifyFail(exitConfig, err)
 			}
+			r.providerName = strings.TrimSpace(name) // for the estimate
 		}
 	} else {
 		code, err := r.buildProvider()
@@ -267,6 +279,9 @@ func (r *verifyRun) run(ids []string, o *verifyOptions) error {
 	est := estimateVerify(r.files, evaluableInputs(r.inputs), maxRulesPerRequest(r.provider))
 	if !r.static {
 		est.addTriage(r.cfg.Evaluator.Triage)
+		if p := lookupEvalProvider(r.providerName); p != nil && p.name != "claude" {
+			est.dropRequestEstimate(p.name)
+		}
 	}
 
 	if o.dryRun {
@@ -696,8 +711,12 @@ func (r *checkRun) printVerify(vo *verifyOutput) {
 		if len(vo.Skipped) > 0 {
 			writeln(w, fmt.Sprintf("Skipped: %d tracked file(s) not read (%s; see --verbose or the JSON report)", len(vo.Skipped), skipReasons))
 		}
-		writeln(w, fmt.Sprintf("Estimate: ~%d part(s) of ≤%d input tokens, %d rule group(s): at most ~%d request(s) on a cold cache",
-			est.EstParts, est.PerRequestLimit, est.RuleGroups, est.EstRequests))
+		if est.NoEstimate != "" {
+			writeln(w, sanitizeLine("Estimate: none, "+est.NoEstimate))
+		} else {
+			writeln(w, fmt.Sprintf("Estimate: ~%d part(s) of ≤%d input tokens, %d rule group(s): at most ~%d request(s) on a cold cache",
+				est.EstParts, est.PerRequestLimit, est.RuleGroups, est.EstRequests))
+		}
 		if est.Triage != "" {
 			writeln(w, sanitizeLine(fmt.Sprintf("Triage: %s: ~%d input tokens, ~$%.4f at $%.3f per million input tokens, apart from the provider's",
 				est.Triage, est.EstTriageInputTokens, est.EstTriageCostUSD, jevInputUSDPerMTok)))

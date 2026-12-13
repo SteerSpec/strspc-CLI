@@ -195,7 +195,7 @@ func TestRealmDepUpgradeValidatesAgainstTheNewPin(t *testing.T) {
 			// only what matters here: reading the pin when it's built.
 			original := newRealmValidator
 			t.Cleanup(func() { newRealmValidator = original })
-			newRealmValidator = func(dir string, strict, _, core bool) *realmValidatorSet {
+			newRealmValidator = func(dir string, strict, _, core bool, _ []schema.Option) *realmValidatorSet {
 				fetcher := newSchemaFetcher(realmSchemaOptions(dir, core)...)
 				return &realmValidatorSet{
 					realmLinter: realmlint.New(realmlint.WithSchemaFetcher(fetcher), realmlint.WithStrict(strict)),

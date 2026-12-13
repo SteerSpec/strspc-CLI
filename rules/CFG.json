@@ -6,9 +6,9 @@
     "description": "Behaviour of strspc init and the .strspc/config.yaml it writes."
   },
   "rule_set": {
-    "version": "0.4.1",
-    "timestamp": "2026-11-05T07:49:22Z",
-    "hash": "blake3:210a31a48128bd871c4043708b5fa8d5e1dcdbee3d562f8784566f6bec6cfe83"
+    "version": "0.6.0",
+    "timestamp": "2026-12-13T11:30:27Z",
+    "hash": "blake3:c16caba1a4bbd796b3a59f7d0fa58f6cfd158e5028e65b640683fae7ee362c1b"
   },
   "rules": [
     {
@@ -23,11 +23,20 @@
     {
       "id": "CFG-002",
       "revision": 0,
-      "state": "P",
+      "state": "T",
       "body": "MUST NOT print URLs that do not resolve.",
       "added_by": "github:pleberre",
       "added_at": "2026-10-18",
       "supersedes": null
+    },
+    {
+      "id": "CFG-003",
+      "revision": 0,
+      "state": "P",
+      "body": "strspc MUST NOT print a URL that an automated test of this repository does not check.",
+      "added_by": "github:pleberre",
+      "added_at": "2026-12-13",
+      "supersedes": "CFG-002"
     }
   ],
   "notes": [
@@ -47,6 +56,15 @@
       "content": "Help text, next-step hints and generated config comments in src/cmd/*.go.",
       "added_by": "github:pleberre",
       "added_at": "2026-10-18",
+      "revision": 0
+    },
+    {
+      "id": "CFG-003/01",
+      "rule_ref": "CFG-003",
+      "type": "applies_to",
+      "content": "Help text, next-step hints and generated config comments in src/cmd/*.go, and the docs URL that strspc explain and --explain JSON print for each diagnostic code.",
+      "added_by": "github:pleberre",
+      "added_at": "2026-12-13",
       "revision": 0
     }
   ]

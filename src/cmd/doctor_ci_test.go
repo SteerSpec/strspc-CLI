@@ -134,7 +134,7 @@ func TestDoctorCIStaleWorkflow(t *testing.T) {
 		{"ci.notice", lintWF, prHeadNotice, "", "has no notice", ciUpdateRemedy, true},
 		{"ci.notice", checkWF, prHeadNotice, "", "has no notice", ciUpdateRemedy, false},
 		{"ci.path", lintWF, "path: rules/", "path: other/", "passes path other/, which holds no realm.json", ciUpdateRemedy + " --rules-path rules/", true},
-		{"ci.secret", checkWF, ciKeySecret() + ": ${{ secrets." + ciKeySecret() + " }}", "OTHER_KEY: ${{ secrets.OTHER_KEY }}", "passes OTHER_KEY, STRSPC_GITHUB_TOKEN, not " + ciKeySecret(), "strspc ci init --force (ci update keeps the secrets a workflow passes)", false},
+		{"ci.secret", checkWF, ciKeySecret(defaultEvalProvider) + ": ${{ secrets." + ciKeySecret(defaultEvalProvider) + " }}", "OTHER_KEY: ${{ secrets.OTHER_KEY }}", "passes OTHER_KEY, STRSPC_GITHUB_TOKEN, not " + ciKeySecret(defaultEvalProvider), "strspc ci init --force (ci update keeps the secrets a workflow passes)", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.id+" "+tc.file, func(t *testing.T) {
@@ -193,13 +193,13 @@ func TestParseCIWorkflow(t *testing.T) {
 		files []ciFile
 		want  ciWorkflow
 	}{
-		{"realm", ciFiles(ciKindRealm, "rules/", defaultCoreSource, "v1", "develop", "1.40.0", true, false, nil), ciWorkflow{
+		{"realm", ciFiles(ciKindRealm, defaultEvalProvider, "rules/", defaultCoreSource, "v1", "develop", "1.40.0", true, false, nil), ciWorkflow{
 			Path: lintWF, Reusable: reusableLint, Kind: ciKindRealm, Ref: "v1", CLIVersion: "1.40.0",
 			RealmPath: "rules/", Branch: "develop", Notice: true,
 		}},
-		{"consumer", ciFiles(ciKindConsumer, "rules/", defaultCoreSource, "v2", "main", "", false, false, nil), ciWorkflow{
+		{"consumer", ciFiles(ciKindConsumer, defaultEvalProvider, "rules/", defaultCoreSource, "v2", "main", "", false, false, nil), ciWorkflow{
 			Path: checkWF, Reusable: reusableCheck, Kind: ciKindConsumer, Ref: "v2", Branch: "main",
-			Secrets: []string{ciKeySecret(), "STRSPC_GITHUB_TOKEN"}, Notice: true,
+			Secrets: []string{ciKeySecret(defaultEvalProvider), "STRSPC_GITHUB_TOKEN"}, Notice: true,
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -225,7 +225,7 @@ func TestParseCIWorkflow(t *testing.T) {
 	}
 
 	// The deps bump workflow is a realm's too, and gates no pull request.
-	files := ciFiles(ciKindRealm, "rules/", defaultCoreSource, "v1", "main", "", true, false, nil)
+	files := ciFiles(ciKindRealm, defaultEvalProvider, "rules/", defaultCoreSource, "v1", "main", "", true, false, nil)
 	wf, err := parseCIWorkflow(".github/workflows/strspc-deps-bump.yml", []byte(files[1].content))
 	if err != nil || wf == nil || wf.Reusable != reusableDepsBump || wf.Kind != ciKindRealm || wf.Notice {
 		t.Errorf("deps bump: %+v, %v", wf, err)

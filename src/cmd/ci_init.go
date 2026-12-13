@@ -187,6 +187,7 @@ func newCIInitCmd() *cobra.Command {
 		rulesSource string
 		workflowRef string
 		cliVersion  string
+		provider    string
 		noDepsBump  bool
 		gated       bool
 		branch      string
@@ -202,8 +203,8 @@ func newCIInitCmd() *cobra.Command {
 A realm repository (one with rules/realm.json) gets a workflow that validates
 the realm, lints its entities and checks lifecycle transitions on pull requests.
 Any other repository gets a .strspc/config.yaml and a workflow that checks
-changes against the rules it consumes; without an ` + ciKeySecret() + ` secret the
-check runs structural checks only. In a repository the organization's trusted
+changes against the rules it consumes; without the API key secret of its
+--provider (` + ciKeySecret(defaultEvalProvider) + ` for ` + defaultEvalProvider + `) the check runs structural checks only. In a repository the organization's trusted
 strspc gate (strspc-required.yml) covers, --gated leaves the key out: the gate
 evaluates each pull request, so the repository's own check stays structural
 and a change is evaluated, and billed, once.
@@ -241,6 +242,10 @@ Examples:
 					return fmt.Errorf("invalid %s %q: allowed characters are letters, digits and ._/@:~+-; it must start with a letter, digit, . or / and must not end with a colon", name, v)
 				}
 			}
+			provider = strings.ToLower(strings.TrimSpace(provider))
+			if !slices.Contains(aiProviderNames(), provider) {
+				return fmt.Errorf("unknown --provider %q: must be one of %s", provider, strings.Join(aiProviderNames(), ", "))
+			}
 			if cliVersion != "" && !ciCLIVersion.MatchString(cliVersion) {
 				return fmt.Errorf("invalid --cli-version %q: must be X.Y.Z without a leading v, or latest", cliVersion)
 			}
@@ -268,7 +273,7 @@ Examples:
 					return err
 				}
 			}
-			files := ciFiles(kind, rulesPath, rulesSource, workflowRef, branch, cliVersion, depsBump, gated, triage)
+			files := ciFiles(kind, provider, rulesPath, rulesSource, workflowRef, branch, cliVersion, depsBump, gated, triage)
 
 			for _, f := range files {
 				if err := checkCIDest(targetDir, f.path, force); err != nil {
@@ -323,7 +328,10 @@ Examples:
 				if gated {
 					writeln(w, descStyle.Render("The check passes no API key: the organization's strspc-required gate evaluates each pull request. Set the gate's variables with strspc ci gate."))
 				} else {
-					writeln(w, descStyle.Render("Add an "+ciKeySecret()+" repository secret to enable AI evaluation."))
+					writeln(w, descStyle.Render("Add an "+ciKeySecret(provider)+" repository secret to enable AI evaluation."))
+					if p := lookupEvalProvider(provider); p.experimental {
+						writeln(w, descStyle.Render(fmt.Sprintf("The %s provider is experimental: SteerSpec/.github's strspc-check.yml must accept the %s secret at the --workflow-ref you use.", p.name, p.keyEnv)))
+					}
 				}
 			}
 			if !dryRun {
@@ -341,6 +349,7 @@ Examples:
 	cmd.Flags().StringVar(&cliVersion, "cli-version", "", "strspc release the workflow installs: X.Y.Z or latest (default: latest)")
 	cmd.Flags().StringVar(&branch, "branch", "", "branch the workflow runs for (default: the repository's default branch, else main)")
 	cmd.Flags().BoolVar(&noDepsBump, "no-deps-bump", false, "do not write the dependency bump workflow (realm kind; written only when the realm declares dependencies)")
+	cmd.Flags().StringVar(&provider, "provider", defaultEvalProvider, "evaluator provider the config names and whose API key secret the check workflow passes (consumer kind): "+strings.Join(aiProviderNames(), "|")+experimentalNote())
 	cmd.Flags().BoolVar(&gated, "gated", false, "pass no API key: the organization's strspc-required gate evaluates each pull request (consumer kind)")
 	cmd.Flags().BoolVar(&force, "force", false, "overwrite existing files")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "print the files instead of writing them")
@@ -452,8 +461,8 @@ func isGatedCheckWorkflow(dir string) (bool, error) {
 // gated leaves the API key out of the check workflow.
 // triage, the evaluator.triage of the config ci init replaces, is kept in the
 // new one, and the check workflow then passes the Jev key too.
-func ciFiles(kind, rulesPath, rulesSource, workflowRef, branch, cliVersion string, depsBump, gated bool, triage *triageConfig) []ciFile {
-	in := ciInputs{Ref: workflowRef, RealmPath: rulesPath, Branch: branch, CLIVersion: cliVersion, KeyEnv: ciKeySecret(), TriageKey: triage != nil}
+func ciFiles(kind, provider, rulesPath, rulesSource, workflowRef, branch, cliVersion string, depsBump, gated bool, triage *triageConfig) []ciFile {
+	in := ciInputs{Ref: workflowRef, RealmPath: rulesPath, Branch: branch, CLIVersion: cliVersion, KeyEnv: ciKeySecret(provider), TriageKey: triage != nil}
 	if gated {
 		in.KeyEnv = ""
 	}
@@ -473,7 +482,7 @@ func ciFiles(kind, rulesPath, rulesSource, workflowRef, branch, cliVersion strin
 	return []ciFile{
 		{
 			path:    filepath.Join(".strspc", "config.yaml"),
-			content: withTriageBlock(renderConfig(rulesSource, defaultEvalProvider), triage),
+			content: withTriageBlock(renderConfig(rulesSource, provider), triage),
 		},
 		{
 			path:    filepath.Join(".strspc", ".gitignore"),
@@ -562,6 +571,10 @@ func writeCIFile(root *os.Root, path, content string, force bool) error {
 		if err != nil {
 			return fmt.Errorf("creating %s: %w", path, err)
 		}
+		if err := openedIsPath(root, path, f); err != nil {
+			_ = f.Close()
+			return err
+		}
 		return writeAndClose(f, content)
 	}
 	f, err := root.OpenFile(path, os.O_WRONLY|os.O_CREATE|openNoBlock, 0o644)
@@ -571,14 +584,9 @@ func writeCIFile(root *os.Root, path, content string, force bool) error {
 		}
 		return fmt.Errorf("opening %s: %w", path, err)
 	}
-	fi, err := f.Stat()
-	if err != nil {
+	if err := openedIsPath(root, path, f); err != nil {
 		_ = f.Close()
-		return fmt.Errorf("looking at %s: %w", path, err)
-	}
-	if !fi.Mode().IsRegular() {
-		_ = f.Close()
-		return fmt.Errorf("%s %w", path, errNotRegularWorkflow)
+		return err
 	}
 	if err := f.Truncate(0); err != nil {
 		_ = f.Close()
@@ -586,6 +594,42 @@ func writeCIFile(root *os.Root, path, content string, force bool) error {
 	}
 	return writeAndClose(f, content)
 }
+
+// afterOpen runs between opening a file and checking it (openedIsPath).
+// Tests set it to change the path in that window; it does nothing otherwise.
+var afterOpen = func(string) {}
+
+// openedIsPath checks f, just opened as path inside root, before anything is
+// written to it: it must be a regular file, and path must name that same
+// file itself, not through a link. os.Root follows a link that stays inside
+// the root, and the destination may have been checked earlier
+// (checkCIDest) and changed since, so the check is made on the opened
+// handle: its file is compared (os.SameFile) with what Lstat finds at path
+// now. A link at path, or a file put there in place of the one opened, is
+// refused. This holds on every platform, Windows included, where
+// os.SameFile compares the volume and file index.
+func openedIsPath(root *os.Root, path string, f *os.File) error {
+	afterOpen(path)
+	opened, err := f.Stat()
+	if err != nil {
+		return fmt.Errorf("looking at %s: %w", path, err)
+	}
+	if !opened.Mode().IsRegular() {
+		return fmt.Errorf("%s %w", path, errNotRegularWorkflow)
+	}
+	at, err := root.Lstat(path)
+	if err != nil {
+		return fmt.Errorf("looking at %s: %w", path, err)
+	}
+	if at.Mode()&os.ModeSymlink != 0 || !os.SameFile(opened, at) {
+		return fmt.Errorf("%s %w", path, errNotOpenedPath)
+	}
+	return nil
+}
+
+// errNotOpenedPath marks a destination that is a link, or was replaced
+// while it was being opened.
+var errNotOpenedPath = errors.New("is a link or changed while it was opened — refusing to write through it")
 
 // writeAndClose writes content to f, at its start, and closes it.
 func writeAndClose(f *os.File, content string) error {

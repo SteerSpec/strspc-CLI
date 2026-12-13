@@ -13,6 +13,7 @@ import (
 	"github.com/SteerSpec/strspc-manager/src/realmlint"
 	"github.com/SteerSpec/strspc-manager/src/result"
 	"github.com/SteerSpec/strspc-manager/src/rulelint"
+	"github.com/SteerSpec/strspc-manager/src/schema"
 )
 
 // setupRealmValidateTest overrides newRealmValidator to skip schema validation
@@ -21,7 +22,7 @@ import (
 func setupRealmValidateTest(t *testing.T) {
 	t.Helper()
 	original := newRealmValidator
-	newRealmValidator = func(_ string, strict, recursive, _ bool) *realmValidatorSet {
+	newRealmValidator = func(_ string, strict, recursive, _ bool, _ []schema.Option) *realmValidatorSet {
 		rl := rulelint.New(rulelint.WithStrict(strict))
 		return &realmValidatorSet{
 			realmLinter: realmlint.New(realmlint.WithStrict(strict), entityLinting(recursive, rl)),

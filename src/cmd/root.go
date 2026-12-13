@@ -21,7 +21,7 @@ type VersionInfo struct {
 }
 
 // Licence and project pointers shown by --version, `version` and the root
-// help. Every URL printed here must resolve (rule CFG-002).
+// help. Every URL printed here is one the link check fetches (rule CFG-003).
 const (
 	licenseName = "Apache 2.0"
 	licenseLine = "Apache License 2.0 · Copyright 2026 Consulare and contributors"
@@ -62,8 +62,11 @@ func NewRootCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:           "strspc",
 		SilenceErrors: true, // Execute prints the error, sanitized
-		Short:         "SteerSpec CLI",
-		Long:          "SteerSpec CLI — manage steering specifications from the command line.",
+		// A bad flag or argument prints the error alone, not cobra's usage
+		// block, on every subcommand (CMD-002).
+		SilenceUsage: true,
+		Short:        "SteerSpec CLI",
+		Long:         "SteerSpec CLI — manage steering specifications from the command line.",
 		// Enables the --version flag; `strspc version` prints the full details.
 		Version: versionInfo.Version,
 	}

@@ -76,6 +76,7 @@ then the empty folders there. Other files and symbolic links are kept.
 | Variable | Used for |
 | -------- | -------- |
 | `ANTHROPIC_API_KEY` | The Claude evaluator |
+| `OPENAI_API_KEY` | The OpenAI evaluator (experimental) |
 | `STRSPC_EVALUATOR_ENDPOINT` | Opt in to an endpoint the config may not set ([endpoint safety](check.md#safety-and-configuration-checks)): `https://`, or `http://` to a loopback host |
 | `STRSPC_SCHEMA_CACHE` | Directory of the [schema cache](#schema-cache) |
 | `STRSPC_ADDED_BY` | Default for `--added-by` in `rule add`, `note add` and `rule supersede` |
@@ -136,6 +137,7 @@ The specification already covers these, but this CLI doesn't do them yet:
 
 | Item | Status |
 | ---- | ------ |
-| **OpenAI and Ollama providers** | Reserved names that fail with a not-implemented error |
+| **OpenAI provider** | Experimental: `evaluator.provider: openai` with `OPENAI_API_KEY`. `rule verify --dry-run` gives no request or cost estimate for it, and `provider: auto` and several providers in `ci init` ([#290](https://github.com/SteerSpec/strspc-CLI/issues/290)) are not done |
+| **OpenRouter and Ollama providers** | Reserved names that fail with a not-implemented error |
 | **Fallback without an LLM** | SPEC §8.4 falls back to structural checks; today `strspc check` exits 3 with provider `claude` and no key, so pass `--static-only` |
 | **Cloud mode** | SPEC §8.5 plans a CI action that calls a hosted SteerSpec evaluator, with shared caching and a compliance dashboard. The hosted service is planned, and the CLI has no cloud commands |

@@ -13,8 +13,9 @@ import (
 	"github.com/SteerSpec/strspc-manager/src/result"
 )
 
-// diagnosticsDocsURL is the base of the published per-code pages. CFG-002
-// applies: a code printed here needs a live page on steerspec.dev.
+// diagnosticsDocsURL is the base of the published per-code pages. CFG-003
+// applies: the link check (printed_urls_test.go) fetches the page of every
+// code printed here.
 const diagnosticsDocsURL = "https://steerspec.dev/docs/diagnostics/"
 
 // cliCodes describes the codes the CLI emits itself. Every other code belongs
