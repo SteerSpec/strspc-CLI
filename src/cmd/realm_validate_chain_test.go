@@ -13,6 +13,7 @@ import (
 	"github.com/SteerSpec/strspc-manager/src/entity"
 	"github.com/SteerSpec/strspc-manager/src/realmlint"
 	"github.com/SteerSpec/strspc-manager/src/result"
+	"github.com/SteerSpec/strspc-manager/src/schema"
 )
 
 // setupValidateInherit is setupInheritProject as realm validate reads it: the
@@ -176,7 +177,7 @@ func TestRealmValidateBrokenDependencyFileFails(t *testing.T) {
 // projectPath accepts it, as in check.
 func TestRealmValidateRefusesLinkedDependency(t *testing.T) {
 	rules, _ := setupValidateInherit(t)
-	newRealmValidator = func(string, bool, bool, bool) *realmValidatorSet {
+	newRealmValidator = func(string, bool, bool, bool, []schema.Option) *realmValidatorSet {
 		return &realmValidatorSet{realmLinter: realmlint.New(realmlint.WithDependencyFetcher(
 			func(context.Context, string, entity.RealmDep) (string, error) {
 				t.Error("realm-lint fetched a dependency before the path check")
