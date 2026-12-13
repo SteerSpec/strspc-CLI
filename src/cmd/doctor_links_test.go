@@ -39,7 +39,7 @@ func readmeAnchors(text string) map[string]bool {
 	return anchors
 }
 
-// The README anchors the CLI prints resolve (CFG-002): each names a heading
+// The README anchors the CLI prints resolve (CFG-003): each names a heading
 // of README.md.
 func TestPrintedREADMEAnchorsResolve(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("..", "..", "README.md"))

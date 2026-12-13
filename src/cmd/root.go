@@ -21,7 +21,7 @@ type VersionInfo struct {
 }
 
 // Licence and project pointers shown by --version, `version` and the root
-// help. Every URL printed here must resolve (rule CFG-002).
+// help. Every URL printed here is one the link check fetches (rule CFG-003).
 const (
 	licenseName = "Apache 2.0"
 	licenseLine = "Apache License 2.0 · Copyright 2026 Consulare and contributors"
