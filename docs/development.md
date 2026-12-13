@@ -8,6 +8,7 @@ Requires Go 1.26+ and [golangci-lint](https://golangci-lint.run/) v2.
 make build          # build binary → ./strspc
 make test           # run tests with -race
 make cover          # run tests with coverage; fails below 95% (CONV-005)
+make test-online    # fetch every URL strspc prints (needs the network)
 make lint           # golangci-lint
 make fmt            # formatting via golangci-lint fmt
 make strspc-lint    # lint this repository's rules/

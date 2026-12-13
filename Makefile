@@ -1,4 +1,4 @@
-.PHONY: build test cover lint fmt install-hooks clean strspc-lint vulncheck depcheck
+.PHONY: build test test-online cover lint fmt install-hooks clean strspc-lint vulncheck depcheck
 
 VERSION ?= dev
 COMMIT  := $(shell git rev-parse --short HEAD 2>/dev/null || echo "unknown")
@@ -15,6 +15,11 @@ build:
 
 test:
 	go test -race ./...
+
+# test-online fetches every URL strspc prints (src/cmd/links_online_test.go);
+# the Links workflow runs it. make test stays offline.
+test-online:
+	go test -tags online -count=1 -run '^TestOnline' ./src/cmd/
 
 # cover runs the tests the way CI does and fails below the coverage CONV-005 requires.
 COVER_MIN ?= 95
