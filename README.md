@@ -23,8 +23,8 @@ AI evaluator whether a code change complies; authoring and validation run locall
 service of ours (remote rule sources, dependencies and schemas are fetched over the network).
 
 **Status.** The [latest release](https://github.com/SteerSpec/strspc-CLI/releases/latest) is under the
-[Apache 2.0 licence](LICENSE). `strspc check` sends the diff to an AI provider: only Claude
-is implemented, and it needs an `ANTHROPIC_API_KEY` (see [Work in progress](docs/reference.md#work-in-progress)). The
+[Apache 2.0 licence](LICENSE). `strspc check` sends the diff to an AI provider: Claude, with an
+`ANTHROPIC_API_KEY`, or OpenAI, experimental, with an `OPENAI_API_KEY` (see [Work in progress](docs/reference.md#work-in-progress)). The
 hosted service is planned and not available.
 
 ## Installation

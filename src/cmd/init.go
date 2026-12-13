@@ -170,7 +170,7 @@ Examples:
 	}
 
 	cmd.Flags().BoolVar(&force, "force", false, "overwrite existing configuration")
-	cmd.Flags().StringVar(&provider, "provider", defaultEvalProvider, "evaluator provider to write: "+providerChoices()+" (null = static checks only)")
+	cmd.Flags().StringVar(&provider, "provider", defaultEvalProvider, "evaluator provider to write: "+providerChoices()+" (null = static checks only)"+experimentalNote())
 
 	return cmd
 }

@@ -128,7 +128,7 @@ func newCheckCmd() *cobra.Command {
 	f.IntVar(&o.diff.PR, "pr", 0, "GitHub PR number: diff against its base (requires gh CLI)")
 	f.StringVar(&o.diff.DiffFile, "diff-file", "", "read a unified diff from this file instead of git")
 	f.StringVar(&o.format, "format", formatHuman, "output format: human|json|github")
-	f.StringVar(&o.provider, "provider", "", "AI provider (overrides evaluator.provider): "+providerChoices())
+	f.StringVar(&o.provider, "provider", "", "AI provider (overrides evaluator.provider): "+providerChoices()+experimentalNote())
 	f.StringVar(&o.model, "model", "", "model identifier (overrides evaluator.model)")
 	f.StringVar(&o.effort, "effort", "", effortChoices)
 	f.StringVar(&o.endpoint, "endpoint", "", endpointFlagHelp)

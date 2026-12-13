@@ -23,7 +23,7 @@ func writeWorkflowFile(t *testing.T, dir, rel, content string) {
 // oldLint is the strspc-lint.yml an older ci init wrote, before the pull
 // request notice (#418), with a pin, a custom path and branch.
 func oldLint() string {
-	in := ciInputs{Ref: "v1", RealmPath: "specs/", Branch: "develop", CLIVersion: "1.40.0", KeyEnv: ciKeySecret()}
+	in := ciInputs{Ref: "v1", RealmPath: "specs/", Branch: "develop", CLIVersion: "1.40.0", KeyEnv: ciKeySecret(defaultEvalProvider)}
 	return strings.Replace(renderCIWorkflow(reusableLint, &in), prHeadNotice+"\n", "", 1)
 }
 
@@ -48,7 +48,7 @@ jobs:
       pull-requests: read
     secrets:
       # Optional: without it the job runs structural checks only.
-      ` + ciKeySecret() + `: ${{ secrets.` + ciKeySecret() + ` }}
+      ` + ciKeySecret(defaultEvalProvider) + `: ${{ secrets.` + ciKeySecret(defaultEvalProvider) + ` }}
 `
 
 // A workflow from an older ci init gets only what the template changed: the

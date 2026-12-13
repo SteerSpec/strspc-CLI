@@ -8,6 +8,7 @@ import (
 
 	"github.com/SteerSpec/strspc-CLI/src/internal/testutil"
 	"github.com/SteerSpec/strspc-manager/src/ruleeval/claude"
+	"github.com/SteerSpec/strspc-manager/src/ruleeval/openai"
 	"github.com/SteerSpec/strspc-manager/src/ruleeval/providers"
 )
 
@@ -73,7 +74,7 @@ func TestResolveEndpointErrors(t *testing.T) {
 		{"claude", "http://api.anthropic.com", `evaluator.endpoint "http://api.anthropic.com" is not an https URL`},
 		{"openai", "https://other.example", "points outside api.openai.com: the API key"},
 		{"ollama", "http://gpu.example:11434", "points outside a loopback host: the code under evaluation"},
-		{"claud", "https://api.anthropic.com", `evaluator.provider "claud" is not a known provider (claude|static-only)`},
+		{"claud", "https://api.anthropic.com", `evaluator.provider "claud" is not a known provider (claude|openai|static-only)`},
 	} {
 		_, err := resolveEndpoint(c.provider, c.cfg, "", "")
 		if err == nil || !strings.Contains(err.Error(), c.want) {
@@ -83,11 +84,17 @@ func TestResolveEndpointErrors(t *testing.T) {
 }
 
 func TestEvalProviderTable(t *testing.T) {
-	if got := providerChoices(); got != "claude|static-only" {
+	if got := providerChoices(); got != "claude|openai|static-only" {
 		t.Errorf("providerChoices = %q", got)
 	}
-	if got := aiProviderChoices(); got != "claude" {
+	if got := aiProviderChoices(); got != "claude or openai" {
 		t.Errorf("aiProviderChoices = %q", got)
+	}
+	if got := experimentalNote(); got != " (openai is experimental)" {
+		t.Errorf("experimentalNote = %q", got)
+	}
+	if p := lookupEvalProvider("openai"); p == nil || !p.available || !p.experimental || p.keyEnv != openai.EnvAPIKey || p.defaultModel != openai.DefaultModel {
+		t.Errorf("openai row = %+v", p)
 	}
 	p := lookupEvalProvider(defaultEvalProvider)
 	if p == nil || !p.available || p.keyEnv != claude.EnvAPIKey || p.defaultModel != claude.DefaultModel {
@@ -208,12 +215,12 @@ func TestDoctorProviderFromTable(t *testing.T) {
 	}
 }
 
-// strspc-manager can build openai, but the CLI doesn't offer it yet: it is
-// refused as not implemented, with or without a key.
+// A provider the CLI doesn't offer yet is refused as not implemented, with
+// or without a key, whatever strspc-manager can build.
 func TestBuildEvalProviderRefusesProvidersNotOffered(t *testing.T) {
 	for _, key := range []string{"", "test-key"} {
-		t.Setenv("OPENAI_API_KEY", key)
-		for _, name := range []string{"openai", " OpenAI "} {
+		t.Setenv("OPENROUTER_API_KEY", key)
+		for _, name := range []string{"openrouter", " OpenRouter "} {
 			_, err := buildEvalProvider(name, providers.Options{})
 			if !errors.Is(err, providers.ErrProviderNotImplemented) {
 				t.Errorf("%q, key %q: got %v, want ErrProviderNotImplemented", name, key, err)
