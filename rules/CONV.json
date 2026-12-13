@@ -5,9 +5,9 @@
     "title": "Conventions"
   },
   "rule_set": {
-    "version": "0.10.0",
-    "timestamp": "2026-12-13T09:05:47Z",
-    "hash": "blake3:46bb977778eababb50801e0229b8a7a9d9dfbaae403ce939780f4775b1af1ec8"
+    "version": "0.12.0",
+    "timestamp": "2026-12-13T11:29:48Z",
+    "hash": "blake3:7bc9fb0d2a4325da569cf2575c76095cc31011ac38b163d47f88f09530d4c057"
   },
   "rules": [
     {
@@ -31,7 +31,7 @@
     {
       "id": "CONV-003",
       "revision": 1,
-      "state": "P",
+      "state": "T",
       "body": "MUST pass golangci-lint v2 with the linters configured in .golangci.yml (errcheck, errorlint, gocritic, govet, ineffassign, staticcheck).",
       "added_by": "github:pleberre",
       "added_at": "2026-10-19",
@@ -67,7 +67,7 @@
     {
       "id": "CONV-007",
       "revision": 0,
-      "state": "D",
+      "state": "P",
       "body": "The Go sources MUST pass golangci-lint v2 with every linter enabled in .golangci.yml.",
       "added_by": "github:pleberre",
       "added_at": "2026-12-13",
