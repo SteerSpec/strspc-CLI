@@ -22,8 +22,8 @@ func TestCIInitGated(t *testing.T) {
 		t.Fatalf("ci init --gated: %v\n%s", err, out)
 	}
 	wf := readFile(t, filepath.Join(dir, filepath.FromSlash(checkWF)))
-	if strings.Contains(wf, ciKeySecret()) {
-		t.Errorf("--gated workflow passes %s:\n%s", ciKeySecret(), wf)
+	if strings.Contains(wf, ciKeySecret(defaultEvalProvider)) {
+		t.Errorf("--gated workflow passes %s:\n%s", ciKeySecret(defaultEvalProvider), wf)
 	}
 	for _, want := range []string{gatedKeyNotice, "STRSPC_GITHUB_TOKEN: ${{ secrets.STRSPC_GITHUB_TOKEN }}", "pull_request:"} {
 		testutil.AssertContains(t, wf, want)
@@ -35,7 +35,7 @@ func TestCIInitGated(t *testing.T) {
 
 	// Without --gated the key is passed, as before.
 	keyed := readFile(t, filepath.Join(ciInitRepo(t, false), filepath.FromSlash(checkWF)))
-	testutil.AssertContains(t, keyed, ciKeySecret()+": ${{ secrets."+ciKeySecret()+" }}")
+	testutil.AssertContains(t, keyed, ciKeySecret(defaultEvalProvider)+": ${{ secrets."+ciKeySecret(defaultEvalProvider)+" }}")
 	if strings.Contains(keyed, gatedKeyNotice) {
 		t.Error("a keyed workflow carries the gated note")
 	}
@@ -65,7 +65,7 @@ func TestCIUpdateKeepsGatedKeyless(t *testing.T) {
 	got := readFile(t, path)
 	testutil.AssertContains(t, got, "cli-version: 1.48.0")
 	testutil.AssertContains(t, got, gatedKeyNotice)
-	if strings.Contains(got, ciKeySecret()) {
+	if strings.Contains(got, ciKeySecret(defaultEvalProvider)) {
 		t.Errorf("ci update added the key:\n%s", got)
 	}
 }
@@ -74,13 +74,13 @@ func TestCIUpdateKeepsGatedKeyless(t *testing.T) {
 // update refuses the file, and so it does with the note but a key too.
 func TestCIUpdateRefusesHandKeyless(t *testing.T) {
 	dir := ciInitRepo(t, false)
-	editWorkflow(t, dir, "strspc-check.yml", ciKeyBlock(ciKeySecret(), false), "")
+	editWorkflow(t, dir, "strspc-check.yml", ciKeyBlock(ciKeySecret(defaultEvalProvider), false), "")
 	if _, err := testutil.ExecuteCommand(NewRootCmd(), "ci", "update", dir); err == nil {
 		t.Error("ci update rewrote a check workflow whose key was deleted by hand")
 	}
 
 	dir = ciInitRepo(t, false, "--gated")
-	editWorkflow(t, dir, "strspc-check.yml", gatedKeyNotice, gatedKeyNotice+"      "+ciKeySecret()+": ${{ secrets."+ciKeySecret()+" }}\n")
+	editWorkflow(t, dir, "strspc-check.yml", gatedKeyNotice, gatedKeyNotice+"      "+ciKeySecret(defaultEvalProvider)+": ${{ secrets."+ciKeySecret(defaultEvalProvider)+" }}\n")
 	if _, err := testutil.ExecuteCommand(NewRootCmd(), "ci", "update", dir); err == nil {
 		t.Error("ci update rewrote a gated workflow that passes a key")
 	}
@@ -185,7 +185,7 @@ func TestCIInitForceKeepsGated(t *testing.T) {
 	keyed := func(t *testing.T, dir string) bool {
 		t.Helper()
 		data := readFile(t, filepath.Join(dir, ".github", "workflows", "strspc-check.yml"))
-		return strings.Contains(data, "secrets."+ciKeySecret())
+		return strings.Contains(data, "secrets."+ciKeySecret(defaultEvalProvider))
 	}
 	dir := ciInitRepo(t, false, "--gated")
 	out, err := testutil.ExecuteCommand(NewRootCmd(), "ci", "init", dir, "--kind", "consumer", "--force")
@@ -220,7 +220,7 @@ func TestCIInitForceKeepsGated(t *testing.T) {
 	dir = ciInitRepo(t, false, "--gated")
 	path := filepath.Join(dir, ".github", "workflows", "strspc-check.yml")
 	data := readFile(t, path)
-	data = strings.Replace(data, gatedKeyNotice, gatedKeyNotice+"      "+ciKeySecret()+": ${{ secrets."+ciKeySecret()+" }}\n", 1)
+	data = strings.Replace(data, gatedKeyNotice, gatedKeyNotice+"      "+ciKeySecret(defaultEvalProvider)+": ${{ secrets."+ciKeySecret(defaultEvalProvider)+" }}\n", 1)
 	if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
 		t.Fatal(err)
 	}

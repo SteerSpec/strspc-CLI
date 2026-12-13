@@ -40,7 +40,7 @@ never evaluated. The check only writes inside `.strspc/` (`cache/`, `cache.db`).
 | `0` | No violation of a rule in a `fail_on` state (warnings may have been reported) |
 | `1` | At least one rule in a `fail_on` state was violated, or got no result from the provider (SPCFGFAIL-003) |
 | `2` | Configuration (empty `rules:`, unknown state code or provider, unsafe endpoint, a `fail_on` without an evaluator, a `--core-version` refused), rule resolution or diff collection failed |
-| `3` | AI provider unavailable: no `ANTHROPIC_API_KEY` (or, with `evaluator.triage`, no `JEV_API_KEY` or `TYPESAFE_API_KEY`), rejected credentials (401/403), unreachable endpoint, or every request failed (a key without workspace scope, a rejected schema) |
+| `3` | AI provider unavailable: no `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` for the provider (or, with `evaluator.triage`, no `JEV_API_KEY` or `TYPESAFE_API_KEY`), rejected credentials (401/403), unreachable endpoint, or every request failed (a key without workspace scope, a rejected schema) |
 
 ## Try another core release
 
@@ -91,8 +91,9 @@ The flow follows
    judged its rules on part of the diff, so only its `violated` verdicts count: its other rules in a
    `fail_on` state fail the check, and none of its verdicts is cached.
 
-Only Claude is implemented. With provider `claude` and no key the check exits 3 rather than falling
-back, so pass `--static-only` for structural checks. Cached verdicts expire after `cache.ttl`, and
+Claude and OpenAI (experimental) are implemented. With provider `claude` or `openai` and no key
+(`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`) the check exits 3 rather than falling back, so pass
+`--static-only` for structural checks. Cached verdicts expire after `cache.ttl`, and
 changing a rule, its notes, the diff or the model invalidates them.
 
 ## Inheritance and references
@@ -203,7 +204,7 @@ the config only on the provider's own hosts:
 | `openrouter` | `https://openrouter.ai` |
 | `ollama` | A loopback host, `http://` too: it takes no key |
 
-Only `claude` is available today; the others wait on
+`claude` and `openai` (experimental) are available today; the others wait on
 [strspc-manager#67](https://github.com/SteerSpec/strspc-manager/issues/67). Any other endpoint must
 be opted in from outside the repository, with `STRSPC_EVALUATOR_ENDPOINT=<url>` (highest precedence) or
 `--endpoint <url>`. Without that, it exits 2 with a message naming the host.

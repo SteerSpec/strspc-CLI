@@ -7,6 +7,7 @@ import (
 
 	"github.com/SteerSpec/strspc-manager/src/ruleeval"
 	"github.com/SteerSpec/strspc-manager/src/ruleeval/claude"
+	"github.com/SteerSpec/strspc-manager/src/ruleeval/openai"
 	"github.com/SteerSpec/strspc-manager/src/ruleeval/providers"
 )
 
@@ -29,6 +30,9 @@ type evalProvider struct {
 	takesEffort bool
 	// available reports whether strspc-manager implements the provider yet.
 	available bool
+	// experimental marks an available provider whose behaviour may still
+	// change; help and messages say so.
+	experimental bool
 	// endpointHosts describes, for messages, the hosts configEndpoint
 	// accepts.
 	endpointHosts string
@@ -56,7 +60,7 @@ func flagProviderName(v string) string {
 }
 
 // evalProviders lists the providers the CLI knows, available or not.
-// strspc-manager#67 tracks openai, openrouter and ollama.
+// strspc-manager#67 tracks openrouter and ollama; openai is experimental.
 var evalProviders = []evalProvider{
 	{
 		name: "claude", keyEnv: claude.EnvAPIKey, defaultModel: claude.DefaultModel, takesEffort: true, available: true,
@@ -64,7 +68,8 @@ var evalProviders = []evalProvider{
 		configEndpoint: func(u *url.URL) bool { return isHTTPS(u) && hostIsOrUnder(u, "anthropic.com") },
 	},
 	{
-		name: "openai", keyEnv: "OPENAI_API_KEY", takesEffort: true,
+		name: "openai", keyEnv: openai.EnvAPIKey, defaultModel: openai.DefaultModel, takesEffort: true,
+		available: true, experimental: true,
 		endpointHosts:  "api.openai.com",
 		configEndpoint: func(u *url.URL) bool { return isHTTPS(u) && hostIs(u, "api.openai.com") },
 	},
@@ -81,10 +86,9 @@ var evalProviders = []evalProvider{
 	},
 }
 
-// ciKeySecret is the API key secret the generated check workflow passes:
-// the default provider's, the one SteerSpec/.github's strspc-check.yml
-// declares. Other providers in ci init are #290.
-func ciKeySecret() string { return lookupEvalProvider(defaultEvalProvider).keyEnv }
+// ciKeySecret is the API key secret the generated check workflow passes for
+// provider: that provider's key. Several providers at once are #290.
+func ciKeySecret(provider string) string { return lookupEvalProvider(provider).keyEnv }
 
 // lookupEvalProvider returns the row for name, matched as strspc-manager
 // matches provider names (trimmed, case-insensitive), or nil.
@@ -122,8 +126,27 @@ func availableProviderNames() []string {
 	return append(names, staticProviderName)
 }
 
-// providerChoices is availableProviderNames for help text: "claude|static-only".
+// providerChoices is availableProviderNames for help text:
+// "claude|openai|static-only".
 func providerChoices() string { return strings.Join(availableProviderNames(), "|") }
+
+// experimentalNote names the experimental providers for help text, such as
+// " (openai is experimental)", or "" when there are none.
+func experimentalNote() string {
+	var names []string
+	for i := range evalProviders {
+		if evalProviders[i].available && evalProviders[i].experimental {
+			names = append(names, evalProviders[i].name)
+		}
+	}
+	switch len(names) {
+	case 0:
+		return ""
+	case 1:
+		return " (" + names[0] + " is experimental)"
+	}
+	return " (" + strings.Join(names, ", ") + " are experimental)"
+}
 
 // aiProviderNames is availableProviderNames without static-only.
 func aiProviderNames() []string {

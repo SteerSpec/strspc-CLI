@@ -146,7 +146,7 @@ func TestStandardsCoverageHuman(t *testing.T) {
 			"evaluator skips Implemented", "claude\nevaluate_on: [P]",
 			"Evaluator: claude, not run on Implemented rules (evaluate_on)",
 		},
-		{"evaluator not implemented", "openai", "Evaluator: openai, which strspc can't run, so nothing evaluates Implemented rules"},
+		{"evaluator not implemented", "openrouter", "Evaluator: openrouter, which strspc can't run, so nothing evaluates Implemented rules"},
 		{"evaluator unknown", "bogus", "Evaluator: bogus, which strspc can't run, so nothing evaluates Implemented rules"},
 		{
 			"endpoint check refuses", "claude\n  endpoint: http://example.com/",
