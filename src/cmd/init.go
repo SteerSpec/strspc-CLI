@@ -17,8 +17,8 @@ import (
 // Bumped on every strspc-rules release so fresh projects pin the current core realm.
 const defaultCoreSource = "github://SteerSpec/strspc-rules@v1.32.0/rules/core"
 
-// readmeURL is the only documentation link the CLI prints; steerspec.dev/docs
-// pages do not exist yet (CFG-002).
+// readmeURL is the README link the CLI prints; like every URL it prints, the
+// link check fetches it (CFG-003).
 const readmeURL = "https://github.com/SteerSpec/strspc-CLI#readme"
 
 // maxGitignoreSize bounds the .gitignore init reads before appending to it.

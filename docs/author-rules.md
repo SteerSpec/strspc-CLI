@@ -52,7 +52,7 @@ strspc rule update CFG-001 --body "The CLI MUST write a YAML config file."     #
 strspc rule promote CFG-001                                                    # D → P
 strspc note add CFG-001 --type rationale --body "Why." --added-by github:alice
 strspc note update CFG-001/01 --body "Corrected."
-strspc rule supersede CFG-001 --body "The CLI MUST write a TOML config file." --added-by github:alice  # Draft CFG-002
+strspc rule supersede CFG-001 --body "The CLI MUST write a TOML config file." --added-by github:alice  # Draft CFG-002 (strspc-refs: ignore)
 strspc rule promote CFG-002                                                    # D → P
 strspc rule terminate CFG-001                                                  # P → T (RULST-012)
 strspc entity add CFGIO --parent CFG --title "Config I/O"
@@ -112,9 +112,9 @@ has counts as a violation. It exits 1 when a rule is violated or couldn't be jud
 first: it sizes the run without sending anything.
 
 ```bash
-strspc rule verify CFG-002 --path src --dry-run   # files, tokens, requests
-strspc rule verify CFG-002 --path src --effort high
-strspc rule promote CFG-002 --path src            # verifies again, then P → I
+strspc rule verify CFG-003 --path src --dry-run   # files, tokens, requests
+strspc rule verify CFG-003 --path src --effort high
+strspc rule promote CFG-003 --path src            # verifies again, then P → I
 ```
 
 **The promotion gate.** `rule promote` runs the same verification before it takes a rule from

@@ -6,9 +6,9 @@
     "description": "Behaviour of strspc init and the .strspc/config.yaml it writes."
   },
   "rule_set": {
-    "version": "0.4.3",
-    "timestamp": "2026-12-13T08:34:09Z",
-    "hash": "blake3:69b5fb2b3e010f6a94b4ca0898c75b83f91a90c4bc1fa01279867c7a54ab0fb9"
+    "version": "0.6.0",
+    "timestamp": "2026-12-13T11:30:27Z",
+    "hash": "blake3:c16caba1a4bbd796b3a59f7d0fa58f6cfd158e5028e65b640683fae7ee362c1b"
   },
   "rules": [
     {
@@ -23,7 +23,7 @@
     {
       "id": "CFG-002",
       "revision": 0,
-      "state": "P",
+      "state": "T",
       "body": "MUST NOT print URLs that do not resolve.",
       "added_by": "github:pleberre",
       "added_at": "2026-10-18",
@@ -32,7 +32,7 @@
     {
       "id": "CFG-003",
       "revision": 0,
-      "state": "D",
+      "state": "P",
       "body": "strspc MUST NOT print a URL that an automated test of this repository does not check.",
       "added_by": "github:pleberre",
       "added_at": "2026-12-13",
