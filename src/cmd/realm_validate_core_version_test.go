@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/SteerSpec/strspc-CLI/src/internal/testutil"
+	"github.com/SteerSpec/strspc-manager/src/entity"
 	"github.com/SteerSpec/strspc-manager/src/realmlint"
 	"github.com/SteerSpec/strspc-manager/src/result"
 	"github.com/SteerSpec/strspc-manager/src/rulelint"
@@ -158,4 +160,42 @@ func TestRealmValidateCoreVersionRefusals(t *testing.T) {
 			t.Errorf("got %v, want a refusal", err)
 		}
 	})
+}
+
+// The override reaches the schema fetcher of a sub-realm too, also one that
+// pins core itself under a parent that doesn't, which gets its own linter.
+func TestRealmValidateCoreVersionReachesSubRealms(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "rules")
+	writeRealmManifest(t, dir, "dev.app")
+	manifest := strings.Replace(readBytes(t, filepath.Join(dir, "realm.json")), `"dependencies"`, `"sub_realms": ["web"], "dependencies"`, 1)
+	writeRefsFile(t, dir, "realm.json", manifest)
+	sub := filepath.Join(dir, "web")
+	writeRealmManifest(t, sub, "dev.app.web",
+		fmt.Sprintf(`{"realm_id": %q, "version": %q, "source": %q}`, coreRealmID, strings.TrimPrefix(olderCore, "v"), coreSourceFor(olderCore)))
+	writeInheritEntity(t, sub, "WEB", "", inheritRule{id: "WEB-001", state: "P"})
+
+	var versions []string
+	orig := newSchemaFetcher
+	t.Cleanup(func() { newSchemaFetcher = orig })
+	newSchemaFetcher = func(opts ...schema.Option) *schema.Fetcher {
+		var c schema.Config
+		for _, o := range opts {
+			o(&c)
+		}
+		versions = append(versions, c.CoreVersion)
+		return orig(opts...)
+	}
+	noDeps := func(context.Context, string, entity.RealmDep) (string, error) { return "", errors.New("offline") }
+	ov := realmCoreVersion{tag: newerCore}
+	vs := buildRealmValidator(dir, false, true, false, ov.schemaOpts(), noDeps)
+	vs.ruleLinter.LintRealm(t.Context(), dir)
+
+	if len(versions) < 2 {
+		t.Fatalf("schema fetchers built: %v, want the root's and the sub-realm's", versions)
+	}
+	for _, v := range versions {
+		if v != strings.TrimPrefix(newerCore, "v") {
+			t.Errorf("a schema fetcher uses core %q, want %s for every realm: %v", v, newerCore, versions)
+		}
+	}
 }
