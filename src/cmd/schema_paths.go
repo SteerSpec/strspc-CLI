@@ -78,8 +78,9 @@ func projectPath(base, p string) (string, error) {
 }
 
 // isLinkOrJunction reports whether path, of the given mode, is a symbolic link
-// or a junction. A junction is irregular and reads as a link; other irregular
-// files, such as a cloud drive's placeholders, don't.
+// or a junction (isLinkEntry). A junction is irregular and reads as a link;
+// a cloud drive's placeholder, irregular too, doesn't: its reparse tag says
+// so. An irregular entry whose tag can't be read counts as a link.
 func isLinkOrJunction(path string, mode fs.FileMode) bool {
-	return isLinkEntry(path, mode, os.Readlink)
+	return isLinkEntry(path, mode)
 }

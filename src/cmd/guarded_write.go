@@ -43,22 +43,51 @@ func writeBelowDir(dir, rel string, data []byte, what string) error {
 	return writeBelow(root, rel, data, what)
 }
 
-// isLinkEntry reports whether the entry name, of mode as Lstat or a
-// directory listing gives it, leads somewhere else: a symbolic link, or an
-// irregular entry whose target readlink can read, which is how a Windows
-// junction (a mount point) shows since Go 1.23. Any other irregular entry,
-// a cloud drive's placeholder among them, is not a link. readlink reads by
-// name in the same place the mode came from: os.Readlink, os.Root.Readlink
-// or fs.ReadLink.
-func isLinkEntry(name string, mode fs.FileMode, readlink func(string) (string, error)) bool {
+// isLinkEntry reports whether the entry at path, of mode as Lstat or a
+// directory listing gives it, may lead somewhere else, and so is not written
+// through. A symbolic link does. Since Go 1.23, Lstat on Windows reports a
+// junction, and any other reparse point that isn't a symbolic link, as
+// ModeIrregular: such an entry counts as a link unless its reparse tag,
+// read without following it, is known to be a placeholder that names no
+// other path (reparseTagIsLink). Failing to read the tag, an unknown path
+// (""), and an irregular entry on another system all count as a link.
+func isLinkEntry(path string, mode fs.FileMode) bool {
 	if mode&fs.ModeSymlink != 0 {
 		return true
 	}
 	if mode&fs.ModeIrregular == 0 {
 		return false
 	}
-	_, err := readlink(name)
-	return err == nil
+	if path == "" {
+		return true
+	}
+	tag, err := readReparseTag(path)
+	if err != nil {
+		return true
+	}
+	return reparseTagIsLink(tag)
+}
+
+// Windows reparse tags that reparseTagIsLink knows.
+const (
+	reparseTagNameSurrogate   = 0x20000000 // the tag names another path
+	reparseTagCloud           = 0x9000001A // IO_REPARSE_TAG_CLOUD; CLOUD_1 to CLOUD_F set bits 12 to 15
+	reparseTagCloudMask       = 0xFFFF0FFF
+	reparseTagFilePlaceholder = 0x80000015 // IO_REPARSE_TAG_FILE_PLACEHOLDER
+)
+
+// reparseTagIsLink reports whether a reparse point of tag counts as a link:
+// every tag does, a name surrogate (a symbolic link, a mount point) first of
+// all, except the placeholder tags of cloud files, which name no path.
+func reparseTagIsLink(tag uint32) bool {
+	if tag&reparseTagNameSurrogate != 0 {
+		return true
+	}
+	switch {
+	case tag&reparseTagCloudMask == reparseTagCloud, tag == reparseTagFilePlaceholder:
+		return false
+	}
+	return true
 }
 
 // checkNoLinkBelow refuses rel when a path element below root, the last one
@@ -74,7 +103,7 @@ func checkNoLinkBelow(root *os.Root, rel string) error {
 		if err != nil {
 			return fmt.Errorf("looking at %s: %w", cur, err)
 		}
-		if isLinkEntry(cur, fi.Mode(), root.Readlink) {
+		if isLinkEntry(filepath.Join(root.Name(), cur), fi.Mode()) {
 			return fmt.Errorf("%s is a symlink — refusing to write through it", cur)
 		}
 	}
@@ -112,26 +141,19 @@ func checkProjectCache(project string) error {
 	if err := checkNoLinkBelow(root, cache); err != nil {
 		return fmt.Errorf("rule cache: %w", err)
 	}
-	if err := checkTreeNoLinks(root.FS(), filepath.ToSlash(cache)); err != nil {
+	if err := checkTreeNoLinks(root.FS(), root.Name(), filepath.ToSlash(cache)); err != nil {
 		return fmt.Errorf("rule cache: %w", err)
 	}
 	return nil
 }
 
-// checkTreeNoLinks refuses the tree at start in fsys when an entry in it is a
+// checkTreeNoLinks refuses the tree at start in fsys, whose root is the
+// directory base ("" when it has none on disk), when an entry in it is a
 // link (isLinkEntry). Each entry's mode comes from its Info, not from the
 // type its directory listing gives, which some filesystems leave unknown; an
 // entry whose Info can't be read is refused too. A start that doesn't exist
 // passes.
-func checkTreeNoLinks(fsys fs.FS, start string) error {
-	// An irregular entry counts as a link unless fsys can read links and
-	// finds none there.
-	readlink := func(p string) (string, error) {
-		if _, ok := fsys.(fs.ReadLinkFS); !ok {
-			return "", nil
-		}
-		return fs.ReadLink(fsys, p)
-	}
+func checkTreeNoLinks(fsys fs.FS, base, start string) error {
 	return fs.WalkDir(fsys, start, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			if p == start && errors.Is(walkErr, fs.ErrNotExist) {
@@ -143,7 +165,11 @@ func checkTreeNoLinks(fsys fs.FS, start string) error {
 		if err != nil {
 			return fmt.Errorf("looking at %s: %w", p, err)
 		}
-		if isLinkEntry(p, info.Mode(), readlink) {
+		path := ""
+		if base != "" {
+			path = filepath.Join(base, filepath.FromSlash(p))
+		}
+		if isLinkEntry(path, info.Mode()) {
 			return fmt.Errorf("%s is a symlink — refusing to write through it", p)
 		}
 		return nil

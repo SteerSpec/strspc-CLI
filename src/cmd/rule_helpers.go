@@ -150,7 +150,7 @@ func isLinkPath(path string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return isLinkEntry(path, fi.Mode(), os.Readlink), nil
+	return isLinkEntry(path, fi.Mode()), nil
 }
 
 // replaceEntityFile writes f to path as indented JSON with a trailing newline,
@@ -319,7 +319,7 @@ func resolveTarget(dir, euid string, followLinks bool) (entityTarget, error) {
 	} else if fi, err := os.Lstat(topPath); err == nil {
 		// Lstat, not Stat: a link that points nowhere is still a link,
 		// refused as one rather than reported as a missing entity.
-		if isLinkEntry(topPath, fi.Mode(), os.Readlink) {
+		if isLinkEntry(topPath, fi.Mode()) {
 			return entityTarget{}, linkedEntityError(topPath)
 		}
 		return entityTarget{path: topPath, base: dir}, nil

@@ -33,14 +33,14 @@ func TestCheckTreeNoLinksReadsInfo(t *testing.T) {
 		"cache/github/acme/E.json": {Data: []byte("{}")},
 		"cache/github/other":       {Mode: fs.ModeSymlink},
 	}}
-	err := checkTreeNoLinks(fsys, "cache")
+	err := checkTreeNoLinks(fsys, "", "cache")
 	if err == nil || !strings.Contains(err.Error(), "cache/github/other") {
 		t.Errorf("got %v, want the untyped link refused", err)
 	}
-	if err := checkTreeNoLinks(typelessFS{fstest.MapFS{"cache/a/E.json": {Data: []byte("{}")}}}, "cache"); err != nil {
+	if err := checkTreeNoLinks(typelessFS{fstest.MapFS{"cache/a/E.json": {Data: []byte("{}")}}}, "", "cache"); err != nil {
 		t.Errorf("a tree of real entries: %v", err)
 	}
-	if err := checkTreeNoLinks(fstest.MapFS{}, "cache"); err != nil {
+	if err := checkTreeNoLinks(fstest.MapFS{}, "", "cache"); err != nil {
 		t.Errorf("no tree: %v", err)
 	}
 }

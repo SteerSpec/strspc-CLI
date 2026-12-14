@@ -227,7 +227,7 @@ func appendGitignore(dir string) error {
 		return nil // no .gitignore — nothing to do
 	} else if err != nil {
 		return fmt.Errorf("looking at .gitignore: %w", err)
-	} else if isLinkEntry(filepath.Join(dir, ".gitignore"), fi.Mode(), os.Readlink) {
+	} else if isLinkEntry(filepath.Join(dir, ".gitignore"), fi.Mode()) {
 		return fmt.Errorf("opening .gitignore: %s is a symlink — refusing to write through it", filepath.Join(dir, ".gitignore"))
 	}
 	root, err := os.OpenRoot(dir)

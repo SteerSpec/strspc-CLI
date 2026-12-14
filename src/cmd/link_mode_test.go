@@ -10,53 +10,62 @@ import (
 	"testing/fstest"
 )
 
-// A symbolic link is a link whatever readlink says; an irregular entry is
-// one only when readlink reads a target (a Windows junction), so a cloud
-// drive's placeholder is not; a directory, a regular file and other special
-// files never are.
+// A symbolic link is a link; a directory, a regular file and other special
+// files are not; an irregular entry is one unless its reparse tag says it is
+// a placeholder, and an irregular entry whose tag can't be read (no path, or
+// a system with no reparse tags) is one too.
 func TestIsLinkEntry(t *testing.T) {
-	reads := func(string) (string, error) { return `C:\target`, nil }
-	fails := func(string) (string, error) { return "", errors.New("not a reparse point") }
-	for _, tt := range []struct {
-		mode     fs.FileMode
-		readlink func(string) (string, error)
-		want     bool
-	}{
-		{0, reads, false},
-		{fs.ModeDir, reads, false},
-		{fs.ModeSymlink, fails, true},
-		{fs.ModeSymlink | 0o777, reads, true},
-		{fs.ModeIrregular, reads, true},
-		{fs.ModeDir | fs.ModeIrregular, reads, true},
-		{fs.ModeIrregular, fails, false},
-		{fs.ModeNamedPipe, reads, false},
-		{fs.ModeDevice | fs.ModeCharDevice, reads, false},
+	for mode, want := range map[fs.FileMode]bool{
+		0:                                 false,
+		fs.ModeDir:                        false,
+		fs.ModeSymlink:                    true,
+		fs.ModeSymlink | 0o777:            true,
+		fs.ModeIrregular:                  true,
+		fs.ModeDir | fs.ModeIrregular:     true,
+		fs.ModeNamedPipe:                  false,
+		fs.ModeDevice | fs.ModeCharDevice: false,
 	} {
-		if got := isLinkEntry("x", tt.mode, tt.readlink); got != tt.want {
-			t.Errorf("isLinkEntry(%v) = %v, want %v", tt.mode, got, tt.want)
+		if got := isLinkEntry("", mode); got != want {
+			t.Errorf("isLinkEntry(%v) = %v, want %v", mode, got, want)
+		}
+	}
+	if !isLinkEntry(filepath.Join(t.TempDir(), "missing"), fs.ModeIrregular) {
+		t.Error("an irregular entry whose tag can't be read passed")
+	}
+}
+
+// Every reparse tag counts as a link but the cloud-file placeholders; a name
+// surrogate always does.
+func TestReparseTagIsLink(t *testing.T) {
+	for tag, want := range map[uint32]bool{
+		0xA000000C: true,  // IO_REPARSE_TAG_SYMLINK
+		0xA0000003: true,  // IO_REPARSE_TAG_MOUNT_POINT
+		0xA000001B: true,  // IO_REPARSE_TAG_APPEXECLINK
+		0x80000017: true,  // IO_REPARSE_TAG_WOF, not a placeholder
+		0x8000001B: true,  // an unknown tag
+		0:          true,  // no tag
+		0x9000001A: false, // IO_REPARSE_TAG_CLOUD
+		0x9000101A: false, // IO_REPARSE_TAG_CLOUD_1
+		0x9000F01A: false, // IO_REPARSE_TAG_CLOUD_F
+		0x80000015: false, // IO_REPARSE_TAG_FILE_PLACEHOLDER
+		0xB000001A: true,  // the cloud tag with the name-surrogate bit
+	} {
+		if got := reparseTagIsLink(tag); got != want {
+			t.Errorf("reparseTagIsLink(%#x) = %v, want %v", tag, got, want)
 		}
 	}
 }
 
-// openOnlyFS is a filesystem that can only open files: it can't read links.
-type openOnlyFS struct{ inner fs.FS }
-
-func (f openOnlyFS) Open(name string) (fs.File, error) { return f.inner.Open(name) }
-
-// An irregular entry in the cache that isn't a link passes when the
-// filesystem can say so, and is refused when it can't (fail closed).
+// An irregular entry in a tree with no path on disk can't have its tag
+// read, so it is refused (fail closed).
 func TestCheckTreeNoLinksIrregularEntries(t *testing.T) {
 	files := fstest.MapFS{
 		"cache/a/placeholder.json": {Mode: fs.ModeIrregular},
 		"cache/a/E.json":           {Data: []byte("{}")},
 	}
-	// fstest.MapFS reads links, and an irregular entry in it has no target.
-	if err := checkTreeNoLinks(typelessFS{files}, "cache"); err != nil {
-		t.Errorf("an irregular entry that isn't a link: %v", err)
-	}
-	err := checkTreeNoLinks(openOnlyFS{files}, "cache")
+	err := checkTreeNoLinks(typelessFS{files}, "", "cache")
 	if err == nil || !strings.Contains(err.Error(), "placeholder.json") {
-		t.Errorf("got %v, want the irregular entry refused where links can't be read", err)
+		t.Errorf("got %v, want the irregular entry refused", err)
 	}
 }
 
@@ -153,7 +162,7 @@ func TestGuardedWriteErrors(t *testing.T) {
 		}
 	})
 	t.Run("checkTreeNoLinks, start is a file", func(t *testing.T) {
-		if err := checkTreeNoLinks(os.DirFS(filepath.Dir(file)), "file"); err != nil {
+		if err := checkTreeNoLinks(os.DirFS(filepath.Dir(file)), filepath.Dir(file), "file"); err != nil {
 			t.Errorf("a single regular file: %v", err)
 		}
 	})
