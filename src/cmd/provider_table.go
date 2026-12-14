@@ -33,6 +33,10 @@ type evalProvider struct {
 	// experimental marks an available provider whose behaviour may still
 	// change; help and messages say so.
 	experimental bool
+	// workflowSince is the first SteerSpec/.github release (X.Y.Z) whose
+	// strspc-check.yml accepts keyEnv as a secret, "" when every release
+	// does; ci init warns for an older --workflow-ref.
+	workflowSince string
 	// endpointHosts describes, for messages, the hosts configEndpoint
 	// accepts.
 	endpointHosts string
@@ -69,7 +73,7 @@ var evalProviders = []evalProvider{
 	},
 	{
 		name: "openai", keyEnv: openai.EnvAPIKey, defaultModel: openai.DefaultModel, takesEffort: true,
-		available: true, experimental: true,
+		available: true, experimental: true, workflowSince: "1.9.0",
 		endpointHosts:  "api.openai.com",
 		configEndpoint: func(u *url.URL) bool { return isHTTPS(u) && hostIs(u, "api.openai.com") },
 	},
