@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"archive/tar"
+	"bytes"
 	"compress/gzip"
 	"errors"
 	"fmt"
@@ -166,33 +167,38 @@ func (c *tarballCache) keep(req *http.Request, rel string, resp *http.Response) 
 var renameTarball = func(root *os.Root, from, to string) error { return root.Rename(from, to) }
 
 // serveTemp serves the validated tarball at tmpName below root without
-// keeping it: the file is removed once the response body is closed.
+// keeping it: it is read into memory (no larger than maxCachedTarball) and
+// removed through root, while root is open, before it is served.
 func (c *tarballCache) serveTemp(req *http.Request, root *os.Root, tmpName string) (*http.Response, error) {
-	f, err := root.Open(tmpName)
+	data, err := readBelow(root, tmpName, maxCachedTarball)
+	_ = root.Remove(tmpName)
 	if err != nil {
-		_ = root.Remove(tmpName)
 		return nil, fmt.Errorf("reading the tarball: %w", err)
 	}
-	fi, err := f.Stat()
+	return tarballResponse(req, io.NopCloser(bytes.NewReader(data)), int64(len(data))), nil
+}
+
+// readBelow reads the regular file name below root, refusing one larger
+// than limit.
+func readBelow(root *os.Root, name string, limit int64) ([]byte, error) {
+	f, err := root.Open(name)
 	if err != nil {
-		_ = f.Close()
-		_ = root.Remove(tmpName)
-		return nil, fmt.Errorf("reading the tarball: %w", err)
+		return nil, err
 	}
-	path := filepath.Join(root.Name(), tmpName)
-	return tarballResponse(req, &removeOnClose{File: f, path: path}, fi.Size()), nil
-}
-
-// removeOnClose is a file removed once closed.
-type removeOnClose struct {
-	*os.File
-	path string
-}
-
-func (r *removeOnClose) Close() error {
-	err := r.File.Close()
-	_ = os.Remove(r.path)
-	return err
+	defer func() { _ = f.Close() }()
+	if fi, err := f.Stat(); err != nil {
+		return nil, err
+	} else if !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", name)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("%s is larger than %d bytes", name, limit)
+	}
+	return data, nil
 }
 
 // hostSegment turns host, the host[:port] a tarball is fetched from, into

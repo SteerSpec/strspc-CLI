@@ -374,6 +374,20 @@ func TestTarballCacheConcurrentKeep(t *testing.T) {
 	}
 }
 
+// The shared cache removes files only through its os.Root, never by a path
+// built outside it.
+func TestTarballCacheRemovesOnlyThroughTheRoot(t *testing.T) {
+	src, err := os.ReadFile("tarball_cache.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range []string{"os.Remove(", "os.RemoveAll(", "os.Rename("} {
+		if strings.Contains(string(src), call) {
+			t.Errorf("tarball_cache.go calls %s", call)
+		}
+	}
+}
+
 func TestNewTarballCacheClientWithoutUserCache(t *testing.T) {
 	orig := userCacheDir
 	t.Cleanup(func() { userCacheDir = orig })
