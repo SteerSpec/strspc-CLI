@@ -292,16 +292,18 @@ func renderDirectoryJSON(cmd *cobra.Command, chains *chainResolver, dir, outputD
 		return fmt.Errorf("--json with directory input requires -o/--output to avoid overwriting source files")
 	}
 
-	// Prevent writing JSON output into the input directory tree.
-	absDir, err := filepath.Abs(dir)
+	// Prevent writing JSON output into the input directory tree, judged on
+	// the physical directories: an output reached through a link into the
+	// input is inside it too.
+	physDir, err := physicalPath(dir)
 	if err != nil {
 		return fmt.Errorf("resolving input directory path: %w", err)
 	}
-	absOut, err := filepath.Abs(outputDir)
+	physOut, err := physicalPath(outputDir)
 	if err != nil {
 		return fmt.Errorf("resolving output directory path: %w", err)
 	}
-	if strings.HasPrefix(absOut, absDir+string(filepath.Separator)) || absOut == absDir {
+	if rel, err := filepath.Rel(physDir, physOut); err == nil && (rel == "." || filepath.IsLocal(rel)) {
 		return fmt.Errorf("--json output directory %q must not be inside input directory %q", outputDir, dir)
 	}
 

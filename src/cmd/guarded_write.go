@@ -102,22 +102,34 @@ func checkProjectCache(project string) error {
 	if err := checkNoLinkBelow(root, cache); err != nil {
 		return fmt.Errorf("rule cache: %w", err)
 	}
-	err = fs.WalkDir(root.FS(), filepath.ToSlash(cache), func(p string, d fs.DirEntry, walkErr error) error {
+	if err := checkTreeNoLinks(root.FS(), filepath.ToSlash(cache)); err != nil {
+		return fmt.Errorf("rule cache: %w", err)
+	}
+	return nil
+}
+
+// checkTreeNoLinks refuses the tree at start in fsys when an entry in it is a
+// link (isLinkMode). Each entry's mode comes from its Info, not from the
+// type its directory listing gives, which some filesystems leave unknown; an
+// entry whose Info can't be read is refused too. A start that doesn't exist
+// passes.
+func checkTreeNoLinks(fsys fs.FS, start string) error {
+	return fs.WalkDir(fsys, start, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
-			if p == filepath.ToSlash(cache) && errors.Is(walkErr, fs.ErrNotExist) {
+			if p == start && errors.Is(walkErr, fs.ErrNotExist) {
 				return fs.SkipAll
 			}
 			return walkErr
 		}
-		if isLinkMode(d.Type()) {
+		info, err := d.Info()
+		if err != nil {
+			return fmt.Errorf("looking at %s: %w", p, err)
+		}
+		if isLinkMode(info.Mode()) {
 			return fmt.Errorf("%s is a symlink — refusing to write through it", p)
 		}
 		return nil
 	})
-	if err != nil {
-		return fmt.Errorf("rule cache: %w", err)
-	}
-	return nil
 }
 
 // checkEvalCache refuses the evaluation cache below project when .strspc or
@@ -138,4 +150,30 @@ func checkEvalCache(project string) error {
 		}
 	}
 	return nil
+}
+
+// physicalPath returns the absolute path p names with every link resolved.
+// For a path that doesn't exist yet, the nearest existing parent is resolved
+// and the rest joined to it, as it will be created there.
+func physicalPath(p string) (string, error) {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return "", err
+	}
+	rest := ""
+	for cur := abs; ; {
+		resolved, err := filepath.EvalSymlinks(cur)
+		if err == nil {
+			return filepath.Join(resolved, rest), nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return "", err
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return abs, nil
+		}
+		rest = filepath.Join(filepath.Base(cur), rest)
+		cur = parent
+	}
 }
