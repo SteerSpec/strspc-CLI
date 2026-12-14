@@ -81,12 +81,5 @@ func projectPath(base, p string) (string, error) {
 // or a junction. A junction is irregular and reads as a link; other irregular
 // files, such as a cloud drive's placeholders, don't.
 func isLinkOrJunction(path string, mode fs.FileMode) bool {
-	if mode&fs.ModeSymlink != 0 {
-		return true
-	}
-	if mode&fs.ModeIrregular == 0 {
-		return false
-	}
-	_, err := os.Readlink(path)
-	return err == nil
+	return isLinkEntry(path, mode, os.Readlink)
 }

@@ -43,12 +43,22 @@ func writeBelowDir(dir, rel string, data []byte, what string) error {
 	return writeBelow(root, rel, data, what)
 }
 
-// isLinkMode reports whether an entry of mode, as Lstat or a directory
-// listing gives it, leads somewhere else: a symbolic link, or on Windows a
-// junction or other reparse point, which Lstat reports as ModeIrregular since
-// Go 1.23. Nothing is written through either.
-func isLinkMode(mode fs.FileMode) bool {
-	return mode&(fs.ModeSymlink|fs.ModeIrregular) != 0
+// isLinkEntry reports whether the entry name, of mode as Lstat or a
+// directory listing gives it, leads somewhere else: a symbolic link, or an
+// irregular entry whose target readlink can read, which is how a Windows
+// junction (a mount point) shows since Go 1.23. Any other irregular entry,
+// a cloud drive's placeholder among them, is not a link. readlink reads by
+// name in the same place the mode came from: os.Readlink, os.Root.Readlink
+// or fs.ReadLink.
+func isLinkEntry(name string, mode fs.FileMode, readlink func(string) (string, error)) bool {
+	if mode&fs.ModeSymlink != 0 {
+		return true
+	}
+	if mode&fs.ModeIrregular == 0 {
+		return false
+	}
+	_, err := readlink(name)
+	return err == nil
 }
 
 // checkNoLinkBelow refuses rel when a path element below root, the last one
@@ -64,7 +74,7 @@ func checkNoLinkBelow(root *os.Root, rel string) error {
 		if err != nil {
 			return fmt.Errorf("looking at %s: %w", cur, err)
 		}
-		if isLinkMode(fi.Mode()) {
+		if isLinkEntry(cur, fi.Mode(), root.Readlink) {
 			return fmt.Errorf("%s is a symlink — refusing to write through it", cur)
 		}
 	}
@@ -109,11 +119,19 @@ func checkProjectCache(project string) error {
 }
 
 // checkTreeNoLinks refuses the tree at start in fsys when an entry in it is a
-// link (isLinkMode). Each entry's mode comes from its Info, not from the
+// link (isLinkEntry). Each entry's mode comes from its Info, not from the
 // type its directory listing gives, which some filesystems leave unknown; an
 // entry whose Info can't be read is refused too. A start that doesn't exist
 // passes.
 func checkTreeNoLinks(fsys fs.FS, start string) error {
+	// An irregular entry counts as a link unless fsys can read links and
+	// finds none there.
+	readlink := func(p string) (string, error) {
+		if _, ok := fsys.(fs.ReadLinkFS); !ok {
+			return "", nil
+		}
+		return fs.ReadLink(fsys, p)
+	}
 	return fs.WalkDir(fsys, start, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			if p == start && errors.Is(walkErr, fs.ErrNotExist) {
@@ -125,7 +143,7 @@ func checkTreeNoLinks(fsys fs.FS, start string) error {
 		if err != nil {
 			return fmt.Errorf("looking at %s: %w", p, err)
 		}
-		if isLinkMode(info.Mode()) {
+		if isLinkEntry(p, info.Mode(), readlink) {
 			return fmt.Errorf("%s is a symlink — refusing to write through it", p)
 		}
 		return nil

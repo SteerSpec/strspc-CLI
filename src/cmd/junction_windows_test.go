@@ -19,7 +19,7 @@ func junctionTo(t *testing.T, target, path string) {
 		t.Fatal(err)
 	}
 	makeJunction(t, path, abs)
-	if fi, err := os.Lstat(path); err != nil || !isLinkMode(fi.Mode()) {
+	if fi, err := os.Lstat(path); err != nil || !isLinkEntry(path, fi.Mode(), os.Readlink) {
 		t.Fatalf("%s isn't reported as a junction: %v %v", path, fi, err)
 	}
 }

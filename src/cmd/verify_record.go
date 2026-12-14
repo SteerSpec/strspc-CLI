@@ -101,13 +101,13 @@ func writeVerifyRecord(project string, rec *verifyRecord) (string, error) {
 		return "", errNoStrspcDir
 	case err != nil:
 		return "", fmt.Errorf("writing verify record: %w", err)
-	case isLinkMode(fi.Mode()):
+	case isLinkEntry(".strspc", fi.Mode(), root.Readlink):
 		return "", errors.New("writing verify record: .strspc is a symbolic link")
 	case !fi.IsDir():
 		return "", errNoStrspcDir
 	}
 	dir := filepath.FromSlash(verifiedDir)
-	if fi, err := root.Lstat(dir); err == nil && isLinkMode(fi.Mode()) {
+	if fi, err := root.Lstat(dir); err == nil && isLinkEntry(dir, fi.Mode(), root.Readlink) {
 		return "", fmt.Errorf("writing verify record: %s is a symbolic link", verifiedDir)
 	}
 	if err := root.MkdirAll(dir, 0o755); err != nil {
