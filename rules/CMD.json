@@ -6,8 +6,8 @@
   },
   "rule_set": {
     "version": "0.15.6",
-    "timestamp": "2026-12-14T12:49:25Z",
-    "hash": "blake3:9112af7292e0b759c9e33d06654580dabb890ea4ce723af5b802ff676f022e45"
+    "timestamp": "2026-12-14T13:30:55Z",
+    "hash": "blake3:73049c9a0656d816466fbe11c9d25d1c4a05324bd7467f322686dd3207871ad0"
   },
   "rules": [
     {
@@ -133,7 +133,7 @@
       "id": "CMD-012/01",
       "rule_ref": "CMD-012",
       "type": "applies_to",
-      "content": "init, ci init, skill --install, realm init and realm add-subrealm.",
+      "content": "The files these commands refuse to replace without --force: .strspc/config.yaml and .strspc/.gitignore for init; .strspc/config.yaml, .strspc/.gitignore and the workflow files it writes for ci init; .claude/skills/strspc/SKILL.md for skill --install; realm.json for realm init and realm add-subrealm.",
       "added_by": "github:pleberre",
       "added_at": "2026-12-14",
       "revision": 0
@@ -142,7 +142,7 @@
       "id": "CMD-012/02",
       "rule_ref": "CMD-012",
       "type": "clarification",
-      "content": "Commands that update the files they manage create no scaffold, so CMD-012 does not bind them: ci update, realm dep upgrade, render --output, and the rule, note and entity authoring commands.",
+      "content": "Files strspc manages and refreshes are not a scaffold, so CMD-012 does not bind their rewrite: the vendored _schema/ files of a Realm, which realm init and realm add-subrealm refresh, and the files ci update, realm dep upgrade, render and the rule, note and entity authoring commands update.",
       "added_by": "github:pleberre",
       "added_at": "2026-12-14",
       "revision": 0
