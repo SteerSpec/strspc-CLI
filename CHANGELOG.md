@@ -1,5 +1,27 @@
 # Changelog
 
+## [1.57.0](https://github.com/SteerSpec/strspc-CLI/compare/v1.56.0...v1.57.0) (2026-12-14)
+
+
+### Features
+
+* **check:** openai provider (experimental) ([#518](https://github.com/SteerSpec/strspc-CLI/issues/518)) ([9e8dc1e](https://github.com/SteerSpec/strspc-CLI/commit/9e8dc1e517ae978e92a732e11941487e0379b875))
+* **realm:** --core-version on realm validate ([#511](https://github.com/SteerSpec/strspc-CLI/issues/511)) ([96c161c](https://github.com/SteerSpec/strspc-CLI/commit/96c161c18e7c63663db1a75df4c6b5a4d8327b88))
+
+
+### Bug Fixes
+
+* **build:** tell a merge commit by MERGE_HEAD in the commit-msg hook ([#510](https://github.com/SteerSpec/strspc-CLI/issues/510)) ([a549225](https://github.com/SteerSpec/strspc-CLI/commit/a549225f4304dd227c492f6a0beb62931b39f895))
+* **deps:** strspc-manager v1.72.0 ([#514](https://github.com/SteerSpec/strspc-CLI/issues/514)) ([375ced8](https://github.com/SteerSpec/strspc-CLI/commit/375ced8774e30c83d143991fb8cfae6bc7a2d17e))
+* **deps:** strspc-manager v1.72.1 ([#521](https://github.com/SteerSpec/strspc-CLI/issues/521)) ([6d2531a](https://github.com/SteerSpec/strspc-CLI/commit/6d2531adc825993b9c42113098c131938d1a9e98))
+* **init:** write files through the same guarded path as ci init and skill ([#506](https://github.com/SteerSpec/strspc-CLI/issues/506)) ([f9b98dd](https://github.com/SteerSpec/strspc-CLI/commit/f9b98dd78cac3683ba442cd303063b83f2d695b2))
+* **root:** set SilenceUsage on the root command ([#507](https://github.com/SteerSpec/strspc-CLI/issues/507)) ([c873a30](https://github.com/SteerSpec/strspc-CLI/commit/c873a30e2c365d7b8278d9959e83e8dc0f6d09ff))
+
+
+### Refactoring
+
+* **diff:** decide Standard Realm files with rulediff.StandardRealmFile ([#515](https://github.com/SteerSpec/strspc-CLI/issues/515)) ([79e05d4](https://github.com/SteerSpec/strspc-CLI/commit/79e05d4860b55fc8133815007bf58fe66b4b7fef))
+
 ## [1.56.0](https://github.com/SteerSpec/strspc-CLI/compare/v1.55.1...v1.56.0) (2026-12-12)
 
 
