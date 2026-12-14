@@ -1,7 +1,9 @@
 package cmd
 
 import (
-	"bytes"
+	"archive/tar"
+	"compress/gzip"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -11,14 +13,19 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/SteerSpec/strspc-manager/src/remote"
 )
 
 // userCacheDir returns the user's cache directory. Package-level so tests
 // keep the shared cache in a temporary directory.
 var userCacheDir = os.UserCacheDir
 
-// maxCachedTarball bounds a tarball kept in, or read from, the shared cache.
-const maxCachedTarball = 256 << 20
+// maxCachedTarball bounds a tarball fetched through, or kept in, the shared
+// cache: the manager's limit on what it extracts from one tarball, which a
+// tarball's compressed size doesn't usefully exceed. Package-level so tests
+// can lower it.
+var maxCachedTarball = remote.MaxExtractBytes
 
 // tarballRequest matches the request a GitHub fetcher makes for the tarball
 // of a ref: /repos/<owner>/<repo>/tarball/<ref>, below the API root.
@@ -35,7 +42,7 @@ func pinnedRef(ref string) bool {
 
 // tarballCache is the transport of check's GitHub fetcher. The tarball of a
 // pinned ref is kept in the user cache shared by every project
-// (<UserCacheDir>/strspc/tarballs), and served from there once it holds it,
+// (<UserCacheDir>/strspc/tarballs/<host>), and served from there once it holds it,
 // with no request. So a pinned source or dependency fetched once by any
 // project is extracted into a new project's cache offline too. Every other
 // request, latest and branches included, goes to next as before, and the
@@ -65,51 +72,168 @@ func (c *tarballCache) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.Method != http.MethodGet || m == nil || !pinnedRef(m[3]) || m[1] == "." || m[1] == ".." || m[2] == "." || m[2] == ".." {
 		return c.next.RoundTrip(req)
 	}
-	rel := filepath.Join("strspc", "tarballs", "github", strings.ToLower(m[1]), strings.ToLower(m[2]), m[3]+".tar.gz")
-	if data, ok := c.read(rel); ok {
-		return tarballResponse(req, data), nil
+	host := hostSegment(req.URL.Host)
+	if host == "" {
+		return c.next.RoundTrip(req)
+	}
+	rel := filepath.Join("strspc", "tarballs", host, strings.ToLower(m[1]), strings.ToLower(m[2]), m[3]+".tar.gz")
+	if f, size, ok := c.open(rel); ok {
+		return tarballResponse(req, f, size), nil
 	}
 	resp, err := c.fetch(req)
 	if err != nil || resp.StatusCode != http.StatusOK {
 		return resp, err
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxCachedTarball+1))
-	_ = resp.Body.Close()
-	if err != nil {
-		return nil, fmt.Errorf("reading the tarball: %w", err)
-	}
-	if len(data) > maxCachedTarball {
-		return nil, fmt.Errorf("tarball larger than %d bytes", maxCachedTarball)
-	}
-	// Best effort: a tarball that can't be kept is still used for this run.
-	_ = writeBelowDir(c.base, rel, data, "cached tarball")
-	return tarballResponse(req, data), nil
+	return c.keep(req, rel, resp)
 }
 
-// read returns the tarball kept at rel below the user cache, if one is
-// there and reached through no link (checkNoLinkBelow).
-func (c *tarballCache) read(rel string) ([]byte, bool) {
+// keep writes the tarball resp carries to rel below the user cache, by way
+// of a temporary file next to it, and serves it from there. The body is
+// streamed, never held in memory, and kept only when it is no larger than
+// maxCachedTarball and a complete gzip and tar stream (validTarball): one
+// that isn't is removed and refused. When the cache can't take a file
+// there, a link on the way included, resp is passed on uncached.
+func (c *tarballCache) keep(req *http.Request, rel string, resp *http.Response) (*http.Response, error) {
+	if err := os.MkdirAll(c.base, 0o755); err != nil {
+		return resp, nil //nolint:nilerr // no cache: the tarball is used uncached
+	}
 	root, err := os.OpenRoot(c.base)
 	if err != nil {
-		return nil, false
+		return resp, nil //nolint:nilerr // as above
+	}
+	defer func() { _ = root.Close() }()
+	if checkNoLinkBelow(root, rel) != nil || root.MkdirAll(filepath.Dir(rel), 0o755) != nil {
+		return resp, nil
+	}
+	tmp, tmpName, err := createTempIn(root, rel)
+	if err != nil {
+		return resp, nil //nolint:nilerr // as above
+	}
+	defer func() { _ = resp.Body.Close() }()
+	drop := func(err error) (*http.Response, error) {
+		_ = tmp.Close()
+		_ = root.Remove(tmpName)
+		return nil, err
+	}
+	n, err := io.Copy(tmp, io.LimitReader(resp.Body, maxCachedTarball+1))
+	if err != nil {
+		return drop(fmt.Errorf("reading the tarball: %w", err))
+	}
+	if n > maxCachedTarball {
+		return drop(fmt.Errorf("tarball larger than %d bytes", maxCachedTarball))
+	}
+	if err := tmp.Close(); err != nil {
+		_ = root.Remove(tmpName)
+		return nil, fmt.Errorf("writing the tarball: %w", err)
+	}
+	if err := validTarballAt(root, tmpName); err != nil {
+		_ = root.Remove(tmpName)
+		return nil, fmt.Errorf("the tarball is incomplete or not a gzip tar stream: %w", err)
+	}
+	if err := root.Rename(tmpName, rel); err != nil {
+		_ = root.Remove(tmpName)
+		return nil, fmt.Errorf("keeping the tarball: %w", err)
+	}
+	f, size, ok := c.open(rel)
+	if !ok {
+		return nil, fmt.Errorf("reading the kept tarball %s", rel)
+	}
+	return tarballResponse(req, f, size), nil
+}
+
+// hostSegment turns host, the host[:port] a tarball is fetched from, into
+// one path segment of the cache, so each API host keeps its own tarballs:
+// lower case, ':' as '_', and "" for anything but letters, digits, '.', '-'
+// and the IPv6 brackets.
+func hostSegment(host string) string {
+	host = strings.ToLower(host)
+	if host == "" || host == "." || host == ".." {
+		return ""
+	}
+	var b strings.Builder
+	for _, r := range host {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '.', r == '-':
+			b.WriteRune(r)
+		case r == ':', r == '[', r == ']':
+			b.WriteByte('_')
+		default:
+			return ""
+		}
+	}
+	return b.String()
+}
+
+// open returns the tarball kept at rel below the user cache, at its start,
+// and its size, when one is there, reached through no link
+// (checkNoLinkBelow), a regular file no larger than maxCachedTarball and a
+// complete gzip and tar stream. An entry that isn't is removed, so the
+// tarball is fetched again.
+func (c *tarballCache) open(rel string) (*os.File, int64, bool) {
+	root, err := os.OpenRoot(c.base)
+	if err != nil {
+		return nil, 0, false
 	}
 	defer func() { _ = root.Close() }()
 	if checkNoLinkBelow(root, rel) != nil {
-		return nil, false
+		return nil, 0, false
 	}
 	f, err := root.Open(rel)
 	if err != nil {
-		return nil, false
+		return nil, 0, false
+	}
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, 0, false
+	}
+	if fi.Size() > maxCachedTarball || validTarball(f) != nil {
+		_ = f.Close()
+		_ = root.Remove(rel)
+		return nil, 0, false
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		_ = f.Close()
+		return nil, 0, false
+	}
+	return f, fi.Size(), true
+}
+
+// validTarballAt is validTarball for the file name below root.
+func validTarballAt(root *os.Root, name string) error {
+	f, err := root.Open(name)
+	if err != nil {
+		return err
 	}
 	defer func() { _ = f.Close() }()
-	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
-		return nil, false
+	return validTarball(f)
+}
+
+// validTarball reads r to its end as a gzip stream holding a tar archive,
+// every entry and the gzip trailer included, and reports the first error.
+func validTarball(r io.Reader) error {
+	gz, err := gzip.NewReader(r)
+	if err != nil {
+		return fmt.Errorf("gzip: %w", err)
 	}
-	data, err := io.ReadAll(io.LimitReader(f, maxCachedTarball+1))
-	if err != nil || len(data) > maxCachedTarball {
-		return nil, false
+	tr := tar.NewReader(gz)
+	for {
+		_, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("tar: %w", err)
+		}
+		if _, err := io.Copy(io.Discard, tr); err != nil {
+			return fmt.Errorf("tar: %w", err)
+		}
 	}
-	return data, true
+	// What follows the archive, to the gzip trailer and its checksum.
+	if _, err := io.Copy(io.Discard, gz); err != nil {
+		return fmt.Errorf("gzip: %w", err)
+	}
+	return nil
 }
 
 // fetch sends req through next, following its redirects (GitHub redirects a
@@ -149,7 +273,7 @@ func safeScheme(r *http.Request) bool {
 	return false
 }
 
-func tarballResponse(req *http.Request, data []byte) *http.Response {
+func tarballResponse(req *http.Request, body io.ReadCloser, size int64) *http.Response {
 	return &http.Response{
 		Status:        "200 OK",
 		StatusCode:    http.StatusOK,
@@ -157,8 +281,8 @@ func tarballResponse(req *http.Request, data []byte) *http.Response {
 		ProtoMajor:    1,
 		ProtoMinor:    1,
 		Header:        http.Header{"Content-Type": {"application/x-gzip"}},
-		Body:          io.NopCloser(bytes.NewReader(data)),
-		ContentLength: int64(len(data)),
+		Body:          body,
+		ContentLength: size,
 		Request:       req,
 	}
 }

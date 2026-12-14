@@ -1,14 +1,65 @@
 package cmd
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
+
+// gzipTar returns a gzip tar stream holding one file, name, with body.
+func gzipTar(t *testing.T, name, body string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(body)), Typeflag: tar.TypeReg}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(tw, body); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+// getTarball asks cache for acme/lib's tarball at ref from srv, and returns
+// the body it serves.
+func getTarball(t *testing.T, cache *tarballCache, srv *httptest.Server, ref string) ([]byte, error) {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodGet, srv.URL+"/repos/acme/lib/tarball/"+ref, http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := cache.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, errors.New(resp.Status)
+	}
+	return io.ReadAll(resp.Body)
+}
+
+// cachedTarball is where cache keeps acme/lib's tarball at ref from srv.
+func cachedTarball(cache *tarballCache, srv *httptest.Server, ref string) string {
+	return filepath.Join(cache.base, "strspc", "tarballs", hostSegment(strings.TrimPrefix(srv.URL, "http://")), "acme", "lib", ref+".tar.gz")
+}
 
 func TestSafeScheme(t *testing.T) {
 	for raw, want := range map[string]bool{
@@ -30,16 +81,15 @@ func TestSafeScheme(t *testing.T) {
 }
 
 // The cache follows GitHub's redirect to codeload, refuses one to plain http
-// elsewhere, passes a failed or other request through untouched, and keeps
-// nothing it couldn't use.
+// elsewhere, and passes a failed or other request through untouched.
 func TestTarballCacheRoundTrip(t *testing.T) {
-	body := "tarball"
+	body := gzipTar(t, "acme-lib/rules/x.json", "{}")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/repos/acme/lib/tarball/v1.0.0":
 			http.Redirect(w, r, "/codeload/acme/lib/v1.0.0", http.StatusFound)
 		case "/codeload/acme/lib/v1.0.0":
-			_, _ = io.WriteString(w, body)
+			_, _ = w.Write(body)
 		case "/repos/acme/lib/tarball/v2.0.0":
 			http.Redirect(w, r, "http://example.com/x", http.StatusFound)
 		default:
@@ -48,42 +98,147 @@ func TestTarballCacheRoundTrip(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	cache := &tarballCache{base: t.TempDir(), next: http.DefaultTransport}
-	get := func(path string) (*http.Response, error) {
-		req, err := http.NewRequest(http.MethodGet, srv.URL+path, http.NoBody)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return cache.RoundTrip(req)
-	}
 
-	resp, err := get("/repos/acme/lib/tarball/v1.0.0")
-	if err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("redirected tarball: %v %v", resp, err)
+	got, err := getTarball(t, cache, srv, "v1.0.0")
+	if err != nil || !bytes.Equal(got, body) {
+		t.Fatalf("redirected tarball: %v", err)
 	}
-	got, _ := io.ReadAll(resp.Body)
-	if string(got) != body {
-		t.Errorf("body %q", got)
-	}
-	srv.Close()
-	resp, err = get("/repos/acme/lib/tarball/v1.0.0")
-	if err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("served again offline: %v %v", resp, err)
-	}
-
-	cache2 := &tarballCache{base: t.TempDir(), next: http.DefaultTransport}
-	srv2 := httptest.NewServer(srv.Config.Handler)
-	t.Cleanup(srv2.Close)
-	req, _ := http.NewRequest(http.MethodGet, srv2.URL+"/repos/acme/lib/tarball/v2.0.0", http.NoBody)
-	if _, err := cache2.RoundTrip(req); err == nil || !strings.Contains(err.Error(), "refusing redirect") {
+	if _, err := getTarball(t, cache, srv, "v2.0.0"); err == nil || !strings.Contains(err.Error(), "refusing redirect") {
 		t.Errorf("got %v, want the plain-http redirect refused", err)
 	}
-	req, _ = http.NewRequest(http.MethodGet, srv2.URL+"/repos/acme/lib/tarball/v3.0.0", http.NoBody)
-	if resp, err := cache2.RoundTrip(req); err != nil || resp.StatusCode != http.StatusNotFound {
-		t.Errorf("a missing tarball: %v %v, want its 404 passed through", resp, err)
+	if _, err := getTarball(t, cache, srv, "v3.0.0"); err == nil || !strings.Contains(err.Error(), "404") {
+		t.Errorf("got %v, want the 404 passed through", err)
 	}
-	req, _ = http.NewRequest(http.MethodGet, srv2.URL+"/repos/acme/lib/releases/latest", http.NoBody)
-	if resp, err := cache2.RoundTrip(req); err != nil || resp.StatusCode != http.StatusNotFound {
-		t.Errorf("another request: %v %v, want it passed through", resp, err)
+	srv.Close()
+	if got, err := getTarball(t, cache, srv, "v1.0.0"); err != nil || !bytes.Equal(got, body) {
+		t.Errorf("served again offline: %v", err)
+	}
+	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/repos/acme/lib/releases/latest", http.NoBody)
+	if _, err := cache.RoundTrip(req); err == nil {
+		t.Error("another request was answered from the cache")
+	}
+}
+
+// Each API host keeps its own tarballs: two servers serving different
+// content for the same owner, repo and ref each get theirs.
+func TestTarballCacheKeyedByHost(t *testing.T) {
+	serve := func(body []byte) *httptest.Server {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write(body)
+		}))
+		t.Cleanup(srv.Close)
+		return srv
+	}
+	oneBody, twoBody := gzipTar(t, "a/x", "one"), gzipTar(t, "a/x", "two")
+	one, two := serve(oneBody), serve(twoBody)
+	cache := &tarballCache{base: t.TempDir(), next: http.DefaultTransport}
+	for _, round := range []int{1, 2} {
+		for srv, want := range map[*httptest.Server][]byte{one: oneBody, two: twoBody} {
+			got, err := getTarball(t, cache, srv, "v1.0.0")
+			if err != nil || !bytes.Equal(got, want) {
+				t.Errorf("round %d, %s: %v, wrong body", round, srv.URL, err)
+			}
+		}
+	}
+}
+
+// A tarball over maxCachedTarball is refused and not kept.
+func TestTarballCacheOversized(t *testing.T) {
+	body := gzipTar(t, "a/x", strings.Repeat("x", 4096))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(body) }))
+	t.Cleanup(srv.Close)
+	orig := maxCachedTarball
+	t.Cleanup(func() { maxCachedTarball = orig })
+	maxCachedTarball = int64(len(body) - 1)
+	cache := &tarballCache{base: t.TempDir(), next: http.DefaultTransport}
+	if _, err := getTarball(t, cache, srv, "v1.0.0"); err == nil || !strings.Contains(err.Error(), "larger than") {
+		t.Errorf("got %v, want the oversized tarball refused", err)
+	}
+	if _, err := os.Stat(cachedTarball(cache, srv, "v1.0.0")); err == nil {
+		t.Error("the oversized tarball was kept")
+	}
+}
+
+// A truncated download, or a 200 that isn't a gzip tar stream, is refused
+// and not kept, so the next request fetches it again; a kept entry that no
+// longer reads to its end is dropped and fetched again too.
+func TestTarballCacheKeepsOnlyCompleteTarballs(t *testing.T) {
+	full := gzipTar(t, "a/x", strings.Repeat("y", 2048))
+	var served atomic.Int32
+	responses := [][]byte{full[:len(full)/2], []byte("<html>sign in</html>"), full, full}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		n := served.Add(1)
+		_, _ = w.Write(responses[min(int(n), len(responses))-1])
+	}))
+	t.Cleanup(srv.Close)
+	cache := &tarballCache{base: t.TempDir(), next: http.DefaultTransport}
+	kept := cachedTarball(cache, srv, "v1.0.0")
+
+	for _, what := range []string{"truncated", "not gzip"} {
+		if _, err := getTarball(t, cache, srv, "v1.0.0"); err == nil || !strings.Contains(err.Error(), "incomplete") {
+			t.Errorf("%s: got %v, want it refused", what, err)
+		}
+		if _, err := os.Stat(kept); err == nil {
+			t.Errorf("%s: kept", what)
+		}
+	}
+	if got, err := getTarball(t, cache, srv, "v1.0.0"); err != nil || !bytes.Equal(got, full) {
+		t.Fatalf("fetched again: %v", err)
+	}
+	if served.Load() != 3 {
+		t.Errorf("%d request(s), want 3", served.Load())
+	}
+
+	if err := os.WriteFile(kept, full[:10], 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := getTarball(t, cache, srv, "v1.0.0"); err != nil || !bytes.Equal(got, full) {
+		t.Fatalf("a damaged entry: %v", err)
+	}
+	if served.Load() != 4 {
+		t.Errorf("%d request(s), want the damaged entry fetched again", served.Load())
+	}
+}
+
+// When the cache can't take the tarball, the response is used uncached; an
+// entry that isn't a regular file is a miss.
+func TestTarballCacheUnusable(t *testing.T) {
+	body := gzipTar(t, "a/x", "z")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(body) }))
+	t.Cleanup(srv.Close)
+
+	file := filepath.Join(t.TempDir(), "file")
+	writeInitTestFile(t, file, "x")
+	cache := &tarballCache{base: file, next: http.DefaultTransport}
+	if got, err := getTarball(t, cache, srv, "v1.0.0"); err != nil || !bytes.Equal(got, body) {
+		t.Errorf("a cache under a file: %v", err)
+	}
+
+	cache = &tarballCache{base: t.TempDir(), next: http.DefaultTransport}
+	if err := os.MkdirAll(cachedTarball(cache, srv, "v1.0.0"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := cache.open(filepath.Join("strspc", "tarballs", hostSegment(strings.TrimPrefix(srv.URL, "http://")), "acme", "lib", "v1.0.0.tar.gz")); ok {
+		t.Error("a directory was served as a tarball")
+	}
+}
+
+// validTarball reads to the end: a damaged tar inside a good gzip, and a
+// gzip stream cut short, are both refused.
+func TestValidTarball(t *testing.T) {
+	good := gzipTar(t, "a/x", strings.Repeat("q", 1024))
+	if err := validTarball(bytes.NewReader(good)); err != nil {
+		t.Errorf("a complete tarball: %v", err)
+	}
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	_, _ = gz.Write([]byte("not a tar archive, but long enough to be read as a header block....................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................."))
+	_ = gz.Close()
+	if err := validTarball(bytes.NewReader(buf.Bytes())); err == nil {
+		t.Error("a gzip stream that holds no tar archive passed")
+	}
+	if err := validTarball(bytes.NewReader(good[:len(good)-4])); err == nil {
+		t.Error("a gzip stream without its trailer passed")
 	}
 }
 
@@ -93,5 +248,21 @@ func TestNewTarballCacheClientWithoutUserCache(t *testing.T) {
 	userCacheDir = func() (string, error) { return "", errors.New("no home") }
 	if c := newTarballCacheClient(); c != nil {
 		t.Error("a client without a user cache")
+	}
+}
+
+func TestHostSegment(t *testing.T) {
+	for host, want := range map[string]string{
+		"api.github.com":  "api.github.com",
+		"127.0.0.1:8080":  "127.0.0.1_8080",
+		"[::1]:443":       "___1__443",
+		"GHE.Example.com": "ghe.example.com",
+		"":                "",
+		"..":              "",
+		"a/b":             "",
+	} {
+		if got := hostSegment(host); got != want {
+			t.Errorf("hostSegment(%q) = %q, want %q", host, got, want)
+		}
 	}
 }

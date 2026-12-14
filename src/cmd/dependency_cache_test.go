@@ -133,10 +133,11 @@ func TestUserCacheTarballReadOnlyFromRealFiles(t *testing.T) {
 	base, _ := userCacheDir()
 	other := t.TempDir()
 	writeInitTestFile(t, filepath.Join(other, "v1.0.0.tar.gz"), "not a tarball")
-	if err := os.MkdirAll(filepath.Join(base, "strspc", "tarballs", "github", "acme"), 0o755); err != nil {
+	host := hostSegment(strings.TrimPrefix(remoteBaseURL, "http://"))
+	if err := os.MkdirAll(filepath.Join(base, "strspc", "tarballs", host, "acme"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	linkTo(t, other, filepath.Join(base, "strspc", "tarballs", "github", "acme", "lib"))
+	linkTo(t, other, filepath.Join(base, "strspc", "tarballs", host, "acme", "lib"))
 	t.Chdir(dependentProject(t, "v1.0.0"))
 	if out, err := testutil.ExecuteCommand(NewRootCmd(), "check", "--static-only"); err != nil {
 		t.Fatalf("%v\n%s", err, out)
