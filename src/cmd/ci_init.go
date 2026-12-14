@@ -548,7 +548,7 @@ func checkCIDest(targetDir, rel string, force bool) error {
 		if err != nil {
 			return fmt.Errorf("accessing %s: %w", cur, err)
 		}
-		if fi.Mode()&os.ModeSymlink != 0 {
+		if isLinkMode(fi.Mode()) {
 			return fmt.Errorf("%s is a symlink — refusing to write through it", cur)
 		}
 	}
@@ -621,7 +621,7 @@ func openedIsPath(root *os.Root, path string, f *os.File) error {
 	if err != nil {
 		return fmt.Errorf("looking at %s: %w", path, err)
 	}
-	if at.Mode()&os.ModeSymlink != 0 || !os.SameFile(opened, at) {
+	if isLinkMode(at.Mode()) || !os.SameFile(opened, at) {
 		return fmt.Errorf("%s %w", path, errNotOpenedPath)
 	}
 	return nil

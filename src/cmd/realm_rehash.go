@@ -70,7 +70,7 @@ func walkRealmTree(root *os.Root, top, rel string, links *[]string, visited *[]o
 	path := filepath.Join(top, manifest)
 	// A dangling link is listed too, not reported as missing.
 	fi, err := root.Lstat(manifest)
-	if err == nil && fi.Mode()&os.ModeSymlink != 0 {
+	if err == nil && isLinkMode(fi.Mode()) {
 		*links = append(*links, path)
 		return nil
 	}
@@ -99,7 +99,7 @@ func walkRealmTree(root *os.Root, top, rel string, links *[]string, visited *[]o
 		if err != nil {
 			return fmt.Errorf("reading sub-realm %s: %w", subDir, err)
 		}
-		if fi.Mode()&os.ModeSymlink != 0 {
+		if isLinkMode(fi.Mode()) {
 			*links = append(*links, subDir)
 			continue
 		}

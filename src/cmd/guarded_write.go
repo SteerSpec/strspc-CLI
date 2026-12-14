@@ -43,6 +43,14 @@ func writeBelowDir(dir, rel string, data []byte, what string) error {
 	return writeBelow(root, rel, data, what)
 }
 
+// isLinkMode reports whether an entry of mode, as Lstat or a directory
+// listing gives it, leads somewhere else: a symbolic link, or on Windows a
+// junction or other reparse point, which Lstat reports as ModeIrregular since
+// Go 1.23. Nothing is written through either.
+func isLinkMode(mode fs.FileMode) bool {
+	return mode&(fs.ModeSymlink|fs.ModeIrregular) != 0
+}
+
 // checkNoLinkBelow refuses rel when a path element below root, the last one
 // included, is a symbolic link. Elements that don't exist yet are fine.
 func checkNoLinkBelow(root *os.Root, rel string) error {
@@ -56,7 +64,7 @@ func checkNoLinkBelow(root *os.Root, rel string) error {
 		if err != nil {
 			return fmt.Errorf("looking at %s: %w", cur, err)
 		}
-		if fi.Mode()&os.ModeSymlink != 0 {
+		if isLinkMode(fi.Mode()) {
 			return fmt.Errorf("%s is a symlink — refusing to write through it", cur)
 		}
 	}
@@ -101,7 +109,7 @@ func checkProjectCache(project string) error {
 			}
 			return walkErr
 		}
-		if d.Type()&fs.ModeSymlink != 0 {
+		if isLinkMode(d.Type()) {
 			return fmt.Errorf("%s is a symlink — refusing to write through it", p)
 		}
 		return nil
