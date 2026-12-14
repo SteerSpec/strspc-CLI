@@ -336,6 +336,44 @@ func TestSafeRedirect(t *testing.T) {
 	}
 }
 
+// When another process keeps the same pinned tarball between validation
+// and the rename, and the rename fails as it does on Windows, the request
+// is served all the same: from the entry now there, or, when that isn't a
+// tarball, from the download, which isn't kept.
+func TestTarballCacheConcurrentKeep(t *testing.T) {
+	body := gzipTar(t, "a/x", "same content")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(body) }))
+	t.Cleanup(srv.Close)
+	orig := renameTarball
+	t.Cleanup(func() { renameTarball = orig })
+
+	for name, other := range map[string][]byte{"a tarball there": body, "something else there": []byte("not a tarball")} {
+		t.Run(name, func(t *testing.T) {
+			cache := &tarballCache{base: t.TempDir(), next: http.DefaultTransport}
+			dest := cachedTarball(cache, srv, "v1.0.0")
+			renameTarball = func(*os.Root, string, string) error {
+				if err := os.WriteFile(dest, other, 0o644); err != nil {
+					t.Fatal(err)
+				}
+				return errors.New("Access is denied.")
+			}
+			got, err := getTarball(t, cache, srv, "v1.0.0")
+			if err != nil || !bytes.Equal(got, body) {
+				t.Fatalf("got %v, want the tarball served", err)
+			}
+			entries, err := os.ReadDir(filepath.Dir(dest))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, e := range entries {
+				if strings.HasSuffix(e.Name(), ".tmp") {
+					t.Errorf("the temporary file %s was left", e.Name())
+				}
+			}
+		})
+	}
+}
+
 func TestNewTarballCacheClientWithoutUserCache(t *testing.T) {
 	orig := userCacheDir
 	t.Cleanup(func() { userCacheDir = orig })

@@ -145,15 +145,54 @@ func (c *tarballCache) keep(req *http.Request, rel string, resp *http.Response) 
 		_ = root.Remove(tmpName)
 		return nil, fmt.Errorf("the tarball is incomplete or not a gzip tar stream: %w", err)
 	}
-	if err := root.Rename(tmpName, rel); err != nil {
+	if err := renameTarball(root, tmpName, rel); err != nil {
+		// Another process may have kept the same pinned tarball first, and
+		// Windows refuses to rename onto it: serve the one there when it
+		// reads as a tarball (the same content), else this one, uncached.
+		if f, size, ok := c.open(rel); ok {
+			_ = root.Remove(tmpName)
+			return tarballResponse(req, f, size), nil
+		}
+		return c.serveTemp(req, root, tmpName)
+	}
+	if f, size, ok := c.open(rel); ok {
+		return tarballResponse(req, f, size), nil
+	}
+	return nil, fmt.Errorf("reading the kept tarball %s", rel)
+}
+
+// renameTarball moves a validated tarball into its entry. Package-level so
+// tests can have another process keep it first.
+var renameTarball = func(root *os.Root, from, to string) error { return root.Rename(from, to) }
+
+// serveTemp serves the validated tarball at tmpName below root without
+// keeping it: the file is removed once the response body is closed.
+func (c *tarballCache) serveTemp(req *http.Request, root *os.Root, tmpName string) (*http.Response, error) {
+	f, err := root.Open(tmpName)
+	if err != nil {
 		_ = root.Remove(tmpName)
-		return nil, fmt.Errorf("keeping the tarball: %w", err)
+		return nil, fmt.Errorf("reading the tarball: %w", err)
 	}
-	f, size, ok := c.open(rel)
-	if !ok {
-		return nil, fmt.Errorf("reading the kept tarball %s", rel)
+	fi, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		_ = root.Remove(tmpName)
+		return nil, fmt.Errorf("reading the tarball: %w", err)
 	}
-	return tarballResponse(req, f, size), nil
+	path := filepath.Join(root.Name(), tmpName)
+	return tarballResponse(req, &removeOnClose{File: f, path: path}, fi.Size()), nil
+}
+
+// removeOnClose is a file removed once closed.
+type removeOnClose struct {
+	*os.File
+	path string
+}
+
+func (r *removeOnClose) Close() error {
+	err := r.File.Close()
+	_ = os.Remove(r.path)
+	return err
 }
 
 // hostSegment turns host, the host[:port] a tarball is fetched from, into
