@@ -5,9 +5,9 @@
     "title": "Commands"
   },
   "rule_set": {
-    "version": "0.15.0",
-    "timestamp": "2026-12-11T08:21:40Z",
-    "hash": "blake3:500ddeaf9536344835bb2b98dabc9dbcf5d68766dd4721343977b9a7b1c045eb"
+    "version": "0.15.6",
+    "timestamp": "2026-12-14T11:27:33Z",
+    "hash": "blake3:9a0fd0ae8da4cee2ca378f7f1421206ac0a8785132a5cb690a20a0e6aaaeb061"
   },
   "rules": [
     {
@@ -90,7 +90,62 @@
       "added_by": "github:pleberre",
       "added_at": "2026-11-27",
       "supersedes": null
+    },
+    {
+      "id": "CMD-010",
+      "revision": 0,
+      "state": "D",
+      "body": "strspc skill MUST NOT write a file other than .claude/skills/strspc/SKILL.md below the directory it is given.",
+      "added_by": "github:pleberre",
+      "added_at": "2026-12-14",
+      "supersedes": "CMD-009"
+    },
+    {
+      "id": "CMD-011",
+      "revision": 0,
+      "state": "D",
+      "body": "A command that writes a file below a directory it is given MUST NOT write through a symbolic link below that directory.",
+      "added_by": "github:pleberre",
+      "added_at": "2026-12-14",
+      "supersedes": null
+    },
+    {
+      "id": "CMD-012",
+      "revision": 0,
+      "state": "D",
+      "body": "A command that creates a configuration, workflow, skill or Realm scaffold below a directory it is given MUST NOT replace an existing file there unless --force is given.",
+      "added_by": "github:pleberre",
+      "added_at": "2026-12-14",
+      "supersedes": null
     }
   ],
-  "notes": []
+  "notes": [
+    {
+      "id": "CMD-011/01",
+      "rule_ref": "CMD-011",
+      "type": "applies_to",
+      "content": "Every command that writes below a directory it is given: init, ci init, ci update, skill --install, realm init, realm add-subrealm, realm dep upgrade, render --output, and the rule, note and entity authoring commands.",
+      "added_by": "github:pleberre",
+      "added_at": "2026-12-14",
+      "revision": 0
+    },
+    {
+      "id": "CMD-012/01",
+      "rule_ref": "CMD-012",
+      "type": "applies_to",
+      "content": "init, ci init, skill --install, realm init and realm add-subrealm.",
+      "added_by": "github:pleberre",
+      "added_at": "2026-12-14",
+      "revision": 0
+    },
+    {
+      "id": "CMD-012/02",
+      "rule_ref": "CMD-012",
+      "type": "clarification",
+      "content": "Commands that update the files they manage create no scaffold, so CMD-012 does not bind them: ci update, realm dep upgrade, render --output, and the rule, note and entity authoring commands.",
+      "added_by": "github:pleberre",
+      "added_at": "2026-12-14",
+      "revision": 0
+    }
+  ]
 }
