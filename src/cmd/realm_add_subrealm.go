@@ -106,9 +106,8 @@ func newRealmAddSubrealmCmd() *cobra.Command {
 			}
 
 			// Set up _schema/: copy from parent if available, otherwise fetch.
-			schemaDir := filepath.Join(dir, "_schema")
-			if err := os.MkdirAll(schemaDir, 0o755); err != nil {
-				return fmt.Errorf("creating _schema/: %w", err)
+			if err := makeSchemaDir(dir); err != nil {
+				return err
 			}
 
 			parentSchemaDir := filepath.Join(parentDir, "_schema")
@@ -120,7 +119,7 @@ func newRealmAddSubrealmCmd() *cobra.Command {
 				return fmt.Errorf("parent _schema/ exists but is not a directory: %s", parentSchemaDir)
 			}
 			if statErr == nil {
-				if err := copySchemas(parentSchemaDir, schemaDir, schemaTag); err != nil {
+				if err := copySchemas(parentSchemaDir, dir, schemaTag); err != nil {
 					return err
 				}
 			} else {
@@ -128,7 +127,7 @@ func newRealmAddSubrealmCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				if err := fetchSchemas(schemaDir, tag); err != nil {
+				if err := fetchSchemas(dir, tag); err != nil {
 					return err
 				}
 			}
@@ -186,13 +185,13 @@ func newRealmAddSubrealmCmd() *cobra.Command {
 	return cmd
 }
 
-// copySchemas copies schema files from srcDir to dstDir, falling back to a
-// network fetch for any file not present in srcDir. schemaTag resolves the
-// core release to fetch from and is only called when a fetch is needed.
-func copySchemas(srcDir, dstDir string, schemaTag func() (string, error)) error {
+// copySchemas copies schema files from srcDir to the _schema/ directory of
+// the realm in realmDir, through writeBelowDir, falling back to a network
+// fetch for any file not present in srcDir. schemaTag resolves the core
+// release to fetch from and is only called when a fetch is needed.
+func copySchemas(srcDir, realmDir string, schemaTag func() (string, error)) error {
 	for _, sf := range schemaFiles {
 		src := filepath.Join(srcDir, sf.local)
-		dst := filepath.Join(dstDir, sf.local)
 
 		data, err := os.ReadFile(src)
 		if err != nil {
@@ -202,7 +201,7 @@ func copySchemas(srcDir, dstDir string, schemaTag func() (string, error)) error 
 				if tagErr != nil {
 					return tagErr
 				}
-				if fetchErr := fetchSchema(dstDir, tag, sf.local); fetchErr != nil {
+				if fetchErr := fetchSchema(realmDir, tag, sf.local); fetchErr != nil {
 					return fetchErr
 				}
 				continue
@@ -210,8 +209,8 @@ func copySchemas(srcDir, dstDir string, schemaTag func() (string, error)) error 
 			return fmt.Errorf("reading schema %s: %w", sf.local, err)
 		}
 
-		if err := os.WriteFile(dst, data, 0o644); err != nil {
-			return fmt.Errorf("writing schema %s: %w", sf.local, err)
+		if err := writeBelowDir(realmDir, filepath.Join("_schema", sf.local), data, "schema "+sf.local); err != nil {
+			return err
 		}
 	}
 	return nil

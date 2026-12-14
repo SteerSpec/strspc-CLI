@@ -74,8 +74,8 @@ func syncCoreSchemas(ctx context.Context, dir string, up *depUpgrade, subRealms 
 		}
 		// Recorded first: a write that fails partway has already truncated the file.
 		done = append(done, schemaSync{path: rel, original: have})
-		if err := root.WriteFile(rel, want, 0o644); err != nil {
-			return done, fmt.Errorf("writing %s: %w", rel, err)
+		if err := writeBelow(root, rel, want, rel); err != nil {
+			return done, err
 		}
 	}
 	return done, nil
@@ -146,7 +146,7 @@ func restoreSchemas(dir string, synced []schemaSync) error {
 	}
 	defer func() { _ = root.Close() }()
 	for _, s := range synced {
-		if err := root.WriteFile(s.path, s.original, 0o644); err != nil {
+		if err := writeBelow(root, s.path, s.original, s.path); err != nil {
 			return fmt.Errorf("restoring %s: %w", s.path, err)
 		}
 	}

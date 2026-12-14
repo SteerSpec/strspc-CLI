@@ -5,9 +5,9 @@
     "title": "Commands"
   },
   "rule_set": {
-    "version": "0.15.0",
-    "timestamp": "2026-12-11T08:21:40Z",
-    "hash": "blake3:500ddeaf9536344835bb2b98dabc9dbcf5d68766dd4721343977b9a7b1c045eb"
+    "version": "0.15.6",
+    "timestamp": "2026-12-14T13:30:55Z",
+    "hash": "blake3:73049c9a0656d816466fbe11c9d25d1c4a05324bd7467f322686dd3207871ad0"
   },
   "rules": [
     {
@@ -90,7 +90,62 @@
       "added_by": "github:pleberre",
       "added_at": "2026-11-27",
       "supersedes": null
+    },
+    {
+      "id": "CMD-010",
+      "revision": 0,
+      "state": "D",
+      "body": "strspc skill MUST NOT write a file other than .claude/skills/strspc/SKILL.md below the directory it is given.",
+      "added_by": "github:pleberre",
+      "added_at": "2026-12-14",
+      "supersedes": "CMD-009"
+    },
+    {
+      "id": "CMD-011",
+      "revision": 0,
+      "state": "D",
+      "body": "A command that writes a file below a directory it is given MUST NOT write through a symbolic link below that directory.",
+      "added_by": "github:pleberre",
+      "added_at": "2026-12-14",
+      "supersedes": null
+    },
+    {
+      "id": "CMD-012",
+      "revision": 0,
+      "state": "D",
+      "body": "A command that creates a configuration, workflow, skill or Realm scaffold below a directory it is given MUST NOT replace an existing file there unless --force is given.",
+      "added_by": "github:pleberre",
+      "added_at": "2026-12-14",
+      "supersedes": null
     }
   ],
-  "notes": []
+  "notes": [
+    {
+      "id": "CMD-011/01",
+      "rule_ref": "CMD-011",
+      "type": "applies_to",
+      "content": "Every command that writes a file below a directory it is given: init, ci init, ci update, skill --install, check, sync, render, realm init, realm add, realm add-subrealm, realm rehash, realm rewrite-added-by, realm contributor add, realm contributor remove, realm dep add, realm dep remove, realm dep upgrade, realm note add, realm note update, realm standards add, realm standards remove, realm standards update, entity add, entity rehash, entity standards add, entity standards remove, entity standards update, rule add, rule update, rule promote, rule retire, rule supersede, rule terminate, rule abandon, note add and note update.",
+      "added_by": "github:pleberre",
+      "added_at": "2026-12-14",
+      "revision": 0
+    },
+    {
+      "id": "CMD-012/01",
+      "rule_ref": "CMD-012",
+      "type": "applies_to",
+      "content": "The files these commands refuse to replace without --force: .strspc/config.yaml and .strspc/.gitignore for init; .strspc/config.yaml, .strspc/.gitignore and the workflow files it writes for ci init; .claude/skills/strspc/SKILL.md for skill --install; realm.json for realm init and realm add-subrealm.",
+      "added_by": "github:pleberre",
+      "added_at": "2026-12-14",
+      "revision": 0
+    },
+    {
+      "id": "CMD-012/02",
+      "rule_ref": "CMD-012",
+      "type": "clarification",
+      "content": "Files strspc manages and refreshes are not a scaffold, so CMD-012 does not bind their rewrite: the vendored _schema/ files of a Realm, which realm init and realm add-subrealm refresh, and the files ci update, realm dep upgrade, render and the rule, note and entity authoring commands update.",
+      "added_by": "github:pleberre",
+      "added_at": "2026-12-14",
+      "revision": 0
+    }
+  ]
 }

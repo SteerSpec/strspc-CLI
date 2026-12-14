@@ -104,6 +104,14 @@ func entityIDFromRuleID(ruleID string) (string, error) {
 // --dir. The write replaces the file by rename, so a link swapped in after the
 // check is replaced, not written through.
 func loadModifySaveEntity(ctx context.Context, entityPath string, mutate func(*entity.File) error) error {
+	return loadModifySaveEntityIn(ctx, "", entityPath, mutate)
+}
+
+// loadModifySaveEntityIn is loadModifySaveEntity for entityPath below base,
+// the directory the command was given: the write refuses a link on any
+// directory between them (replaceFileBelow). base "" is the file's own
+// directory.
+func loadModifySaveEntityIn(ctx context.Context, base, entityPath string, mutate func(*entity.File) error) error {
 	if link, err := isLinkPath(entityPath); err != nil {
 		return fmt.Errorf("loading entity file: %w", err)
 	} else if link {
@@ -126,7 +134,7 @@ func loadModifySaveEntity(ctx context.Context, entityPath string, mutate func(*e
 		return fmt.Errorf("interrupted before writing %s: %w", entityPath, err)
 	}
 
-	return replaceEntityFile(entityPath, f)
+	return replaceEntityFileBelow(base, entityPath, f)
 }
 
 // linkedEntityError refuses to edit an entity file that is a symbolic link.
@@ -142,7 +150,7 @@ func isLinkPath(path string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return fi.Mode()&os.ModeSymlink != 0, nil
+	return isLinkEntry(path, fi.Mode()), nil
 }
 
 // replaceEntityFile writes f to path as indented JSON with a trailing newline,
@@ -150,23 +158,51 @@ func isLinkPath(path string) (bool, error) {
 // follows a link, so a link swapped in after isLinkPath looked is replaced,
 // not written through. The file keeps its permissions.
 func replaceEntityFile(path string, f *entity.File) error {
+	return replaceEntityFileBelow("", path, f)
+}
+
+// replaceEntityFileBelow is replaceEntityFile for path below base, the
+// directory the command was given (replaceFileBelow).
+func replaceEntityFileBelow(base, path string, f *entity.File) error {
 	data, err := marshalJSON(f)
 	if err != nil {
 		return fmt.Errorf("marshaling entity file: %w", err)
 	}
-	return replaceFile(path, data, "entity file")
+	return replaceFileBelow(base, path, data, "entity file")
 }
 
 // replaceFile writes data to path by way of a temporary file in the same
 // directory and a rename, as replaceEntityFile does; what names the file in an
 // error.
 func replaceFile(path string, data []byte, what string) error {
-	root, err := os.OpenRoot(filepath.Dir(path))
+	return replaceFileBelow("", path, data, what)
+}
+
+// replaceFileBelow is replaceFile for path below base, the directory the
+// command was given: the root is base, and no directory between base and the
+// file may be a symbolic link (checkNoLinkBelow), so a linked sub-realm or
+// entity directory can't take the write out of the tree. The file itself may
+// be a link, which the rename replaces rather than writes through. base ""
+// is the file's own directory.
+func replaceFileBelow(base, path string, data []byte, what string) error {
+	if base == "" {
+		base = filepath.Dir(path)
+	}
+	rel, err := filepath.Rel(base, path)
+	if err != nil || !filepath.IsLocal(rel) {
+		return fmt.Errorf("writing %s: %s is not below %s", what, path, base)
+	}
+	root, err := os.OpenRoot(base)
 	if err != nil {
 		return fmt.Errorf("writing %s: %w", what, err)
 	}
 	defer func() { _ = root.Close() }()
-	return replaceFileIn(root, filepath.Base(path), data, what)
+	if dir := filepath.Dir(rel); dir != "." {
+		if err := checkNoLinkBelow(root, dir); err != nil {
+			return fmt.Errorf("writing %s: %w", what, err)
+		}
+	}
+	return replaceFileIn(root, rel, data, what)
 }
 
 // replaceFileIn writes data to name, a path relative to root, by way of a
@@ -224,6 +260,9 @@ func createTempIn(root *os.Root, name string) (*os.File, string, error) {
 type entityTarget struct {
 	path  string
 	subID string
+	// base is the directory the command was given (--dir), which path lies
+	// below; the write refuses a link on any directory between them.
+	base string
 }
 
 // findSubEntity returns the sub-entity with the given EUID, searching nested
@@ -275,15 +314,15 @@ func resolveTarget(dir, euid string, followLinks bool) (entityTarget, error) {
 	topPath := resolveEntityPath(dir, euid)
 	if followLinks {
 		if _, err := os.Stat(topPath); err == nil {
-			return entityTarget{path: topPath}, nil
+			return entityTarget{path: topPath, base: dir}, nil
 		}
 	} else if fi, err := os.Lstat(topPath); err == nil {
 		// Lstat, not Stat: a link that points nowhere is still a link,
 		// refused as one rather than reported as a missing entity.
-		if fi.Mode()&os.ModeSymlink != 0 {
+		if isLinkEntry(topPath, fi.Mode()) {
 			return entityTarget{}, linkedEntityError(topPath)
 		}
-		return entityTarget{path: topPath}, nil
+		return entityTarget{path: topPath, base: dir}, nil
 	}
 
 	var matches []string
@@ -308,14 +347,14 @@ func resolveTarget(dir, euid string, followLinks bool) (entityTarget, error) {
 		// file before calling back), so a sub-entity can be found in one;
 		// refuse it here, before anything else reads or writes it.
 		if followLinks {
-			return entityTarget{path: matches[0], subID: euid}, nil
+			return entityTarget{path: matches[0], subID: euid, base: dir}, nil
 		}
 		if link, err := isLinkPath(matches[0]); err != nil {
 			return entityTarget{}, fmt.Errorf("loading entity file: %w", err)
 		} else if link {
 			return entityTarget{}, linkedEntityError(matches[0])
 		}
-		return entityTarget{path: matches[0], subID: euid}, nil
+		return entityTarget{path: matches[0], subID: euid, base: dir}, nil
 	default:
 		return entityTarget{}, fmt.Errorf("sub-entity %q is defined in %d files under %s: %s", euid, len(matches), dir, strings.Join(matches, ", "))
 	}
@@ -342,14 +381,14 @@ func resolveSubEntityOf(ctx context.Context, dir, parentID, subID string) (entit
 	if findSubEntity(scope, subID) == nil {
 		return entityTarget{}, fmt.Errorf("sub-entity %q not found under %q in %s", subID, parentID, parent.path)
 	}
-	return entityTarget{path: parent.path, subID: subID}, nil
+	return entityTarget{path: parent.path, subID: subID, base: parent.base}, nil
 }
 
 // modifyEntity loads the target's file, applies mutate to the target entity
 // (the file itself or a nested sub-entity), refreshes the parent's rule_set
 // metadata when a sub-entity changed, and writes the file back.
 func modifyEntity(ctx context.Context, t entityTarget, mutate func(target *entity.File) error) error {
-	return loadModifySaveEntity(ctx, t.path, func(f *entity.File) error {
+	return loadModifySaveEntityIn(ctx, t.base, t.path, func(f *entity.File) error {
 		target := f
 		var ancestors []*entity.File // innermost first, excluding target
 		if t.subID != "" {

@@ -67,6 +67,10 @@ func newSyncCmd() *cobra.Command {
 				}
 			}
 
+			// The resolver writes below .strspc/cache: no link on the way, or in it.
+			if err := checkProjectCache(cwd); err != nil {
+				return err
+			}
 			opts := []ruleresolve.Option{
 				ruleresolve.WithBaseDir(cwd),
 				// Same cache as `strspc check` (SPEC §6.3): remote sources land under .strspc/cache/github/.
