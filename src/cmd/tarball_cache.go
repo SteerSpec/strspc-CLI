@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -68,11 +67,13 @@ func newTarballCacheClient() *http.Client {
 	}
 }
 
-// safeRedirect follows a redirect only to https, or http on a loopback
-// host, and stops after 10, for every request check's fetcher sends,
-// whether the cache answers it or passes it on.
+// safeRedirect follows a redirect only to https, and stops after 10, for
+// every request check's fetcher sends, whether the cache answers it or
+// passes it on. http to a loopback host is followed only when the request
+// started on a loopback host, a local server such as a test's: from GitHub,
+// a redirect is followed over https only.
 func safeRedirect(r *http.Request, via []*http.Request) error {
-	if !safeScheme(r) {
+	if !safeScheme(r) || (strings.EqualFold(r.URL.Scheme, "http") && (len(via) == 0 || !isLoopbackHost(via[0].URL.Hostname()))) {
 		return fmt.Errorf("refusing redirect to %s", r.URL.Redacted())
 	}
 	if len(via) >= 10 {
@@ -293,12 +294,7 @@ func safeScheme(r *http.Request) bool {
 	case "https":
 		return true
 	case "http":
-		host := r.URL.Hostname()
-		if strings.EqualFold(host, "localhost") {
-			return true
-		}
-		ip := net.ParseIP(host)
-		return ip != nil && ip.IsLoopback()
+		return isLoopbackHost(r.URL.Hostname())
 	}
 	return false
 }

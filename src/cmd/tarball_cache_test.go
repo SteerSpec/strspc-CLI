@@ -309,6 +309,33 @@ func TestTarballCacheClientRedirectPolicy(t *testing.T) {
 	}
 }
 
+// http on a loopback host is followed only from a loopback origin: from
+// GitHub, a redirect stays on https.
+func TestSafeRedirect(t *testing.T) {
+	req := func(raw string) *http.Request {
+		u, err := url.Parse(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &http.Request{URL: u}
+	}
+	for _, tc := range []struct {
+		from, to string
+		ok       bool
+	}{
+		{"https://api.github.com/repos/a/b/tarball/v1.0.0", "https://codeload.github.com/a/b", true},
+		{"https://api.github.com/repos/a/b/tarball/v1.0.0", "http://127.0.0.1:8080/x", false},
+		{"https://api.github.com/repos/a/b/tarball/v1.0.0", "http://example.com/x", false},
+		{"http://127.0.0.1:9/repos/a/b/tarball/v1.0.0", "http://127.0.0.1:9/codeload", true},
+		{"http://127.0.0.1:9/repos/a/b/tarball/v1.0.0", "http://example.com/x", false},
+	} {
+		err := safeRedirect(req(tc.to), []*http.Request{req(tc.from)})
+		if (err == nil) != tc.ok {
+			t.Errorf("%s -> %s: %v, want ok=%v", tc.from, tc.to, err, tc.ok)
+		}
+	}
+}
+
 func TestNewTarballCacheClientWithoutUserCache(t *testing.T) {
 	orig := userCacheDir
 	t.Cleanup(func() { userCacheDir = orig })
