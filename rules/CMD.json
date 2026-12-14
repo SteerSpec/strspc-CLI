@@ -6,8 +6,8 @@
   },
   "rule_set": {
     "version": "0.15.6",
-    "timestamp": "2026-12-14T11:27:33Z",
-    "hash": "blake3:9a0fd0ae8da4cee2ca378f7f1421206ac0a8785132a5cb690a20a0e6aaaeb061"
+    "timestamp": "2026-12-14T12:49:25Z",
+    "hash": "blake3:9112af7292e0b759c9e33d06654580dabb890ea4ce723af5b802ff676f022e45"
   },
   "rules": [
     {
@@ -124,7 +124,7 @@
       "id": "CMD-011/01",
       "rule_ref": "CMD-011",
       "type": "applies_to",
-      "content": "Every command that writes below a directory it is given: init, ci init, ci update, skill --install, realm init, realm add-subrealm, realm dep upgrade, render --output, and the rule, note and entity authoring commands.",
+      "content": "Every command that writes a file below a directory it is given: init, ci init, ci update, skill --install, check, sync, render, realm init, realm add, realm add-subrealm, realm rehash, realm rewrite-added-by, realm contributor add, realm contributor remove, realm dep add, realm dep remove, realm dep upgrade, realm note add, realm note update, realm standards add, realm standards remove, realm standards update, entity add, entity rehash, entity standards add, entity standards remove, entity standards update, rule add, rule update, rule promote, rule retire, rule supersede, rule terminate, rule abandon, note add and note update.",
       "added_by": "github:pleberre",
       "added_at": "2026-12-14",
       "revision": 0
