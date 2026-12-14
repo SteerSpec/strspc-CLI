@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Masterminds/semver/v3"
 	"github.com/SteerSpec/strspc-manager/src/ruleeval/jev"
 	"gopkg.in/yaml.v3"
 
@@ -329,8 +330,9 @@ Examples:
 					writeln(w, descStyle.Render("The check passes no API key: the organization's strspc-required gate evaluates each pull request. Set the gate's variables with strspc ci gate."))
 				} else {
 					writeln(w, descStyle.Render("Add an "+ciKeySecret(provider)+" repository secret to enable AI evaluation."))
-					if p := lookupEvalProvider(provider); p.experimental {
-						writeln(w, descStyle.Render(fmt.Sprintf("The %s provider is experimental: SteerSpec/.github's strspc-check.yml must accept the %s secret at the --workflow-ref you use.", p.name, p.keyEnv)))
+					if p := lookupEvalProvider(provider); p.workflowSince != "" && workflowRefBelow(workflowRef, p.workflowSince) {
+						writeln(w, descStyle.Render(fmt.Sprintf("SteerSpec/.github's strspc-check.yml accepts the %s secret from v%s; --workflow-ref %s is older, so the check can't pass it.",
+							p.keyEnv, p.workflowSince, workflowRef)))
 					}
 				}
 			}
@@ -698,4 +700,32 @@ func withTriageBlock(config string, t *triageConfig) string {
 	}
 	const anchor = "\n\n# Local cache settings"
 	return strings.Replace(config, anchor, "\n"+strings.TrimSuffix(b.String(), "\n")+anchor, 1)
+}
+
+// workflowRefTag matches a --workflow-ref that is a release tag of
+// SteerSpec/.github: v<major>.<minor>, with an optional .<patch>.
+var workflowRefTag = regexp.MustCompile(`^v(\d+)\.(\d+)(?:\.(\d+))?$`)
+
+// workflowRefBelow reports whether ref, a --workflow-ref, is a release tag
+// older than since (X.Y.Z). A major tag such as v1 follows the latest
+// release of that major, and a branch or a commit can't be told apart from
+// a later release, so neither counts as older.
+func workflowRefBelow(ref, since string) bool {
+	m := workflowRefTag.FindStringSubmatch(ref)
+	if m == nil {
+		return false
+	}
+	patch := m[3]
+	if patch == "" {
+		patch = "0"
+	}
+	v, err := semver.StrictNewVersion(m[1] + "." + m[2] + "." + patch)
+	if err != nil {
+		return false
+	}
+	first, err := semver.StrictNewVersion(since)
+	if err != nil {
+		return false
+	}
+	return v.LessThan(first)
 }
