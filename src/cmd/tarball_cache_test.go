@@ -281,6 +281,34 @@ func TestTarballExpansionBounded(t *testing.T) {
 	}
 }
 
+// check's fetcher client refuses a redirect to plain http elsewhere also for
+// a request the cache passes through, and stops after 10 redirects.
+func TestTarballCacheClientRedirectPolicy(t *testing.T) {
+	hops := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/acme/lib/releases/latest":
+			http.Redirect(w, r, "http://example.com/latest", http.StatusFound)
+		case "/loop":
+			hops++
+			http.Redirect(w, r, "/loop", http.StatusFound)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	client := newTarballCacheClient()
+	if client == nil {
+		t.Fatal("no client")
+	}
+	if _, err := client.Get(srv.URL + "/repos/acme/lib/releases/latest"); err == nil || !strings.Contains(err.Error(), "refusing redirect") {
+		t.Errorf("got %v, want the plain-http redirect refused", err)
+	}
+	if _, err := client.Get(srv.URL + "/loop"); err == nil || !strings.Contains(err.Error(), "stopped after") {
+		t.Errorf("got %v, want the redirects stopped", err)
+	}
+}
+
 func TestNewTarballCacheClientWithoutUserCache(t *testing.T) {
 	orig := userCacheDir
 	t.Cleanup(func() { userCacheDir = orig })

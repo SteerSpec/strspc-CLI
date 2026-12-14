@@ -62,9 +62,23 @@ func newTarballCacheClient() *http.Client {
 		return nil
 	}
 	return &http.Client{
-		Timeout:   60 * time.Second,
-		Transport: &tarballCache{base: base, next: http.DefaultTransport, timeout: 60 * time.Second},
+		Timeout:       60 * time.Second,
+		Transport:     &tarballCache{base: base, next: http.DefaultTransport, timeout: 60 * time.Second},
+		CheckRedirect: safeRedirect,
 	}
+}
+
+// safeRedirect follows a redirect only to https, or http on a loopback
+// host, and stops after 10, for every request check's fetcher sends,
+// whether the cache answers it or passes it on.
+func safeRedirect(r *http.Request, via []*http.Request) error {
+	if !safeScheme(r) {
+		return fmt.Errorf("refusing redirect to %s", r.URL.Redacted())
+	}
+	if len(via) >= 10 {
+		return fmt.Errorf("stopped after %d redirects", len(via))
+	}
+	return nil
 }
 
 func (c *tarballCache) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -264,17 +278,9 @@ func validTarball(r io.Reader) error {
 // tarball to codeload) only to https, or http on a loopback host.
 func (c *tarballCache) fetch(req *http.Request) (*http.Response, error) {
 	client := &http.Client{
-		Transport: c.next,
-		Timeout:   c.timeout,
-		CheckRedirect: func(r *http.Request, via []*http.Request) error {
-			if !safeScheme(r) {
-				return fmt.Errorf("refusing redirect to %s", r.URL.Redacted())
-			}
-			if len(via) >= 10 {
-				return fmt.Errorf("stopped after %d redirects", len(via))
-			}
-			return nil
-		},
+		Transport:     c.next,
+		Timeout:       c.timeout,
+		CheckRedirect: safeRedirect,
 	}
 	out := req.Clone(req.Context())
 	out.RequestURI = ""
