@@ -222,6 +222,8 @@ func TestRealmDepUpgradeValidatesAgainstTheNewPin(t *testing.T) {
 func TestRealmValidateCoreUsesItsOwnSchemas(t *testing.T) {
 	dir := t.TempDir()
 	pinnedRealm(t, dir, "")
+	// The core realm itself, which pins no core (RM034 exempts it).
+	editRealmJSON(t, dir, func(m map[string]any) { m["realm"].(map[string]any)["id"] = coreRealmID })
 	for _, name := range []string{"realm.v1.schema.json", "entity.v1.schema.json", "bootstrap.schema.json"} {
 		if err := os.WriteFile(filepath.Join(dir, "_schema", name), []byte(rejectSchema), 0o644); err != nil {
 			t.Fatal(err)

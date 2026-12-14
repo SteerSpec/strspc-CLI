@@ -47,7 +47,7 @@ func TestStandardsAddRefusesOldCore(t *testing.T) {
 		{"realm", "standards", "add"},
 		{"entity", "standards", "add", "MYE"},
 	} {
-		args = append(args, "--id", "iso.27001", "--relation", "implements", "--dir", dir)
+		args = append(args, "--id", "iso.27001", "--relation", "implements", "--version", "2022", "--dir", dir)
 		_, err := testutil.ExecuteCommand(NewRootCmd(), args...)
 		if err == nil || !strings.Contains(err.Error(), "1.14.0") || !strings.Contains(err.Error(), "realm dep upgrade dev.steerspec.core --to 1.15.0 --dir "+shellQuote(dir)+"`") {
 			t.Errorf("%s: error = %v, want a refusal naming the pin and the upgrade", args[0], err)
@@ -65,7 +65,7 @@ func TestStandardsAddRefusesOldCore(t *testing.T) {
 		{"realm", "standards", "add"},
 		{"entity", "standards", "add", "MYE"},
 	} {
-		args = append(args, "--id", "iso.27001", "--relation", "implements", "--dir", dir)
+		args = append(args, "--id", "iso.27001", "--relation", "implements", "--version", "2022", "--dir", dir)
 		if _, err := testutil.ExecuteCommand(NewRootCmd(), args...); err != nil {
 			t.Errorf("%s: unexpected error: %v", args[0], err)
 		}

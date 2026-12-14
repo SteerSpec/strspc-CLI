@@ -27,6 +27,7 @@ func setupValidateInherit(t *testing.T) (rules, lib string) {
 	for _, d := range []string{rules, lib} {
 		writeFile(t, d, "_schema/entity.v1.schema.json", `{"$id": "entity-v1"}`)
 	}
+	withCoreDep(t, rules)
 	return rules, lib
 }
 
@@ -152,6 +153,7 @@ func TestRealmValidateUnloadableDependencyWarns(t *testing.T) {
 	dir := t.TempDir()
 	writeRealmManifest(t, dir, "dev.app", `{"realm_id": "dev.lib", "version": "1.0.0", "source": "../missing/"}`)
 	writeFile(t, dir, "_schema/entity.v1.schema.json", `{"$id": "entity-v1"}`)
+	withCoreDep(t, dir)
 
 	codes, err := validateCodes(t, dir)
 	if err != nil || codes["RR002"] != result.Warning {

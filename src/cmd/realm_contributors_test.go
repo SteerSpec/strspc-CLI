@@ -51,7 +51,7 @@ func TestRealmWritesKeepContributors(t *testing.T) {
 			return []string{"realm", "dep", "upgrade", "--dir", dir}
 		}},
 		{"standards add", newRealm, func(dir string) []string {
-			return []string{"realm", "standards", "add", "--id", "owasp.asvs", "--relation", "implements", "--dir", dir}
+			return []string{"realm", "standards", "add", "--id", "owasp.asvs", "--relation", "implements", "--version", "4.0.3", "--dir", dir}
 		}},
 		{"standards remove", func(t *testing.T) string {
 			dir := newRealm(t)
@@ -112,6 +112,7 @@ func TestRealmValidateAcceptsContributors(t *testing.T) {
 			}
 		}
 		editRealmJSON(t, dir, edit)
+		withCoreDep(t, dir)
 		return testutil.ExecuteCommand(NewRootCmd(), "realm", "validate", dir)
 	}
 

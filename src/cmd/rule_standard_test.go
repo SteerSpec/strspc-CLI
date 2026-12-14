@@ -95,6 +95,7 @@ func TestRuleAddStandard(t *testing.T) {
 	}
 	assertFileHashFresh(t, dir, "V01")
 
+	withCoreDep(t, dir)
 	for _, args := range [][]string{{"realm", "validate", dir, "--strict"}, {"lint", dir, "--strict"}} {
 		if out, err := testutil.ExecuteCommand(NewRootCmd(), args...); err != nil {
 			t.Errorf("%v: %v\n%s", args, err, out)

@@ -23,7 +23,7 @@ var realmManifestCommands = [][]string{
 	{"realm", "contributor", "add", "github:alice"},
 	{"realm", "contributor", "remove", "github:alice"},
 	{"realm", "contributor", "list"},
-	{"realm", "standards", "add", "--id", "owasp.asvs", "--relation", "implements"},
+	{"realm", "standards", "add", "--id", "owasp.asvs", "--relation", "implements", "--version", "4.0.3"},
 	{"realm", "standards", "remove", "--id", "owasp.asvs"},
 	{"realm", "standards", "list"},
 	{"realm", "standards", "update", "--id", "owasp.asvs", "--version", "5.0.0"},
