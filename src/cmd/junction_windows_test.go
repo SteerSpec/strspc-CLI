@@ -2,20 +2,25 @@ package cmd
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 )
 
-// junctionTo makes path a directory junction to target, or skips t when the
-// system can't make one.
+// junctionTo makes path a directory junction to target with makeJunction,
+// through the reparse point API and no shell, creating path's parent first.
+// It never skips: a junction that can't be made fails the test, in CI too.
 func junctionTo(t *testing.T, target, path string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := exec.Command("cmd", "/c", "mklink", "/J", path, target).CombinedOutput(); err != nil {
-		t.Skipf("can't make a junction here: %v: %s", err, out)
+	abs, err := filepath.Abs(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	makeJunction(t, path, abs)
+	if fi, err := os.Lstat(path); err != nil || !isLinkMode(fi.Mode()) {
+		t.Fatalf("%s isn't reported as a junction: %v %v", path, fi, err)
 	}
 }
 
