@@ -82,7 +82,7 @@ func TestRenderFileErrors(t *testing.T) {
 	}{
 		{"unparsable file", []string{notJSON}, "parsing entity JSON"},
 		{"output is a file", []string{"testdata/basic.json", "-o", aFile(t)}, "creating output directory"},
-		{"output file is a directory", []string{"testdata/basic.json", "-o", outWithDir}, "creating "},
+		{"output file is a directory", []string{"testdata/basic.json", "-o", outWithDir}, "writing "},
 		{"template fails to execute", []string{"testdata/basic.json", "--template", writeTemplate(t, "{{.Nope}}")}, "executing template"},
 		{"json: unparsable file", []string{notJSON, "--json"}, "parsing entity JSON"},
 		{"json: schema mismatch", []string{"testdata/basic.json", "--json", "--schema-version", "v2"}, "basic.json"},
@@ -157,7 +157,7 @@ func TestRenderDirectoryErrors(t *testing.T) {
 		{"no entity files", []string{empty, "-o", t.TempDir()}, "no entity JSON files found"},
 		{"every file skipped", []string{onlyBad, "-o", t.TempDir()}, "were skipped"},
 		{"output is a file", []string{"testdata/", "-o", aFile(t)}, "creating output directory"},
-		{"output file is a directory", []string{renderTree(t, nil), "-o", outWithDir}, "creating "},
+		{"output file is a directory", []string{renderTree(t, nil), "-o", outWithDir}, "writing "},
 		{"template fails to execute", []string{renderTree(t, nil), "-o", t.TempDir(), "--template", writeTemplate(t, "{{.Nope}}")}, "rendering "},
 		{"realm manifest does not load", []string{brokenRealm, "-o", t.TempDir()}, "realm.json"},
 		{"json: no entity files", []string{empty, "--json", "-o", t.TempDir()}, "no entity JSON files found"},

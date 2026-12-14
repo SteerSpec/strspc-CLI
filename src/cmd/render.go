@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -137,20 +138,26 @@ func renderFile(cmd *cobra.Command, newRenderer rendererFactory, path, outputDir
 		return r.Render(cmd.OutOrStdout(), ef)
 	}
 
+	var buf bytes.Buffer
+	if err := r.Render(&buf, ef); err != nil {
+		return err
+	}
+	base := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+	return writeRenderOutput(outputDir, base+".md", buf.Bytes())
+}
+
+// writeRenderOutput writes data to rel below outputDir, the directory
+// render --output is given (or, for a directory rendered in place, the input
+// directory). The output may live anywhere, so that directory itself is
+// followed like any path typed on the command line; what lies below it is
+// written as init and ci init write theirs (writeBelowDir): a file there is
+// replaced, as render always regenerates its output, but never through a
+// symbolic link, and no directory on the way may be one.
+func writeRenderOutput(outputDir, rel string, data []byte) error {
 	if err := os.MkdirAll(outputDir, 0o755); err != nil {
 		return fmt.Errorf("creating output directory: %w", err)
 	}
-
-	base := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
-	outPath := filepath.Join(outputDir, base+".md")
-
-	f, err := os.Create(outPath)
-	if err != nil {
-		return fmt.Errorf("creating %s: %w", outPath, err)
-	}
-	defer func() { _ = f.Close() }()
-
-	return r.Render(f, ef)
+	return writeBelowDir(outputDir, rel, data, filepath.Join(outputDir, rel))
 }
 
 func renderDirectory(cmd *cobra.Command, newRenderer rendererFactory, dir, outputDir, schemaVersion string) error {
@@ -202,34 +209,25 @@ func renderDirectory(cmd *cobra.Command, newRenderer rendererFactory, dir, outpu
 			return fmt.Errorf("computing relative path: %w", relErr)
 		}
 
-		target := outputDir
-		if target == "" {
-			target = filepath.Dir(path)
-		} else {
-			target = filepath.Join(target, filepath.Dir(relPath))
+		// Below --output, or next to the input file in the directory given.
+		outRoot := outputDir
+		if outRoot == "" {
+			outRoot = dir
 		}
-
-		if mkErr := os.MkdirAll(target, 0o755); mkErr != nil {
-			return fmt.Errorf("creating output directory: %w", mkErr)
-		}
-
 		base := strings.TrimSuffix(filepath.Base(relPath), filepath.Ext(relPath))
-		outPath := filepath.Join(target, base+".md")
+		outRel := filepath.Join(filepath.Dir(relPath), base+".md")
 
 		r, rErr := newRenderer(path, ef)
 		if rErr != nil {
 			return fmt.Errorf("%s: %w", path, rErr)
 		}
 
-		f, createErr := os.Create(outPath)
-		if createErr != nil {
-			return fmt.Errorf("creating %s: %w", outPath, createErr)
-		}
-
-		renderErr := r.Render(f, ef)
-		_ = f.Close()
-		if renderErr != nil {
+		var buf bytes.Buffer
+		if renderErr := r.Render(&buf, ef); renderErr != nil {
 			return fmt.Errorf("rendering %s: %w", path, renderErr)
+		}
+		if writeErr := writeRenderOutput(outRoot, outRel, buf.Bytes()); writeErr != nil {
+			return writeErr
 		}
 
 		rendered++
@@ -285,13 +283,8 @@ func renderFileJSON(cmd *cobra.Command, chains *chainResolver, path, outputDir, 
 		return nil
 	}
 
-	if err := os.MkdirAll(outputDir, 0o755); err != nil {
-		return fmt.Errorf("creating output directory: %w", err)
-	}
-
 	base := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
-	outPath := filepath.Join(outputDir, base+".json")
-	return os.WriteFile(outPath, append(data, '\n'), 0o644)
+	return writeRenderOutput(outputDir, base+".json", append(data, '\n'))
 }
 
 func renderDirectoryJSON(cmd *cobra.Command, chains *chainResolver, dir, outputDir, schemaVersion string) error {
@@ -360,17 +353,10 @@ func renderDirectoryJSON(cmd *cobra.Command, chains *chainResolver, dir, outputD
 			return fmt.Errorf("computing relative path: %w", relErr)
 		}
 
-		target := filepath.Join(outputDir, filepath.Dir(relPath))
-
-		if mkErr := os.MkdirAll(target, 0o755); mkErr != nil {
-			return fmt.Errorf("creating output directory: %w", mkErr)
-		}
-
 		base := strings.TrimSuffix(filepath.Base(relPath), filepath.Ext(relPath))
-		outPath := filepath.Join(target, base+".json")
-
-		if writeErr := os.WriteFile(outPath, append(data, '\n'), 0o644); writeErr != nil {
-			return fmt.Errorf("writing %s: %w", outPath, writeErr)
+		outRel := filepath.Join(filepath.Dir(relPath), base+".json")
+		if writeErr := writeRenderOutput(outputDir, outRel, append(data, '\n')); writeErr != nil {
+			return writeErr
 		}
 
 		rendered++

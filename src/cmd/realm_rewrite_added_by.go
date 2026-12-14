@@ -212,7 +212,7 @@ func rewriteRealmNotes(v *schemaValidator, dir string, m map[string]string, gith
 			if err := v.ctx.Err(); err != nil {
 				return nil, fmt.Errorf("interrupted before writing %s: %w", path, err)
 			}
-			if err := replaceFileIn(root, manifest, out, "realm.json"); err != nil {
+			if err := writeBelow(root, manifest, out, "realm.json"); err != nil {
 				return nil, err
 			}
 		}

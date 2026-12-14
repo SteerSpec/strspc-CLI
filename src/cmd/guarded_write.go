@@ -1,0 +1,81 @@
+package cmd
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// writeBelow writes data to rel, a path below root, the way init, ci init
+// and skill write their files: no directory on the way below root, nor the
+// file itself, may be a symbolic link (checkNoLinkBelow), missing
+// directories are created inside root, and the file is replaced through a
+// temporary file and a rename (replaceFileIn), so an existing regular file is
+// replaced and never written through.
+func writeBelow(root *os.Root, rel string, data []byte, what string) error {
+	rel = filepath.Clean(rel)
+	if err := checkNoLinkBelow(root, rel); err != nil {
+		return fmt.Errorf("writing %s: %w", what, err)
+	}
+	if dir := filepath.Dir(rel); dir != "." {
+		if err := root.MkdirAll(dir, 0o755); err != nil {
+			return fmt.Errorf("writing %s: %w", what, err)
+		}
+	}
+	return replaceFileIn(root, rel, data, what)
+}
+
+// writeBelowDir is writeBelow for the directory dir, which is created if
+// missing. dir is what the user gave, so it is followed like any path typed
+// on the command line; only what lies below it is checked.
+func writeBelowDir(dir, rel string, data []byte, what string) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("creating %s: %w", dir, err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return fmt.Errorf("opening %s: %w", dir, err)
+	}
+	defer func() { _ = root.Close() }()
+	return writeBelow(root, rel, data, what)
+}
+
+// checkNoLinkBelow refuses rel when a path element below root, the last one
+// included, is a symbolic link. Elements that don't exist yet are fine.
+func checkNoLinkBelow(root *os.Root, rel string) error {
+	cur := ""
+	for _, part := range strings.Split(filepath.ToSlash(rel), "/") {
+		cur = filepath.Join(cur, part)
+		fi, err := root.Lstat(cur)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("looking at %s: %w", cur, err)
+		}
+		if fi.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("%s is a symlink — refusing to write through it", cur)
+		}
+	}
+	return nil
+}
+
+// makeSchemaDir creates the _schema/ directory of the realm in realmDir,
+// which must not be a symbolic link, before its schemas are written there.
+func makeSchemaDir(realmDir string) error {
+	root, err := os.OpenRoot(realmDir)
+	if err != nil {
+		return fmt.Errorf("creating _schema/: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+	if err := checkNoLinkBelow(root, "_schema"); err != nil {
+		return fmt.Errorf("creating _schema/: %w", err)
+	}
+	if err := root.MkdirAll("_schema", 0o755); err != nil {
+		return fmt.Errorf("creating _schema/: %w", err)
+	}
+	return nil
+}
