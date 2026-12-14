@@ -35,7 +35,7 @@ const (
 func (s *standardFlags) register(cmd *cobra.Command) {
 	cmd.Flags().StringVar(&s.id, "id", "", "standard id, a namespaced slug such as ietf.rfc2119 (required)")
 	cmd.Flags().StringVar(&s.relation, "relation", "", "relation (required): "+entity.RelationImplements+"|"+entity.RelationDerivedFrom)
-	cmd.Flags().StringVar(&s.version, "version", "", "edition of the standard (optional, not empty when given)")
+	cmd.Flags().StringVar(&s.version, "version", "", "edition of the standard: required with --relation implements (STDREF-032), optional otherwise, not empty when given")
 	cmd.Flags().StringVar(&s.url, "url", "", "absolute http(s) URL of the standard (optional)")
 	cmd.Flags().StringVar(&s.realm, "realm", "", standardRealmUsage)
 	cmd.Flags().StringVar(&s.profile, "profile", "", standardProfileUsage)

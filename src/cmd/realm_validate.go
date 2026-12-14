@@ -152,7 +152,8 @@ func newRealmValidateCmd() *cobra.Command {
 		Short: "Validate a Realm directory",
 		Long: "Validate a SteerSpec Realm directory structure, realm.json, schemas, and entity files.\n\n" +
 			"Schemas come from the core version the realm pins. Without a pin, the latest published " +
-			"schemas are used.\n\n" +
+			"schemas are used. Only core itself and sub-realms may go without a pin (RLM-031): RM034 " +
+			"is an error for any other realm with none.\n\n" +
 			"With --recursive, also validates sub-realm directories declared in realm.json and checks " +
 			"cross-entity references (e.g. supersedes) globally across the realm tree.\n\n" +
 			"The Realm directory is the path argument or --dir, as on realm init and realm add, and " +
