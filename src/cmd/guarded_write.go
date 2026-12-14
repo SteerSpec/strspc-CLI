@@ -79,3 +79,55 @@ func makeSchemaDir(realmDir string) error {
 	}
 	return nil
 }
+
+// checkProjectCache refuses the project cache below project, .strspc/cache,
+// before a fetcher writes into it, when .strspc, .strspc/cache or anything
+// already inside it is a symbolic link, as writeBelow refuses one. A cache
+// that doesn't exist yet passes; the fetcher creates it.
+func checkProjectCache(project string) error {
+	root, err := os.OpenRoot(project)
+	if err != nil {
+		return fmt.Errorf("opening %s: %w", project, err)
+	}
+	defer func() { _ = root.Close() }()
+	cache := filepath.Join(".strspc", "cache")
+	if err := checkNoLinkBelow(root, cache); err != nil {
+		return fmt.Errorf("rule cache: %w", err)
+	}
+	err = fs.WalkDir(root.FS(), filepath.ToSlash(cache), func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			if p == filepath.ToSlash(cache) && errors.Is(walkErr, fs.ErrNotExist) {
+				return fs.SkipAll
+			}
+			return walkErr
+		}
+		if d.Type()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("%s is a symlink — refusing to write through it", p)
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("rule cache: %w", err)
+	}
+	return nil
+}
+
+// checkEvalCache refuses the evaluation cache below project when .strspc or
+// one of the files it keeps there (evalCacheFiles: the database, and its
+// lock and replacement while it recovers a corrupt one) is a symbolic link.
+func checkEvalCache(project string) error {
+	root, err := os.OpenRoot(project)
+	if err != nil {
+		return fmt.Errorf("opening %s: %w", project, err)
+	}
+	defer func() { _ = root.Close() }()
+	for _, name := range evalCacheFiles {
+		if name == "cache" {
+			continue // the rule cache: checkProjectCache
+		}
+		if err := checkNoLinkBelow(root, filepath.Join(".strspc", name)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
