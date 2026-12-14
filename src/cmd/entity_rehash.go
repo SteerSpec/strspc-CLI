@@ -75,7 +75,7 @@ func (e *notEntityError) Unwrap() error { return e.err }
 // do, it refreshes timestamp and hash via entityops.UpdateMeta and rewrites
 // the file. Fresh files, and every file when write is unset, are left
 // untouched.
-func rehashEntity(v *schemaValidator, path string, data []byte, ef *entity.File, write bool) (*rehashChange, []staleHash, error) {
+func rehashEntity(v *schemaValidator, dir, path string, data []byte, ef *entity.File, write bool) (*rehashChange, []staleHash, error) {
 	if err := entityops.ValidateEUID(ef.Entity.ID); err != nil {
 		return nil, nil, &notEntityError{path: path, err: err}
 	}
@@ -106,7 +106,7 @@ func rehashEntity(v *schemaValidator, path string, data []byte, ef *entity.File,
 	if err := v.ctx.Err(); err != nil {
 		return nil, nil, fmt.Errorf("interrupted before writing %s: %w", path, err)
 	}
-	if err := replaceEntityFile(path, ef); err != nil {
+	if err := replaceEntityFileBelow(dir, path, ef); err != nil {
 		return nil, nil, err
 	}
 	change.NewHash = *ef.RuleSet.Hash
@@ -215,7 +215,7 @@ Examples:
 					if parseErr != nil {
 						return fmt.Errorf("reading %s: %w", path, parseErr)
 					}
-					change, fileStale, err := rehashEntity(validator, path, data, ef, !check)
+					change, fileStale, err := rehashEntity(validator, dir, path, data, ef, !check)
 					var notEntity *notEntityError
 					if errors.As(err, &notEntity) {
 						res.Skipped = append(res.Skipped, path)
@@ -257,7 +257,7 @@ Examples:
 				if err != nil {
 					return fmt.Errorf("parsing %s: %w", path, err)
 				}
-				change, fileStale, err := rehashEntity(validator, path, data, ef, !check)
+				change, fileStale, err := rehashEntity(validator, dir, path, data, ef, !check)
 				if err != nil {
 					return err
 				}

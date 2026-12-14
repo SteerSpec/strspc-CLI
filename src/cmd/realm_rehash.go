@@ -70,7 +70,7 @@ func walkRealmTree(root *os.Root, top, rel string, links *[]string, visited *[]o
 	path := filepath.Join(top, manifest)
 	// A dangling link is listed too, not reported as missing.
 	fi, err := root.Lstat(manifest)
-	if err == nil && fi.Mode()&os.ModeSymlink != 0 {
+	if err == nil && isLinkEntry(filepath.Join(root.Name(), manifest), fi.Mode()) {
 		*links = append(*links, path)
 		return nil
 	}
@@ -99,7 +99,7 @@ func walkRealmTree(root *os.Root, top, rel string, links *[]string, visited *[]o
 		if err != nil {
 			return fmt.Errorf("reading sub-realm %s: %w", subDir, err)
 		}
-		if fi.Mode()&os.ModeSymlink != 0 {
+		if isLinkEntry(filepath.Join(root.Name(), subRel), fi.Mode()) {
 			*links = append(*links, subDir)
 			continue
 		}
@@ -153,7 +153,7 @@ func rehashRealmTree(v *schemaValidator, root *os.Root, top, rel string, res *re
 		if err := v.ctx.Err(); err != nil {
 			return nil, fmt.Errorf("interrupted before writing %s: %w", path, err)
 		}
-		if err := replaceFileIn(root, manifest, out, "realm.json"); err != nil {
+		if err := writeBelow(root, manifest, out, "realm.json"); err != nil {
 			return nil, err
 		}
 		change.NewHash = rf.Hash

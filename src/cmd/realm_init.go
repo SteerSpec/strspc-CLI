@@ -338,13 +338,11 @@ func newRealmInitCmd() *cobra.Command {
 				return fmt.Errorf("creating directory %s: %w", dir, err)
 			}
 
-			// Fetch and write schemas.
-			schemaDir := filepath.Join(dir, "_schema")
-			if err := os.MkdirAll(schemaDir, 0o755); err != nil {
-				return fmt.Errorf("creating _schema/: %w", err)
+			// Fetch and write schemas into _schema/.
+			if err := makeSchemaDir(dir); err != nil {
+				return err
 			}
-
-			if err := fetchSchemas(schemaDir, tag); err != nil {
+			if err := fetchSchemas(dir, tag); err != nil {
 				return err
 			}
 
@@ -575,20 +573,23 @@ func cachedCoreFallback(w io.Writer, lerr *latestCoreError, pinHint string) (str
 	return tag, nil
 }
 
-func fetchSchemas(schemaDir, tag string) error {
+// fetchSchemas writes every schema of the core release tag into the _schema/
+// directory of the realm in realmDir.
+func fetchSchemas(realmDir, tag string) error {
 	for _, sf := range schemaFiles {
-		if err := fetchSchema(schemaDir, tag, sf.local); err != nil {
+		if err := fetchSchema(realmDir, tag, sf.local); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// fetchSchema writes the schema local of the core release tag into schemaDir.
+// fetchSchema writes the schema local of the core release tag into the
+// _schema/ directory of the realm in realmDir, through writeBelowDir.
 // A release's schemas never change, so a copy in the schema cache is used
 // without the network; a download is stored there for next time, best-effort.
-func fetchSchema(schemaDir, tag, local string) error {
-	outPath := filepath.Join(schemaDir, local)
+func fetchSchema(realmDir, tag, local string) error {
+	rel := filepath.Join("_schema", local)
 	key := ""
 	cacheDir, err := schemaCacheDir()
 	if err == nil {
@@ -616,10 +617,7 @@ func fetchSchema(schemaDir, tag, local string) error {
 	}
 	// Written verbatim: RM015 requires _schema/ to match core's copies, so any
 	// version marker has to come from the core release itself.
-	if err := os.WriteFile(outPath, data, 0o644); err != nil {
-		return fmt.Errorf("writing %s: %w", outPath, err)
-	}
-	return nil
+	return writeBelowDir(realmDir, rel, data, filepath.Join(realmDir, rel))
 }
 
 // downloadSchema downloads the schema local of the core release tag. Its

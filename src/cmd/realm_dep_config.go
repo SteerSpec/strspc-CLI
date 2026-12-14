@@ -33,7 +33,7 @@ func (c *configPin) write(data []byte) error {
 		return fmt.Errorf("opening %s: %w", c.root, err)
 	}
 	defer func() { _ = r.Close() }()
-	return replaceFileIn(r, configRel, data, "config.yaml")
+	return writeBelow(r, configRel, data, "config.yaml")
 }
 
 // findRepoConfig returns the directory holding the .strspc/config.yaml that

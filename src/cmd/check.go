@@ -463,6 +463,10 @@ func (r *checkRun) resolveSources() error {
 		}
 		entries = slices.DeleteFunc(slices.Clone(entries), func(e ruleresolve.SourceEntry) bool { return !isLocalSource(e.Source) })
 	} else {
+		// The fetcher writes below .strspc/cache: no link on the way, or in it.
+		if err := checkProjectCache(r.cwd); err != nil {
+			return withExitCode(exitConfig, err)
+		}
 		r.fetcher = newRemoteFetcher(cacheDir, r.ttl)
 		opts = append(opts, ruleresolve.WithCacheDir(cacheDir), ruleresolve.WithRemoteFetcher(r.fetcher))
 		if r.ttl > 0 {
@@ -886,6 +890,12 @@ const evalCacheName = "cache.db"
 // non-nil store.
 func (r *checkRun) openEvalCache(ctx context.Context) (store *evalcache.Store, closeStore func()) {
 	dbPath := filepath.Join(r.cwd, ".strspc", evalCacheName)
+	// A cache.db reached through a link is never opened: the run goes on
+	// without the cache, as for one that is unusable.
+	if err := checkEvalCache(r.cwd); err != nil {
+		writeWarning(r.errOut, "evaluation cache unavailable (%v); continuing without cache", err)
+		return nil, nil
+	}
 	store, err := evalcache.Open(ctx, dbPath, evalcache.WithTTL(r.ttl))
 	switch {
 	case errors.Is(err, evalcache.ErrLocked):
