@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.57.1](https://github.com/SteerSpec/strspc-CLI/compare/v1.57.0...v1.57.1) (2026-12-14)
+
+
+### Bug Fixes
+
+* **ci:** warn about OPENAI_API_KEY only for a --workflow-ref older than v1.9.0 ([#526](https://github.com/SteerSpec/strspc-CLI/issues/526)) ([050df30](https://github.com/SteerSpec/strspc-CLI/commit/050df30cfd24a93f385b9a11d29ae96072f2f7f1))
+* **cmd:** write files through the same guarded path as init and ci init ([#525](https://github.com/SteerSpec/strspc-CLI/issues/525)) ([04dc148](https://github.com/SteerSpec/strspc-CLI/commit/04dc1484a1506ebaba09a090eb9db970ea37faa5))
+
 ## [1.57.0](https://github.com/SteerSpec/strspc-CLI/compare/v1.56.0...v1.57.0) (2026-12-14)
 
 
