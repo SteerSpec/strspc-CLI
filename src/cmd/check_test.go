@@ -39,6 +39,12 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	_ = os.Setenv(envSchemaCache, schemaCache)
+	// And off the user's shared cache of pinned tarballs.
+	userCache, err := os.MkdirTemp("", "strspc-test-user-cache-")
+	if err != nil {
+		panic(err)
+	}
+	userCacheDir = func() (string, error) { return userCache, nil }
 	// Validate against this repository's copy of the core schemas, whatever
 	// release a test realm pins, so no test needs the network (SEC-004 checks
 	// rule files before they are used). A test serving its own schemas
