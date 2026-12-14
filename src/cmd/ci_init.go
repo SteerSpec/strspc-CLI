@@ -329,9 +329,6 @@ Examples:
 					writeln(w, descStyle.Render("The check passes no API key: the organization's strspc-required gate evaluates each pull request. Set the gate's variables with strspc ci gate."))
 				} else {
 					writeln(w, descStyle.Render("Add an "+ciKeySecret(provider)+" repository secret to enable AI evaluation."))
-					if p := lookupEvalProvider(provider); p.experimental {
-						writeln(w, descStyle.Render(fmt.Sprintf("The %s provider is experimental: SteerSpec/.github's strspc-check.yml must accept the %s secret at the --workflow-ref you use.", p.name, p.keyEnv)))
-					}
 				}
 			}
 			if !dryRun {

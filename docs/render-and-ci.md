@@ -83,8 +83,9 @@ strspc ci init --dry-run  # print the files instead of writing them
   lints entities and checks lifecycle transitions on pull requests, in strict mode.
 - **Consumer repo**: `.strspc/config.yaml` plus `.github/workflows/strspc-check.yml`. Without the
   provider's API key secret (`ANTHROPIC_API_KEY` for `claude`) the job runs structural checks only.
-  `--provider openai` (experimental) names openai in the config and passes `OPENAI_API_KEY`, which
-  the `--workflow-ref` of SteerSpec/.github's `strspc-check.yml` must accept as a secret.
+  `--provider openai` (experimental) names openai in the config and passes `OPENAI_API_KEY`.
+  SteerSpec/.github's `strspc-check.yml` accepts that secret from v1.9.0, which the default
+  `--workflow-ref v1` follows; a `--workflow-ref` pinned to an earlier release doesn't.
 - **Gated consumer** (`--gated`): in a repository the [trusted gate](#trusted-gate) covers, the gate's
   check job evaluates each pull request with the key. `--gated` writes a check workflow that passes no
   key, so a change is evaluated, and billed, once; the workflow says so in place of the key.

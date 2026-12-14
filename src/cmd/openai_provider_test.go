@@ -55,9 +55,9 @@ func TestDoctorOpenAIKey(t *testing.T) {
 	assertDoctorStatus(t, report, "credentials.provider", "", doctorPass)
 }
 
-// ci init --provider openai writes an openai config and passes its key, and
-// says the provider is experimental; a provider that isn't an AI one is
-// refused.
+// ci init --provider openai writes an openai config and passes its key,
+// which SteerSpec/.github's strspc-check.yml accepts from v1.9.0, with no
+// caveat; a provider that isn't an AI one is refused.
 func TestCIInitProviderOpenAI(t *testing.T) {
 	dir := t.TempDir()
 	out, err := testutil.ExecuteCommand(NewRootCmd(), "ci", "init", dir, "--kind", "consumer", "--provider", "OpenAI")
@@ -65,7 +65,7 @@ func TestCIInitProviderOpenAI(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	testutil.AssertContains(t, out, "Add an "+openai.EnvAPIKey+" repository secret")
-	testutil.AssertContains(t, out, "experimental")
+	testutil.AssertNotContains(t, out, "must accept")
 	wf := readBytes(t, filepath.Join(dir, ".github", "workflows", reusableCheck))
 	testutil.AssertContains(t, wf, openai.EnvAPIKey+": ${{ secrets."+openai.EnvAPIKey+" }}")
 	testutil.AssertNotContains(t, wf, "ANTHROPIC_API_KEY")
