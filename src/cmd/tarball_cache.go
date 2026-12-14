@@ -209,29 +209,53 @@ func validTarballAt(root *os.Root, name string) error {
 	return validTarball(f)
 }
 
+// maxTarballExpanded is the budget validTarball holds a tarball to once
+// decompressed: the manager's limit on the bytes it extracts from one
+// tarball (remote.MaxExtractBytes), summed over the entries' sizes as its
+// extractor sums them. The whole decompressed stream, tar headers and what
+// follows the archive included, may take twice that, so an archive of many
+// empty entries is bounded too. Package-level so tests can lower it.
+var maxTarballExpanded = remote.MaxExtractBytes
+
 // validTarball reads r to its end as a gzip stream holding a tar archive,
 // every entry and the gzip trailer included, and reports the first error.
+// What it decompresses is bounded (maxTarballExpanded), so a small stream
+// that expands without end is refused rather than read for ever.
 func validTarball(r io.Reader) error {
 	gz, err := gzip.NewReader(r)
 	if err != nil {
 		return fmt.Errorf("gzip: %w", err)
 	}
-	tr := tar.NewReader(gz)
+	streamLimit := 2 * maxTarballExpanded
+	stream := &io.LimitedReader{R: gz, N: streamLimit + 1}
+	tr := tar.NewReader(stream)
+	var total int64
 	for {
-		_, err := tr.Next()
+		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
 			return fmt.Errorf("tar: %w", err)
 		}
+		// Compared before adding, as a crafted size could wrap the total.
+		if hdr.Size < 0 || hdr.Size > maxTarballExpanded-total {
+			return fmt.Errorf("tar: more than %d bytes once extracted", maxTarballExpanded)
+		}
+		total += hdr.Size
 		if _, err := io.Copy(io.Discard, tr); err != nil {
 			return fmt.Errorf("tar: %w", err)
 		}
+		if stream.N <= 0 {
+			return fmt.Errorf("gzip: more than %d bytes once decompressed", streamLimit)
+		}
 	}
 	// What follows the archive, to the gzip trailer and its checksum.
-	if _, err := io.Copy(io.Discard, gz); err != nil {
+	if _, err := io.Copy(io.Discard, stream); err != nil {
 		return fmt.Errorf("gzip: %w", err)
+	}
+	if stream.N <= 0 {
+		return fmt.Errorf("gzip: more than %d bytes once decompressed", streamLimit)
 	}
 	return nil
 }

@@ -242,6 +242,45 @@ func TestValidTarball(t *testing.T) {
 	}
 }
 
+// A small tarball that expands past the budget, in an entry or after the
+// archive, is refused, and the cache keeps nothing.
+func TestTarballExpansionBounded(t *testing.T) {
+	orig := maxTarballExpanded
+	t.Cleanup(func() { maxTarballExpanded = orig })
+	maxTarballExpanded = 1 << 16
+
+	bomb := gzipTar(t, "a/x", strings.Repeat("\x00", 1<<18)) // one entry over the budget
+	if err := validTarball(bytes.NewReader(bomb)); err == nil || !strings.Contains(err.Error(), "once extracted") {
+		t.Errorf("an entry over the budget: %v", err)
+	}
+
+	// A small archive followed by zeros past twice the budget.
+	var tail bytes.Buffer
+	gz := gzip.NewWriter(&tail)
+	tw := tar.NewWriter(gz)
+	_ = tw.WriteHeader(&tar.Header{Name: "a/x", Mode: 0o644, Size: 1, Typeflag: tar.TypeReg})
+	_, _ = tw.Write([]byte("x"))
+	_ = tw.Close()
+	_, _ = gz.Write(make([]byte, 3*maxTarballExpanded))
+	_ = gz.Close()
+	if len(tail.Bytes()) > 4096 {
+		t.Fatalf("the test stream isn't small: %d bytes", len(tail.Bytes()))
+	}
+	if err := validTarball(bytes.NewReader(tail.Bytes())); err == nil || !strings.Contains(err.Error(), "once decompressed") {
+		t.Errorf("a stream past twice the budget: %v", err)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(bomb) }))
+	t.Cleanup(srv.Close)
+	cache := &tarballCache{base: t.TempDir(), next: http.DefaultTransport}
+	if _, err := getTarball(t, cache, srv, "v1.0.0"); err == nil {
+		t.Error("the expanding tarball was served")
+	}
+	if _, err := os.Stat(cachedTarball(cache, srv, "v1.0.0")); err == nil {
+		t.Error("the expanding tarball was kept")
+	}
+}
+
 func TestNewTarballCacheClientWithoutUserCache(t *testing.T) {
 	orig := userCacheDir
 	t.Cleanup(func() { userCacheDir = orig })
