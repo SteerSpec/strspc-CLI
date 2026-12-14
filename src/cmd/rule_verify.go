@@ -67,7 +67,7 @@ func newRuleVerifyCmd() *cobra.Command {
 			"not be written. A run that already failed keeps its own exit code even if the report cannot\n" +
 			"be written either (CMD-008).",
 		Example: "  strspc rule verify CMD-008 --dry-run\n" +
-			"  strspc rule verify CMD-008 CMD-009 --path src/cmd --exclude '**/*_test.go' --effort high",
+			"  strspc rule verify CMD-008 CMD-010 --path src/cmd --exclude '**/*_test.go' --effort high",
 		Args:          cobra.MinimumNArgs(1),
 		SilenceUsage:  true,
 		SilenceErrors: true,
