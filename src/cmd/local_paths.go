@@ -68,9 +68,28 @@ func walkDependencySources(dir string, rf *entity.RealmFile, seen *dirSet, probe
 	return walkDependencySourcesIn(root, dir, rf, seen, probe)
 }
 
+// declarerRoot returns the root that the local sources of the realm in dir,
+// reached by a walk held to root, must resolve inside: the innermost
+// repository holding dir (repoTop), such as a submodule, or root when no
+// repository holds it. A walk held to no root ("") stays so.
+func declarerRoot(root, dir string) string {
+	if root == "" {
+		return ""
+	}
+	d, err := realPath(dir)
+	if err != nil {
+		return root
+	}
+	if top := repoTop(d); top != "" {
+		return top
+	}
+	return root
+}
+
 // walkDependencySourcesIn is walkDependencySources with each local
-// dependency source required to resolve inside root; an empty root requires
-// nothing.
+// dependency source required to resolve inside root, or inside the
+// innermost repository holding the realm that declares it (declarerRoot);
+// an empty root requires nothing.
 func walkDependencySourcesIn(root, dir string, rf *entity.RealmFile, seen *dirSet, probe func(manifest, origin string)) error {
 	type declarer struct {
 		dir  string
@@ -113,6 +132,7 @@ func walkDependencySourcesIn(root, dir string, rf *entity.RealmFile, seen *dirSe
 		return err
 	}
 	for _, d := range decls {
+		declRoot := declarerRoot(root, d.dir)
 		for _, dep := range d.deps {
 			if !isLocalSource(dep.Source) {
 				continue
@@ -122,7 +142,7 @@ func walkDependencySourcesIn(root, dir string, rf *entity.RealmFile, seen *dirSe
 				p, err = projectPath(d.dir, dep.Source)
 			}
 			if err == nil {
-				err = checkSourceInRoot(root, dep.Source, p)
+				err = checkSourceInRoot(declRoot, dep.Source, p)
 			}
 			if err == nil {
 				if probe != nil {

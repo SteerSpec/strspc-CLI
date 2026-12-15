@@ -145,6 +145,49 @@ func TestDependencySourceOfDependency(t *testing.T) {
 	}
 }
 
+// TestDependencySourceNestedRepository holds the sources of a realm in a
+// repository nested in another, a submodule's, to the nested repository: one
+// resolving into the outer repository is refused, one inside it is not.
+func TestDependencySourceNestedRepository(t *testing.T) {
+	root := setupSourceRepo(t)
+	repo := filepath.Join(root, "repo")
+	sub := filepath.Join(repo, "vendor", "sub")
+	// A submodule: its .git is a file naming its directory in the outer one.
+	if err := os.MkdirAll(filepath.Join(repo, ".git", "modules", "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sub, ".git"), []byte("gitdir: ../../.git/modules/sub\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeSub := func(source string) {
+		t.Helper()
+		writeJSONFile(t, filepath.Join(sub, "realm.json"), &entity.RealmFile{
+			Schema:       "./_schema/realm.v1.schema.json",
+			Realm:        entity.RealmMeta{ID: "dev.sub", Title: "Sub", Version: "1.0.0"},
+			Dependencies: []entity.RealmDep{{RealmID: "dev.lib", Version: "1.0.0", Source: source}},
+		})
+	}
+	rules := filepath.Join(repo, "rules")
+
+	writeSub("../../lib/") // the outer repository's lib
+	err := checkDependencySources(rules, appRealm("../vendor/sub/"), &dirSet{})
+	if !errors.Is(err, errSourceOutsideRepo) || !strings.Contains(err.Error(), "dependency dev.lib of dev.sub") {
+		t.Fatalf("error = %v, want the source of dev.sub refused", err)
+	}
+	// The same source, declared by the outer repository's realm, is inside.
+	if err := checkDependencySources(filepath.Join(repo, "vendor"), appRealm("../lib/"), &dirSet{}); err != nil {
+		t.Errorf("outer realm: %v", err)
+	}
+
+	writeSub("./inner/")
+	if err := checkDependencySources(rules, appRealm("../vendor/sub/"), &dirSet{}); err != nil {
+		t.Errorf("source inside the nested repository: %v", err)
+	}
+}
+
 // TestDependencySourceWalkedUnheldFirst checks a directory that a walk held to
 // no root entered first, a downloaded realm's, against the root of a later
 // walk: the source it declares outside that root is refused.
