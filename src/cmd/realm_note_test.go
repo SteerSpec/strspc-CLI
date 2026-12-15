@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -399,4 +400,158 @@ func TestRealmStandardsGuardExclusions(t *testing.T) {
 			t.Errorf("%s after withdrawal: %v", args[2], err)
 		}
 	}
+}
+
+// writeNoteStandardRealm writes in dir the Standard Realm of
+// writeLinkedStandardRealm, as testStdRealm: its clauses are V1 to V5.
+func writeNoteStandardRealm(t *testing.T, dir string) {
+	t.Helper()
+	writeLinkedStandardRealm(t, dir)
+	writeJSONFile(t, filepath.Join(dir, "realm.json"), &entity.RealmFile{Schema: "./_schema/realm.v1.schema.json", Realm: entity.RealmMeta{
+		ID: testStdRealm, Title: "ASVS", Version: "1.0.0", Kind: entity.KindStandard, Edition: "5.0.0", Profiles: []string{"L1", "L2"},
+	}})
+}
+
+// setupNoteRealmLinked writes, under a new directory, the realm of
+// setupNoteRealm in rules/ and the Standard Realm of writeNoteStandardRealm in
+// std/, with the dependency's source set to source. It returns the realm
+// directory.
+func setupNoteRealmLinked(t *testing.T, source string) string {
+	t.Helper()
+	root := t.TempDir()
+	dir := filepath.Join(root, "rules")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	setupNoteRealm(t, dir)
+	writeNoteStandardRealm(t, filepath.Join(root, "std"))
+	setDepSource(t, dir, source)
+	return dir
+}
+
+// setDepSource sets the source of the realm's dependency on testStdRealm.
+func setDepSource(t *testing.T, dir, source string) {
+	t.Helper()
+	if err := loadModifyWriteRealm(context.Background(), filepath.Join(dir, "realm.json"), func(rf *entity.RealmFile) error {
+		for i := range rf.Dependencies {
+			if rf.Dependencies[i].RealmID == testStdRealm {
+				rf.Dependencies[i].Source = source
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestRealmNoteAddExclusionClauseList refuses an exclusion whose clause isn't
+// in the clause list of the linked Standard Realm (STDREF-031, RM035) and
+// leaves realm.json as it was; a clause of the list is added.
+func TestRealmNoteAddExclusionClauseList(t *testing.T) {
+	dir := setupNoteRealmLinked(t, "../std/")
+	path := filepath.Join(dir, "realm.json")
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := testutil.ExecuteCommand(NewRootCmd(), "realm", "note", "add", "--dir", dir, "--type", "exclusion",
+		"--ref", "owasp.asvs:V9", "--body", "Not in the list.", "--added-by", "github:alice")
+	if err == nil || !strings.Contains(err.Error(), `clause "V9"`) || !strings.Contains(err.Error(), "STDREF-031") {
+		t.Fatalf("error = %v, want the STDREF-031 refusal\n%s", err, out)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Errorf("realm.json changed on refusal:\n%s", after)
+	}
+
+	// V2 is in the list but outside the reference's profile: the whole list
+	// counts, whatever the profile (STDREF-031).
+	out = addRealmNote(t, dir, "--type", "exclusion", "--ref", "owasp.asvs:V2", "--body", "No sessions.", "--added-by", "github:alice")
+	testutil.AssertContains(t, out, "Added Realm Note REALM/001 (exclusion owasp.asvs:V2)")
+	if strings.Contains(out, "warning:") {
+		t.Errorf("unexpected warning:\n%s", out)
+	}
+	if notes := realmNotes(t, dir); len(notes) != 1 || notes[0].Ref != "owasp.asvs:V2" {
+		t.Errorf("notes = %+v", notes)
+	}
+}
+
+// TestRealmNoteAddExclusionUnreadStandard adds the exclusion with a warning
+// when the linked Standard Realm can't be read: the clause is left to realm
+// validate (RM035).
+func TestRealmNoteAddExclusionUnreadStandard(t *testing.T) {
+	tests := []struct {
+		name   string
+		source string
+		setup  func(t *testing.T, root string)
+		want   string
+	}{
+		{"no source", "", nil, "empty source"},
+		{"source with a backslash", `..\std`, nil, "dependency " + testStdRealm + " of dev.steerspec.test"},
+		{"no manifest", "../none/", func(t *testing.T, root string) {
+			t.Helper()
+			if err := os.MkdirAll(filepath.Join(root, "none"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}, "realm.json"},
+		{"not a Standard Realm", "../std/", func(t *testing.T, root string) {
+			t.Helper()
+			writeJSONFile(t, filepath.Join(root, "std", "realm.json"), &entity.RealmFile{
+				Schema: "./_schema/realm.v1.schema.json",
+				Realm:  entity.RealmMeta{ID: testStdRealm, Title: "ASVS", Version: "1.0.0"},
+			})
+		}, "not a Standard Realm"},
+		{"unreadable entity file", "../std/", func(t *testing.T, root string) {
+			t.Helper()
+			if err := os.WriteFile(filepath.Join(root, "std", "BAD.json"), []byte("{"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}, "BAD.json"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := setupNoteRealmLinked(t, tt.source)
+			if tt.setup != nil {
+				tt.setup(t, filepath.Dir(dir))
+			}
+			out := addRealmNote(t, dir, "--type", "exclusion", "--ref", "owasp.asvs:V9", "--body", "Unchecked.", "--added-by", "github:alice")
+			testutil.AssertContains(t, out, "warning: standard realm "+testStdRealm)
+			testutil.AssertContains(t, out, tt.want)
+			testutil.AssertContains(t, out, "not checked against its clause list")
+			if notes := realmNotes(t, dir); len(notes) != 1 || notes[0].Ref != "owasp.asvs:V9" {
+				t.Errorf("notes = %+v", notes)
+			}
+		})
+	}
+}
+
+// TestRealmNoteAddExclusionParentDependency reads the Standard Realm that a
+// sub-realm's link names from its parent's dependency (STDREF-017).
+func TestRealmNoteAddExclusionParentDependency(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "rules")
+	setupValidRealmWithSubs(t, dir)
+	pinCoreFrom(t, dir, manifestMinCore.String(), "")
+	setContributors(t, dir)
+	sub := filepath.Join(dir, "auth")
+	if _, err := testutil.ExecuteCommand(NewRootCmd(), "realm", "dep", "add", testStdRealm+"@5.0.0", "--dir", dir); err != nil {
+		t.Fatal(err)
+	}
+	writeNoteStandardRealm(t, filepath.Join(root, "std"))
+	setDepSource(t, dir, "../std/")
+	if _, err := testutil.ExecuteCommand(NewRootCmd(), "realm", "standards", "add", "--id", "owasp.asvs", "--relation", "implements",
+		"--version", "5.0.0", "--realm", testStdRealm, "--dir", sub); err != nil {
+		t.Fatal(err)
+	}
+	_, err := testutil.ExecuteCommand(NewRootCmd(), "realm", "note", "add", "--dir", sub, "--type", "exclusion",
+		"--ref", "owasp.asvs:V9", "--body", "x", "--added-by", "github:alice")
+	if err == nil || !strings.Contains(err.Error(), "STDREF-031") {
+		t.Fatalf("error = %v, want the STDREF-031 refusal", err)
+	}
+	out := addRealmNote(t, sub, "--type", "exclusion", "--ref", "owasp.asvs:V4", "--body", "Sub.", "--added-by", "github:alice")
+	testutil.AssertContains(t, out, "REALM/001")
 }
