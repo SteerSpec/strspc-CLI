@@ -182,7 +182,8 @@ strspc-manager's `CompareDir` does, when the entity file sits in the Standard Re
 `clarification`, `deprecation_notice`, `supersedes`, `extends`, `related`, `standard` and `structured`. A
 note can be revised but never removed. `changelog`, `supersedes`, `extends` and `related` notes can't change
 once added. A rule has at most one `applies_to` note (NTE-047, RL052), and it is frozen once the rule
-leaves Draft (NTE-048): `diff` reports a change to it as RD036.
+leaves Draft (NTE-048): `diff` reports a change to it as RD036. `note add` and `note update` refuse
+a second `applies_to` note, and any add, edit or retype of one once the rule has left Draft.
 
 A `standard` note maps its rule to one clause of a declared standard (`<standard-id>:<clause>`). It can be
 added, revised, or retyped to `reference` and back in any rule state, without changing the rule's revision
