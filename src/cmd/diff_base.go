@@ -422,6 +422,27 @@ var errRealmBoundaryMove = errors.New("moves rules the base holds into a Realm w
 // has no Realm ID: no base list can be matched to it (RD023).
 var errRealmWithoutID = errors.New("is in a Realm whose realm.json has no Realm ID, so no contributor list can be matched to it: give the Realm its ID")
 
+// withAddedByContributors adds to opts the contributors RD037 checks an
+// added_by change of the entity file full against (CTRB-011): those of the
+// Realm holding full in the base tree, the manifest nearest it there, a
+// sub-realm's being its parent's (entity.RealmContributors). A base Realm that
+// declares none gives an empty list, so only a change of case passes; a file
+// in no base Realm gets no list, and RD037 falls back on RD023's.
+func (t *baseTree) withAddedByContributors(opts []rulediff.Option, full string) ([]rulediff.Option, error) {
+	dir, err := realmDirOf(t.path(full), t.root)
+	if err != nil || dir == "" {
+		return opts, err
+	}
+	list, err := entity.RealmContributors(dir)
+	if err != nil {
+		return nil, fmt.Errorf("reading the contributors of the base realm in %s: %w", dir, err)
+	}
+	if list == nil {
+		list = []entity.Contributor{}
+	}
+	return append(opts, rulediff.WithAddedByContributors(list)), nil
+}
+
 // contributorsFor returns the contributors RD023 checks the entity file full
 // (a slash path from the repository root, at headPath in the work tree,
 // headData its content) against, all from the base (CTRB-005).
