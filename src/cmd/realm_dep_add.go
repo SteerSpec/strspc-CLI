@@ -21,8 +21,9 @@ func newRealmDepAddCmd() *cobra.Command {
 		Long: "Add a dependency to realm.json. Format: <realm_id>@<version>[=<source>]. Source can also be specified via --source.\n\n" +
 			"A dependency already declared for <realm_id> is refused unless --replace is given: --replace\n" +
 			"swaps its version and source for the new ones in a single write, so the Realm never lacks it.\n" +
-			"This is how a core dependency whose source realm dep upgrade can't move, such as a local\n" +
-			"../core, is re-pinned. --replace needs an existing dependency for <realm_id>.\n\n" +
+			"When realm dep upgrade can't move the source (anything but a github:// source on a release\n" +
+			"tag, such as a local ../core), use --replace to re-pin a core dependency. --replace needs an\n" +
+			"existing dependency for <realm_id>.\n\n" +
 			"Examples:\n" +
 			"  strspc realm dep add com.acme.shared@1.0.0=../shared\n" +
 			"  strspc realm dep add " + coreRealmID + "@1.73.0=../core --replace --dir rules",

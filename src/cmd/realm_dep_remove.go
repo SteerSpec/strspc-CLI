@@ -19,8 +19,9 @@ func newRealmDepRemoveCmd() *cobra.Command {
 			"unless another Realm of the tree declares it too: the references would name no dependency\n" +
 			"(STDREF-017). Remove them, or clear their realm, first.\n\n" +
 			"A top-level Realm other than " + coreRealmID + " keeps its dependency on " + coreRealmID + "\n" +
-			"(RLM-031, RM034): change it with strspc realm dep upgrade " + coreRealmID + " --to <version>, or,\n" +
-			"for a source realm dep upgrade can't move, strspc realm dep add " + coreRealmID + "@<version>=<source> --replace.\n" +
+			"(RLM-031, RM034): change it with strspc realm dep upgrade " + coreRealmID + " --to <version>.\n" +
+			"When realm dep upgrade can't move the source (anything but a github:// source on a release tag),\n" +
+			"use strspc realm dep add " + coreRealmID + "@<version>=<source> --replace.\n" +
 			"A sub-realm inherits its parent's dependencies, so it may drop its own.",
 		Args:          cobra.ExactArgs(1),
 		SilenceUsage:  true,
