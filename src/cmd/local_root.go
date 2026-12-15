@@ -16,8 +16,21 @@ var errSourceOutsideRepo = errors.New("resolves outside the repository: local de
 // realm in dir must resolve inside: the top level of the git repository
 // holding dir (repoTop). Outside a repository it is project, a project
 // directory the user named, when that holds dir, and dir itself otherwise.
-// The result is absolute, with its links evaluated.
+// The result is absolute, with its links evaluated. Where the system needs
+// it, a link or junction in dir below the result is refused (refuseLinksBelow).
 func sourceRoot(dir, project string) (string, error) {
+	root, err := sourceRootOf(dir, project)
+	if err != nil {
+		return "", err
+	}
+	if err := refuseLinksBelow(root, dir); err != nil {
+		return "", fmt.Errorf("realm directory %s: %w", dir, err)
+	}
+	return root, nil
+}
+
+// sourceRootOf is sourceRoot without the refusal of links.
+func sourceRootOf(dir, project string) (string, error) {
 	d, err := realPath(dir)
 	if err != nil {
 		return "", fmt.Errorf("resolving the repository of %s: %w", dir, err)
@@ -31,6 +44,36 @@ func sourceRoot(dir, project string) (string, error) {
 		}
 	}
 	return d, nil
+}
+
+// refuseLinksBelow refuses, where the system needs it (refuseProjectLinks,
+// as projectPath does), a link or junction among the components of dir
+// below root: Windows doesn't evaluate a junction, so the repository found
+// from a path through one could be another than the one it leads to. It
+// walks dir up until a component resolves to root; reaching the top of the
+// volume first means dir isn't below root, which is refused too. An empty
+// root checks nothing.
+func refuseLinksBelow(root, dir string) error {
+	if !refuseProjectLinks || root == "" {
+		return nil
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return fmt.Errorf("resolving %s: %w", dir, err)
+	}
+	for cur := abs; ; {
+		if r, err := realPath(cur); err == nil && r == root {
+			return nil
+		}
+		if fi, err := os.Lstat(cur); err == nil && isLinkOrJunction(cur, fi.Mode()) {
+			return fmt.Errorf("%s %w", cur, errProjectLink)
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return errRealmOutsideRepo
+		}
+		cur = parent
+	}
 }
 
 // repoTop returns the top level of the git repository holding d, absolute and

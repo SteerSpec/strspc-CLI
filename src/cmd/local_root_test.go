@@ -214,6 +214,51 @@ func TestDependencySourceRealmLinkedElsewhere(t *testing.T) {
 	}
 }
 
+// TestDependencySourceRealmThroughLink refuses, where links are refused
+// (Windows, set here on every system), a realm whose directory goes through a
+// link or junction below the repository, before its root is worked out: a
+// junction isn't evaluated there, so the root would come from the path as
+// written.
+func TestDependencySourceRealmThroughLink(t *testing.T) {
+	root := t.TempDir()
+	repo := filepath.Join(root, "repo")
+	makeRepo(t, repo)
+	if err := os.MkdirAll(filepath.Join(repo, "real", "rules"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	linkOrSkip(t, filepath.Join(repo, "real"), filepath.Join(repo, "inner"))
+	rules := filepath.Join(repo, "inner", "rules")
+	realRepo := mustRealPath(t, repo)
+
+	// Where links are followed, the realm is inside its repository.
+	if !refuseProjectLinks {
+		assertSourceRoot(t, rules, "", repo)
+		if _, err := declarerRoot(realRepo, rules); err != nil {
+			t.Fatalf("links followed: %v", err)
+		}
+	}
+
+	refuseLinks(t)
+	if _, err := sourceRoot(rules, ""); !errors.Is(err, errProjectLink) || !strings.Contains(err.Error(), "inner") {
+		t.Errorf("sourceRoot: error = %v, want the link refused", err)
+	}
+	if _, err := declarerRoot(realRepo, rules); !errors.Is(err, errProjectLink) {
+		t.Errorf("declarerRoot: error = %v, want the link refused", err)
+	}
+	err := checkDependencySources(rules, appRealm("./sub/"), &dirSet{})
+	if !errors.Is(err, errProjectLink) {
+		t.Errorf("walk: error = %v, want the link refused", err)
+	}
+	// Without a link, the realm is checked as before.
+	direct := filepath.Join(repo, "real", "rules")
+	if err := checkDependencySources(direct, appRealm("./sub/"), &dirSet{}); err != nil {
+		t.Errorf("no link: %v", err)
+	}
+	if _, err := declarerRoot(realRepo, filepath.Join(root, "elsewhere")); !errors.Is(err, errRealmOutsideRepo) {
+		t.Errorf("outside the root: error = %v", err)
+	}
+}
+
 // TestDependencySourceRealmUnresolved refuses a realm whose directory can't
 // be resolved, rather than holding its sources to the walk's root.
 func TestDependencySourceRealmUnresolved(t *testing.T) {

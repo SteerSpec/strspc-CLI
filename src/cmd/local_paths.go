@@ -93,6 +93,11 @@ func declarerRoot(root, dir string) (string, error) {
 	if !pathWithin(root, d) {
 		return "", errRealmOutsideRepo
 	}
+	// Before the repository of d is looked for: d is the path as written
+	// where a junction isn't evaluated.
+	if err := refuseLinksBelow(root, dir); err != nil {
+		return "", fmt.Errorf("checking its directory: %w", err)
+	}
 	if top := repoTop(d); top != "" && pathWithin(root, top) {
 		return top, nil
 	}
