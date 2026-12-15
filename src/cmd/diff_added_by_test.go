@@ -46,3 +46,28 @@ func TestDiffAddedByRenameUsesBaseContributors(t *testing.T) {
 		})
 	}
 }
+
+// A realm.json that takes another Realm's ID in head doesn't bring that
+// Realm's contributors to RD037: a file the base holds at the same path is
+// judged by the base Realm holding it there, which lists no one, so the
+// rename is refused even though the other Realm lists both logins.
+func TestDiffAddedByRenameIgnoresRealmIDTakenInHead(t *testing.T) {
+	renamed := []entity.Contributor{{ID: "github:alice", GitHubID: 1234567}, {ID: "github:alice-gh", GitHubID: 1234567}}
+	repo := gitRepoWith(t,
+		map[string][]byte{
+			"a/realm.json": manifestJSON(t, "dev.a", nil),
+			"a/AAA.json":   diffEntity("AAA", "0.1.0", "github:alice"),
+			"b/realm.json": manifestJSON(t, "dev.b", renamed),
+		},
+		map[string][]byte{
+			"a/realm.json": manifestJSON(t, "dev.b", nil),
+			"a/AAA.json":   diffEntity("AAA", "0.1.1", "github:alice-gh"),
+		})
+	out, err := testutil.ExecuteCommand(NewRootCmd(), "diff", filepath.Join(repo, "a", "AAA.json"))
+	if !strings.Contains(out, "RD037") {
+		t.Errorf("want RD037 (error %v):\n%s", err, out)
+	}
+	if err == nil {
+		t.Errorf("diff passed:\n%s", out)
+	}
+}
