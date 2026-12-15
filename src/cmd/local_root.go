@@ -20,7 +20,7 @@ var errSourceOutsideRepo = errors.New("resolves outside the repository: local de
 func sourceRoot(dir, project string) (string, error) {
 	d, err := realPath(dir)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("resolving the repository of %s: %w", dir, err)
 	}
 	if top := repoTop(d); top != "" {
 		return top, nil
@@ -98,7 +98,7 @@ func isRepoDir(dir string) bool {
 func realPath(p string) (string, error) {
 	abs, err := filepath.Abs(p)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("resolving %s: %w", p, err)
 	}
 	var rest []string
 	for cur := abs; ; {

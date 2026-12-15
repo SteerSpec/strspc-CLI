@@ -643,7 +643,7 @@ func TestRealmDepUpgradeIgnoresConfigBehindSymlink(t *testing.T) {
 }
 
 func TestRealmDepUpgradeIgnoresConfigInUnrelatedParent(t *testing.T) {
-	parent := tempDirOutsideRepo(t) // no .git anywhere above the realm
+	parent := t.TempDir() // no .git anywhere above the realm
 	cfg := withRepoConfigNoGit(t, parent)
 	dir := filepath.Join(parent, "rules")
 	if err := os.MkdirAll(dir, 0o755); err != nil {

@@ -107,13 +107,18 @@ func fetchRealmDependency(ctx context.Context, realmDir string, dep entity.Realm
 		if strings.Contains(dep.Source, `\`) {
 			return "", fmt.Errorf("source %q: %w", dep.Source, errBackslashSource)
 		}
-		p := filepath.Join(realmDir, dep.Source)
+		// projectPath refuses a link or junction on the way where the system
+		// needs it (Windows), as the walk of checkDependencySources does.
+		p, err := projectPath(realmDir, dep.Source)
+		if err != nil {
+			return "", fmt.Errorf("local source: %w", err)
+		}
 		root, err := sourceRoot(realmDir, "")
 		if err != nil {
-			return "", err
+			return "", fmt.Errorf("local source: %w", err)
 		}
 		if err := checkSourceInRoot(root, dep.Source, p); err != nil {
-			return "", err
+			return "", fmt.Errorf("local source: %w", err)
 		}
 		return p, nil
 	}

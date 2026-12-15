@@ -12,22 +12,6 @@ import (
 	"github.com/SteerSpec/strspc-manager/src/entity"
 )
 
-// systemTempDir is the system's temporary directory, outside the repository
-// that TestMain makes the temporary directories of the tests in.
-var systemTempDir string
-
-// tempDirOutsideRepo returns a new directory in no repository, removed with
-// the test.
-func tempDirOutsideRepo(t *testing.T) string {
-	t.Helper()
-	dir, err := os.MkdirTemp(systemTempDir, "strspc-test-norepo-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	return dir
-}
-
 // outsideTitle is the title of the realm outside the repository: an error
 // must never show it.
 const outsideTitle = "Outside Title Marker"
@@ -212,7 +196,7 @@ func TestDependencySourceRealmLinkedElsewhere(t *testing.T) {
 	err := walkDependencySources(rules, sub, &dirSet{}, func(manifest, _ string) { probed = append(probed, manifest) })
 	switch {
 	case refuseProjectLinks && errors.Is(err, errProjectLink): // Windows refuses the link itself
-	case !errors.Is(err, errRealmOutsideRepo) || !strings.Contains(err.Error(), `sub-realm "linked" of dev.app`):
+	case !errors.Is(err, errRealmOutsideRepo) || !strings.Contains(err.Error(), `sub-realm of dev.app: "linked"`):
 		t.Fatalf("sub-realm: error = %v, want it refused", err)
 	}
 	if strings.Contains(err.Error(), outsideTitle) {
@@ -239,7 +223,7 @@ func TestDependencySourceRealmUnresolved(t *testing.T) {
 	t.Cleanup(func() { resolveDir = orig })
 	resolveDir = func(string) (string, error) { return "", errors.New("cannot resolve") }
 	err := walkDependencySourcesIn(mustRealPath(t, filepath.Join(root, "repo")), rules, appRealm("../lib/"), &dirSet{}, nil)
-	if err == nil || !strings.Contains(err.Error(), "realm dev.app: cannot resolve") {
+	if err == nil || !strings.Contains(err.Error(), "realm dev.app: resolving its directory: cannot resolve") {
 		t.Fatalf("error = %v, want the realm refused", err)
 	}
 }

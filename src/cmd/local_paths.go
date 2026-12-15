@@ -88,7 +88,7 @@ func declarerRoot(root, dir string) (string, error) {
 	}
 	d, err := resolveDir(dir)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("resolving its directory: %w", err)
 	}
 	if !pathWithin(root, d) {
 		return "", errRealmOutsideRepo
@@ -127,12 +127,12 @@ func walkDependencySourcesIn(root, dir string, rf *entity.RealmFile, seen *dirSe
 				continue // RM008, which the resolver reports
 			}
 			subDir, err := projectPath(d, sub)
-			if err == nil {
-				// Before its manifest is read.
-				_, err = declarerRoot(root, subDir)
-			}
 			if err != nil {
-				return fmt.Errorf("sub-realm %q of %s: %w", sub, printableRealmID(r.Realm.ID), err)
+				return fmt.Errorf("sub-realm of %s: %w", r.Realm.ID, err)
+			}
+			// Before its manifest is read.
+			if _, err := declarerRoot(root, subDir); err != nil {
+				return fmt.Errorf("sub-realm of %s: %q: %w", r.Realm.ID, sub, err)
 			}
 			if probe != nil {
 				probe(filepath.Join(subDir, "realm.json"), filepath.Join(d, "realm.json"))

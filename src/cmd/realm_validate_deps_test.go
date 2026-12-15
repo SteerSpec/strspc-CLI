@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -27,14 +28,19 @@ func TestNewRemoteFetcherLimitsToken(t *testing.T) {
 }
 
 func TestFetchRealmDependency(t *testing.T) {
-	realmDir := filepath.Join("some", "realm")
+	repo := t.TempDir()
+	makeRepo(t, repo)
+	realmDir := filepath.Join(repo, "some", "realm")
 
 	dir, err := fetchRealmDependency(context.Background(), realmDir, entity.RealmDep{RealmID: "dev.example.dep", Source: "../dep"})
 	if err != nil {
 		t.Fatalf("relative source: %v", err)
 	}
-	if want := filepath.Join("some", "dep"); dir != want {
+	if want := filepath.Join(repo, "some", "dep"); dir != want {
 		t.Errorf("relative source = %q, want %q", dir, want)
+	}
+	if _, err := fetchRealmDependency(context.Background(), realmDir, entity.RealmDep{RealmID: "dev.example.dep", Source: "../../../dep"}); !errors.Is(err, errSourceOutsideRepo) {
+		t.Errorf("source outside the repository: error = %v", err)
 	}
 
 	for _, source := range []string{"", "github://acme/specs", "/etc", `\etc`, "https://example.com/realm"} {

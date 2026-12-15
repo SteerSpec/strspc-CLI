@@ -144,6 +144,7 @@ func TestRealmValidateCoreVersionRefusals(t *testing.T) {
 			var deps []string
 			if dep != "" {
 				deps = append(deps, dep)
+				makeRepo(t, filepath.Dir(dir))
 				writeRealmManifest(t, filepath.Join(filepath.Dir(dir), "core"), coreRealmID)
 			}
 			writeRealmManifest(t, dir, "dev.app", deps...)

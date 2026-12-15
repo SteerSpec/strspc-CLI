@@ -56,6 +56,7 @@ func pinnedRealm(t *testing.T, dir, version string) {
 	t.Helper()
 	setupValidRealm(t, dir)
 	if version != "" {
+		makeRepo(t, filepath.Dir(dir)) // which ../core must resolve inside
 		writeRealmDeps(t, dir, entity.RealmDep{RealmID: schema.CoreRealmID, Version: version, Source: "../core"})
 	}
 	writeEntityFile(t, dir, "TST.json", validEntityJSON)
@@ -245,6 +246,7 @@ func TestRealmValidateSubRealmUsesItsOwnPin(t *testing.T) {
 	dir := t.TempDir()
 	setupValidRealmWithSubs(t, dir)
 	sub := filepath.Join(dir, "auth")
+	makeRepo(t, filepath.Dir(dir)) // which ../../core must resolve inside
 	writeRealmDeps(t, sub, entity.RealmDep{RealmID: schema.CoreRealmID, Version: "1.10.0", Source: "../../core"})
 	serveSchemas(t, map[string]string{
 		release110Realm: rejectSchema,
@@ -264,6 +266,7 @@ func TestRealmValidateRecursiveLintsSubRealmEntitiesAgainstItsPin(t *testing.T) 
 	dir := t.TempDir()
 	setupValidRealmWithSubs(t, dir)
 	sub := filepath.Join(dir, "auth")
+	makeRepo(t, filepath.Dir(dir)) // which ../../core must resolve inside
 	writeRealmDeps(t, sub, entity.RealmDep{RealmID: schema.CoreRealmID, Version: "1.10.0", Source: "../../core"})
 	writeEntityFile(t, sub, "TST.json", validEntityJSON)
 	serveSchemas(t, map[string]string{
@@ -284,6 +287,7 @@ func TestRealmValidateRecursiveReportsSubRealmEntitiesOnce(t *testing.T) {
 	dir := t.TempDir()
 	setupValidRealmWithSubs(t, dir)
 	sub := filepath.Join(dir, "auth")
+	makeRepo(t, filepath.Dir(dir)) // which ../../core must resolve inside
 	writeRealmDeps(t, sub, entity.RealmDep{RealmID: schema.CoreRealmID, Version: "1.10.0", Source: "../../core"})
 	writeEntityFile(t, sub, "TST.json", invalidEntityJSON)
 	serveSchemas(t, map[string]string{
@@ -314,6 +318,7 @@ const (
 func subRealmUnderOldRoot(t *testing.T, subPin string) string {
 	t.Helper()
 	dir := t.TempDir()
+	makeRepo(t, filepath.Dir(dir)) // which the core sources must resolve inside
 	setupValidRealmWithSubs(t, dir)
 	writeRealmDeps(t, dir, entity.RealmDep{RealmID: schema.CoreRealmID, Version: "1.10.0", Source: "../core"})
 	sub := filepath.Join(dir, "auth")
