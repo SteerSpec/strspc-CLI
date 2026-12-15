@@ -1177,10 +1177,18 @@ const unjudgedMark = " (no result for a rule in a fail_on state counts as violat
 // failUnjudged makes sure each input of unjudged fails the check
 // (SPCFGFAIL-003). The decision is unjudged's, made from what the provider
 // returned; the messages only say which diagnostic to raise rather than
-// repeat. strspc-manager's RE002 for a rule names its rule ID alone, so it
-// is raised only when no other input of inputs has that ID; the entity-wide
-// RE002 of an entity with an unjudged rule is raised too. Each unjudged
-// input whose own RE002 wasn't raised gets an error naming its entity.
+// repeat. strspc-manager's RE002 (provider failed) and RE008 (run stopped)
+// for a rule name its rule ID alone, so they stand for an unjudged input only
+// when no other input of inputs has that ID: such a diagnostic is made an
+// error if it is a warning, and one already an error is kept as is. Either
+// way the input gets no second RE002. The entity-wide RE002 of an entity with
+// an unjudged rule is raised too. Each unjudged input that no diagnostic of
+// its own stands for gets an error naming its entity.
+//
+// strspc-manager already makes RE002 and RE008 errors for a rule in fail_on.
+// This remains for what it doesn't count as unjudged: the verdicts of a batch
+// that reported a partial failure, which it keeps with an entity-wide RE002
+// warning, and a rule ID shared by inputs of two Realms.
 func failUnjudged(diags []result.Diagnostic, unjudged, inputs []ruleeval.RuleInput) []result.Diagnostic {
 	if len(unjudged) == 0 {
 		return diags
@@ -1198,23 +1206,38 @@ func failUnjudged(diags []result.Diagnostic, unjudged, inputs []ruleeval.RuleInp
 		}
 		entities[in.EntityID] = true
 	}
+	// raise makes d an error; one already an error is left as it is, as
+	// strspc-manager made it one for the same reason.
+	raise := func(d *result.Diagnostic) {
+		if d.Severity != result.Error {
+			d.Severity = result.Error
+			d.Message += unjudgedMark
+		}
+	}
 	raised := map[ruleKey]bool{}
 	for i := range diags {
 		d := &diags[i]
-		if d.Code != ruleeval.CodeProviderError || d.Severity == result.Error {
+		var rulePrefix string
+		switch d.Code {
+		case ruleeval.CodeProviderError:
+			rulePrefix = "evaluation failed for rule %s: "
+		case ruleeval.CodeRunStopped:
+			rulePrefix = "rule %s not evaluated: "
+		default:
 			continue
 		}
 		for id, k := range sole {
-			if strings.HasPrefix(d.Message, "evaluation failed for rule "+id+": ") {
-				d.Severity = result.Error
-				d.Message += unjudgedMark
+			if strings.HasPrefix(d.Message, fmt.Sprintf(rulePrefix, id)) {
+				raise(d)
 				raised[k] = true
 			}
 		}
+		if d.Code != ruleeval.CodeProviderError {
+			continue
+		}
 		for id := range entities {
 			if strings.HasPrefix(d.Message, "evaluation incomplete for entity "+id+": ") {
-				d.Severity = result.Error
-				d.Message += unjudgedMark
+				raise(d)
 			}
 		}
 	}
@@ -1236,7 +1259,7 @@ func failUnjudged(diags []result.Diagnostic, unjudged, inputs []ruleeval.RuleInp
 }
 
 // checkObserver counts evaluator events and detects a provider that became
-// unavailable mid-run (the evaluator itself only reports RE002 warnings).
+// unavailable mid-run (the evaluator itself reports only per-rule RE002s).
 // Groups are evaluated concurrently, so every field is guarded.
 type checkObserver struct {
 	mu          sync.Mutex
