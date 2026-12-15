@@ -39,6 +39,9 @@ the diff. Notes are never removed (NTE-009).
 Notes of type changelog, supersedes, extends or related cannot change once added,
 and no note can be retyped into one of them: add a new note instead (NTE-010).
 
+An applies_to note, or a retype to or from that type, is refused once its rule
+has left Draft (RD036), and a rule holds at most one applies_to note (RL052).
+
 With --base <ref>, the revision is set against the entity file at that git ref,
 the base strspc diff compares with: 0 for a note the base doesn't hold, so that
 a note added in a branch can be revised before it merges (RD015), and one more
@@ -89,13 +92,22 @@ Examples:
 				// The note's type after the update, its own when --type isn't
 				// given, must be one the core pin's schema accepts.
 				effective := noteType
-				for _, n := range f.Notes {
-					if n.ID == noteID && effective == "" {
-						effective = n.Type
+				var old *entity.Note
+				for i := range f.Notes {
+					if f.Notes[i].ID == noteID {
+						old = &f.Notes[i]
+						if effective == "" {
+							effective = old.Type
+						}
 					}
 				}
 				if err := checkCoreAcceptsNoteType(dir, target.path, effective); err != nil {
 					return err
+				}
+				if old != nil {
+					if err := checkAppliesToChange(f, old.RuleRef, old, effective); err != nil {
+						return err
+					}
 				}
 				oldVersion = f.RuleSet.Version
 				if updErr := entityops.UpdateNote(f, noteID, body, noteType); updErr != nil {
