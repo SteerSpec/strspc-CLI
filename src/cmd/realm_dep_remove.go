@@ -76,9 +76,9 @@ func newRealmDepRemoveCmd() *cobra.Command {
 	return cmd
 }
 
-// refuseCoreRemoval refuses deps, what rf's dependencies would become, when
-// rf is a top-level Realm other than core and deps no longer hold core: the
-// Realm would fail realm validate (RLM-031, RM034). Core itself and a
+// refuseCoreRemoval returns an error when rf's dependencies would become
+// deps, rf is a top-level Realm other than core, and deps no longer hold
+// core: the Realm would fail realm validate (RLM-031, RM034). Core itself and a
 // sub-realm, which inherits its parent's dependencies (RLM-014), are exempt,
 // as RM034 exempts them.
 func refuseCoreRemoval(dir string, rf *entity.RealmFile, deps []entity.RealmDep) error {
