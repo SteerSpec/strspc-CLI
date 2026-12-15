@@ -468,6 +468,9 @@ func (r *checkRun) resolveSources() error {
 			return withExitCode(exitConfig, err)
 		}
 		r.fetcher = newRemoteFetcher(cacheDir, r.ttl)
+		// A pinned ref's tarball comes from the user cache once any project
+		// fetched it, so a new project resolves it offline too.
+		r.fetcher.Client = newTarballCacheClient()
 		opts = append(opts, ruleresolve.WithCacheDir(cacheDir), ruleresolve.WithRemoteFetcher(r.fetcher))
 		if r.ttl > 0 {
 			opts = append(opts, ruleresolve.WithCacheTTL(r.ttl))

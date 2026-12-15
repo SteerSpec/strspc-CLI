@@ -5,9 +5,9 @@
     "title": "Commands"
   },
   "rule_set": {
-    "version": "0.15.6",
-    "timestamp": "2026-12-14T13:30:55Z",
-    "hash": "blake3:73049c9a0656d816466fbe11c9d25d1c4a05324bd7467f322686dd3207871ad0"
+    "version": "0.17.0",
+    "timestamp": "2026-12-14T15:54:28Z",
+    "hash": "blake3:c4a390e996d4e137dfdf490568f96cec823115ae0751fc7af2553a9deb452dad"
   },
   "rules": [
     {
@@ -85,7 +85,7 @@
     {
       "id": "CMD-009",
       "revision": 0,
-      "state": "P",
+      "state": "T",
       "body": "strspc skill MUST NOT write any file but .claude/skills/strspc/SKILL.md under the directory given to --install, write through a symbolic link below that directory, or replace an existing file without --force.",
       "added_by": "github:pleberre",
       "added_at": "2026-11-27",
@@ -94,7 +94,7 @@
     {
       "id": "CMD-010",
       "revision": 0,
-      "state": "D",
+      "state": "P",
       "body": "strspc skill MUST NOT write a file other than .claude/skills/strspc/SKILL.md below the directory it is given.",
       "added_by": "github:pleberre",
       "added_at": "2026-12-14",

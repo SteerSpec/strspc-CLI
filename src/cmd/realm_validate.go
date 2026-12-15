@@ -119,11 +119,16 @@ func fetchRealmDependency(ctx context.Context, realmDir string, dep entity.Realm
 	return newRemoteFetcher(filepath.Join(cacheDir, "strspc", "realms"), 0).EnsureDir(ctx, ref)
 }
 
+// remoteBaseURL is the GitHub API root the fetchers use; "" is the default.
+// Package-level so tests can serve the API locally.
+var remoteBaseURL = ""
+
 // newRemoteFetcher returns a fetcher that sends the environment's token only to
 // the owners it allows, because a github:// source can come from a realm.json
 // the user only cloned.
 func newRemoteFetcher(cacheDir string, ttl time.Duration) *remote.Fetcher {
 	return &remote.Fetcher{
+		BaseURL:     remoteBaseURL,
 		Token:       remote.TokenFromEnv(),
 		TokenOwners: remote.TokenOwnersFromEnv(),
 		CacheDir:    cacheDir,
