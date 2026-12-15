@@ -310,8 +310,17 @@ strspc realm add-subrealm --parent-dir rules --dir rules/sync --id com.acme.app.
 ```
 
 `realm dep remove dev.steerspec.core` is refused for a top-level realm, which `realm validate` would
-then fail with RM034. To move to another core release, use
-`strspc realm dep upgrade dev.steerspec.core --to <version>`. A sub-realm, and core itself, may drop it.
+then fail with RM034. A sub-realm, and core itself, may drop it. To move a top-level realm to another
+core release, use `strspc realm dep upgrade dev.steerspec.core --to <version>`. `upgrade` only moves a
+`github://` source pinned to a release tag; for any other source, such as a local `../core`, replace
+the entry in one write:
+
+```bash
+strspc realm dep add dev.steerspec.core@<version>=../core --replace --dir rules
+```
+
+`realm dep add` refuses a dependency the realm already declares unless you pass `--replace`, and
+`--replace` needs one to replace.
 
 A sub-realm inherits its parent's dependencies unless you pass `--no-inherit-deps`. `add-subrealm`
 doesn't declare it in the parent: add the directory name to `sub_realms` in the parent's `realm.json`,

@@ -10,14 +10,22 @@ import (
 
 func newRealmDepAddCmd() *cobra.Command {
 	var (
-		dir    string
-		source string
+		dir     string
+		source  string
+		replace bool
 	)
 
 	cmd := &cobra.Command{
-		Use:           "add <realm_id>@<version>[=<source>]",
-		Short:         "Add a dependency to a Realm",
-		Long:          "Add a dependency to realm.json. Format: <realm_id>@<version>[=<source>]. Source can also be specified via --source.",
+		Use:   "add <realm_id>@<version>[=<source>]",
+		Short: "Add a dependency to a Realm",
+		Long: "Add a dependency to realm.json. Format: <realm_id>@<version>[=<source>]. Source can also be specified via --source.\n\n" +
+			"A dependency already declared for <realm_id> is refused unless --replace is given: --replace\n" +
+			"swaps its version and source for the new ones in a single write, so the Realm never lacks it.\n" +
+			"This is how a core dependency whose source realm dep upgrade can't move, such as a local\n" +
+			"../core, is re-pinned. --replace needs an existing dependency for <realm_id>.\n\n" +
+			"Examples:\n" +
+			"  strspc realm dep add com.acme.shared@1.0.0=../shared\n" +
+			"  strspc realm dep add " + coreRealmID + "@1.73.0=../core --replace --dir rules",
 		Args:          cobra.ExactArgs(1),
 		SilenceUsage:  true,
 		SilenceErrors: true,
@@ -43,10 +51,18 @@ func newRealmDepAddCmd() *cobra.Command {
 			}
 
 			err = loadAndWriteRealm(cmd.Context(), realmPath, func(deps []entity.RealmDep) ([]entity.RealmDep, error) {
-				for _, d := range deps {
-					if d.RealmID == dep.RealmID {
-						return nil, fmt.Errorf("dependency %q already exists (version %q)", dep.RealmID, d.Version)
+				for i, d := range deps {
+					if d.RealmID != dep.RealmID {
+						continue
 					}
+					if !replace {
+						return nil, fmt.Errorf("dependency %q already exists (version %q): pass --replace to change it in place", dep.RealmID, d.Version)
+					}
+					deps[i] = dep
+					return deps, nil
+				}
+				if replace {
+					return nil, fmt.Errorf("--replace: no dependency %q to replace; add it without --replace", dep.RealmID)
 				}
 				return append(deps, dep), nil
 			})
@@ -55,7 +71,11 @@ func newRealmDepAddCmd() *cobra.Command {
 			}
 
 			w := cmd.OutOrStdout()
-			msg := fmt.Sprintf("Added dependency %s@%s", dep.RealmID, dep.Version)
+			verb := "Added"
+			if replace {
+				verb = "Replaced"
+			}
+			msg := fmt.Sprintf("%s dependency %s@%s", verb, dep.RealmID, dep.Version)
 			if dep.Source != "" {
 				msg += fmt.Sprintf(" (source: %s)", dep.Source)
 			}
@@ -67,6 +87,7 @@ func newRealmDepAddCmd() *cobra.Command {
 
 	cmd.Flags().StringVar(&dir, "dir", "./rules", "realm directory")
 	cmd.Flags().StringVar(&source, "source", "", "dependency source URI")
+	cmd.Flags().BoolVar(&replace, "replace", false, "replace the dependency already declared for the realm ID, in one write")
 
 	return cmd
 }

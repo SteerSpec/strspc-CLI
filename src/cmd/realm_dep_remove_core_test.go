@@ -1,7 +1,9 @@
 package cmd
 
 import (
+	"fmt"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -10,26 +12,83 @@ import (
 )
 
 // A top-level realm keeps its core dependency: removing it is refused, names
-// the realm and the way to change the version, and leaves realm.json as it
-// was.
+// the realm and the command that changes the dependency in place (realm dep
+// upgrade for a source it moves, else realm dep add --replace), and leaves
+// realm.json as it was.
 func TestRealmDepRemoveKeepsCoreOfTopLevelRealm(t *testing.T) {
-	// A directory a shell would split, so the suggestion must quote it.
-	dir := filepath.Join(t.TempDir(), "my rules")
-	setupValidRealm(t, dir)
-	writeRealmDeps(t, dir, entity.RealmDep{RealmID: coreRealmID, Version: "0.1.0"})
-	before := readBytes(t, filepath.Join(dir, "realm.json"))
+	for _, tc := range []struct{ name, source, want string }{
+		{"release tag", coreSource, "`strspc realm dep upgrade " + coreRealmID + " --to <version> --dir %s`"},
+		{"local", "../core", "`strspc realm dep add '" + coreRealmID + "@<version>=../core' --replace --dir %s`"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// A directory a shell would split, so the suggestion must quote it.
+			dir := filepath.Join(t.TempDir(), "my rules")
+			setupValidRealm(t, dir)
+			writeRealmDeps(t, dir, entity.RealmDep{RealmID: coreRealmID, Version: "0.1.0", Source: tc.source})
+			before := readBytes(t, filepath.Join(dir, "realm.json"))
 
-	_, err := testutil.ExecuteCommand(NewRootCmd(), "realm", "dep", "remove", coreRealmID, "--dir", dir)
-	if err == nil {
-		t.Fatal("removing the core dependency of a top-level realm succeeded")
+			_, err := testutil.ExecuteCommand(NewRootCmd(), "realm", "dep", "remove", coreRealmID, "--dir", dir)
+			if err == nil {
+				t.Fatal("removing the core dependency of a top-level realm succeeded")
+			}
+			for _, want := range []string{"dev.steerspec.test", "top-level realm", "RM034", fmt.Sprintf(tc.want, shellQuote(dir))} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q doesn't contain %q", err, want)
+				}
+			}
+			if after := readBytes(t, filepath.Join(dir, "realm.json")); after != before {
+				t.Errorf("realm.json changed on a refused remove:\n%s", after)
+			}
+		})
 	}
-	for _, want := range []string{"dev.steerspec.test", "top-level realm", "RM034", "realm dep upgrade " + coreRealmID + " --to <version> --dir " + shellQuote(dir)} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("error %q doesn't contain %q", err, want)
-		}
+}
+
+// realm dep add --replace re-pins core in one write, keeping a local source
+// realm dep upgrade can't move.
+func TestRealmDepAddReplaceCore(t *testing.T) {
+	dir := t.TempDir()
+	setupValidRealm(t, dir)
+	writeRealmDeps(t, dir,
+		entity.RealmDep{RealmID: "dev.lib", Version: "0.1.0"},
+		entity.RealmDep{RealmID: coreRealmID, Version: "0.1.0", Source: "../core"})
+
+	out, err := testutil.ExecuteCommand(NewRootCmd(), "realm", "dep", "add", coreRealmID+"@0.2.0=../core", "--replace", "--dir", dir)
+	if err != nil {
+		t.Fatalf("realm dep add --replace: %v\n%s", err, out)
 	}
-	if after := readBytes(t, filepath.Join(dir, "realm.json")); after != before {
-		t.Errorf("realm.json changed on a refused remove:\n%s", after)
+	testutil.AssertContains(t, out, "Replaced dependency "+coreRealmID+"@0.2.0")
+	want := []entity.RealmDep{
+		{RealmID: "dev.lib", Version: "0.1.0"},
+		{RealmID: coreRealmID, Version: "0.2.0", Source: "../core"},
+	}
+	if got := readRealmDeps(t, dir); !reflect.DeepEqual(got, want) {
+		t.Errorf("dependencies = %+v, want %+v", got, want)
+	}
+}
+
+func TestRealmDepAddReplaceRefusals(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"existing without --replace", []string{coreRealmID + "@0.2.0=../core"}, "pass --replace"},
+		{"--replace with no entry", []string{"dev.lib@0.1.0", "--replace"}, `no dependency "dev.lib" to replace`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			setupValidRealm(t, dir)
+			writeRealmDeps(t, dir, entity.RealmDep{RealmID: coreRealmID, Version: "0.1.0", Source: "../core"})
+			before := readBytes(t, filepath.Join(dir, "realm.json"))
+			args := append(append([]string{"realm", "dep", "add"}, tt.args...), "--dir", dir)
+			if _, err := testutil.ExecuteCommand(NewRootCmd(), args...); err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("error = %v, want it to contain %q", err, tt.want)
+			}
+			if after := readBytes(t, filepath.Join(dir, "realm.json")); after != before {
+				t.Error("realm.json changed on a refused add")
+			}
+		})
 	}
 }
 

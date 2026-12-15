@@ -19,7 +19,8 @@ func newRealmDepRemoveCmd() *cobra.Command {
 			"unless another Realm of the tree declares it too: the references would name no dependency\n" +
 			"(STDREF-017). Remove them, or clear their realm, first.\n\n" +
 			"A top-level Realm other than " + coreRealmID + " keeps its dependency on " + coreRealmID + "\n" +
-			"(RLM-031, RM034): change its version with strspc realm dep upgrade " + coreRealmID + " --to <version>.\n" +
+			"(RLM-031, RM034): change it with strspc realm dep upgrade " + coreRealmID + " --to <version>, or,\n" +
+			"for a source realm dep upgrade can't move, strspc realm dep add " + coreRealmID + "@<version>=<source> --replace.\n" +
 			"A sub-realm inherits its parent's dependencies, so it may drop its own.",
 		Args:          cobra.ExactArgs(1),
 		SilenceUsage:  true,
@@ -90,7 +91,23 @@ func refuseCoreRemoval(dir string, rf *entity.RealmFile, deps []entity.RealmDep)
 			return nil
 		}
 	}
-	return fmt.Errorf("realm %s is a top-level realm and must keep its dependency on %s (RLM-031, RM034): "+
-		"to change its version, run `strspc realm dep upgrade %s --to <version> --dir %s`",
-		printableRealmID(rf.Realm.ID), coreRealmID, coreRealmID, coverageCell(shellQuote(dir)))
+	return fmt.Errorf("realm %s is a top-level realm and must keep its dependency on %s (RLM-031, RM034): %s",
+		printableRealmID(rf.Realm.ID), coreRealmID, coreChangeRemedy(dir, rf))
+}
+
+// coreChangeRemedy tells how to change the core dependency of rf, in dir,
+// without dropping it: realm dep upgrade for a source it moves, else realm dep
+// add --replace, which swaps the entry in one write.
+func coreChangeRemedy(dir string, rf *entity.RealmFile) string {
+	quoted := coverageCell(shellQuote(dir))
+	for _, d := range rf.Dependencies {
+		if d.RealmID == coreRealmID && !depUpgradable(d.Source) {
+			spec := coreRealmID + "@<version>"
+			if d.Source != "" {
+				spec += "=" + d.Source
+			}
+			return fmt.Sprintf("to change it, run `strspc realm dep add %s --replace --dir %s`", coverageCell(shellQuote(spec)), quoted)
+		}
+	}
+	return fmt.Sprintf("to change its version, run `strspc realm dep upgrade %s --to <version> --dir %s`", coreRealmID, quoted)
 }
