@@ -13,7 +13,8 @@ import (
 // the realm and the way to change the version, and leaves realm.json as it
 // was.
 func TestRealmDepRemoveKeepsCoreOfTopLevelRealm(t *testing.T) {
-	dir := t.TempDir()
+	// A directory a shell would split, so the suggestion must quote it.
+	dir := filepath.Join(t.TempDir(), "my rules")
 	setupValidRealm(t, dir)
 	writeRealmDeps(t, dir, entity.RealmDep{RealmID: coreRealmID, Version: "0.1.0"})
 	before := readBytes(t, filepath.Join(dir, "realm.json"))
@@ -22,7 +23,7 @@ func TestRealmDepRemoveKeepsCoreOfTopLevelRealm(t *testing.T) {
 	if err == nil {
 		t.Fatal("removing the core dependency of a top-level realm succeeded")
 	}
-	for _, want := range []string{"dev.steerspec.test", "top-level realm", "RM034", "realm dep upgrade " + coreRealmID} {
+	for _, want := range []string{"dev.steerspec.test", "top-level realm", "RM034", "realm dep upgrade " + coreRealmID + " --to <version> --dir " + shellQuote(dir)} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q doesn't contain %q", err, want)
 		}

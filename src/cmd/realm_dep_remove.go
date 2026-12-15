@@ -91,6 +91,6 @@ func refuseCoreRemoval(dir string, rf *entity.RealmFile, deps []entity.RealmDep)
 		}
 	}
 	return fmt.Errorf("realm %s is a top-level realm and must keep its dependency on %s (RLM-031, RM034): "+
-		"to change its version, run strspc realm dep upgrade %s --to <version>",
-		printableRealmID(rf.Realm.ID), coreRealmID, coreRealmID)
+		"to change its version, run `strspc realm dep upgrade %s --to <version> --dir %s`",
+		printableRealmID(rf.Realm.ID), coreRealmID, coreRealmID, coverageCell(shellQuote(dir)))
 }
