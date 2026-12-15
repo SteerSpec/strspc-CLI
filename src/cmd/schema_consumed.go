@@ -279,12 +279,16 @@ type realmCopy struct {
 	superseded map[string]bool           // the IDs of the rules superseded in it
 }
 
-// live reports whether rule is in force in the copy (RUL-011), judged as
-// realmresolve does before it offers an extends target: neither Abandoned nor
-// Terminated, nor superseded by a rule of the copy that isn't Abandoned. Draft
-// and Retired rules are live.
+// live reports whether rule is live in the copy (RUL-011, RUL-032), judged as
+// realmresolve does before it offers an extends target: neither Abandoned,
+// Retired nor Terminated, nor superseded by a rule of the copy that is neither
+// Draft nor Abandoned. Draft rules are live.
 func (c realmCopy) live(rule *entity.Rule) bool {
-	return rule.State != entity.StateAbandoned && rule.State != entity.StateTerminated && !c.superseded[rule.ID]
+	switch rule.State {
+	case entity.StateAbandoned, entity.StateRetired, entity.StateTerminated:
+		return false
+	}
+	return !c.superseded[rule.ID]
 }
 
 // indexRealm records the validated entities below dir as a copy of the realm
@@ -311,7 +315,9 @@ func (v *schemaValidator) indexRealm(source, dir string, rf *entity.RealmFile, s
 		tree.entities[f.Entity.ID] = append(tree.entities[f.Entity.ID], f)
 		for i := range f.Rules {
 			rule := &f.Rules[i]
-			if rule.Supersedes != nil && rule.State != entity.StateAbandoned {
+			// A Draft or Abandoned superseder supersedes nothing yet, as
+			// realmresolve counts it.
+			if rule.Supersedes != nil && rule.State != entity.StateDraft && rule.State != entity.StateAbandoned {
 				tree.superseded[*rule.Supersedes] = true
 			}
 		}

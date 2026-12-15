@@ -49,7 +49,7 @@ func TestCheckRefusesExtendsTargetNoLongerLive(t *testing.T) {
 		"terminated": {"dev.lib:ACCT-002", setState("T"), errNotValidated},
 		"abandoned":  {"dev.lib:ACCT-002", setState("A"), errNotValidated},
 		"superseded by another entity": {
-			"dev.lib:ACCT-002", supersede("lib", "D", "ACCT-002"), errNotValidated,
+			"dev.lib:ACCT-002", supersede("lib", "P", "ACCT-002"), errNotValidated,
 		},
 		"superseded by a sub-entity": {
 			"dev.lib:ACCT-002",
@@ -70,6 +70,7 @@ func TestCheckRefusesExtendsTargetNoLongerLive(t *testing.T) {
 		"retired":                     {"dev.lib:ACCT-002", setState("R"), errNotValidated},
 		"draft is live":               {"dev.lib:ACCT-002", setState("D"), nil},
 		"abandoned superseder":        {"dev.lib:ACCT-002", supersede("lib", "A", "ACCT-002"), nil},
+		"draft superseder":            {"dev.lib:ACCT-002", supersede("lib", "D", "ACCT-002"), nil},
 		"superseder in another realm": {"dev.lib:ACCT-002", supersede("rules", "P", "ACCT-002"), nil},
 	}
 	for name, c := range cases {
