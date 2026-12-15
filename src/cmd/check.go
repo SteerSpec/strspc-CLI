@@ -1185,10 +1185,13 @@ const unjudgedMark = " (no result for a rule in a fail_on state counts as violat
 // an unjudged rule is raised too. Each unjudged input that no diagnostic of
 // its own stands for gets an error naming its entity.
 //
-// strspc-manager already makes RE002 and RE008 errors for a rule in fail_on.
-// This remains for what it doesn't count as unjudged: the verdicts of a batch
-// that reported a partial failure, which it keeps with an entity-wide RE002
-// warning, and a rule ID shared by inputs of two Realms.
+// strspc-manager already makes RE002 and RE008 errors for a rule in fail_on,
+// and the recorder drops the verdicts that clear a rule in a batch that
+// reported a partial failure before the manager sees them, so it reports
+// those rules too. What this adds is the entity: which input of a rule ID
+// shared by two Realms got no result, and the entity-wide RE002 of an entity
+// with an unjudged rule made an error. It also keeps an unjudged rule failing
+// should the manager's diagnostics change.
 func failUnjudged(diags []result.Diagnostic, unjudged, inputs []ruleeval.RuleInput) []result.Diagnostic {
 	if len(unjudged) == 0 {
 		return diags
