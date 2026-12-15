@@ -89,7 +89,8 @@ func entityLinting(recursive bool, rl *rulelint.Linter) realmlint.Option {
 // fetchRealmDependency returns the directory holding a realm's dependency: a
 // github:// source is downloaded into the user cache, and any other source must
 // be a path relative to the realm. As in realm-resolve, a relative path may
-// leave the realm directory, because a sibling realm is a valid dependency.
+// leave the realm directory, because a sibling realm is a valid dependency,
+// but it must resolve inside the repository holding the realm (sourceRoot).
 func fetchRealmDependency(ctx context.Context, realmDir string, dep entity.RealmDep) (string, error) {
 	if dep.Source == "" {
 		return "", errors.New("empty source")
@@ -106,7 +107,15 @@ func fetchRealmDependency(ctx context.Context, realmDir string, dep entity.Realm
 		if strings.Contains(dep.Source, `\`) {
 			return "", fmt.Errorf("source %q: %w", dep.Source, errBackslashSource)
 		}
-		return filepath.Join(realmDir, dep.Source), nil
+		p := filepath.Join(realmDir, dep.Source)
+		root, err := sourceRoot(realmDir, "")
+		if err != nil {
+			return "", err
+		}
+		if err := checkSourceInRoot(root, dep.Source, p); err != nil {
+			return "", err
+		}
+		return p, nil
 	}
 	ref, err := remote.ParseGitHub(dep.Source)
 	if err != nil {

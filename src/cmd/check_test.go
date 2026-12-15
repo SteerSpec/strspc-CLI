@@ -78,6 +78,10 @@ func TestMain(m *testing.M) {
 		return newCachedSchemaFetcher(append(opts, schema.WithLocalDir(localConfigSchema))...)
 	}
 	_ = os.Unsetenv(addedByEnv)
+	// Tests run in src/cmd but build their projects in temporary directories,
+	// outside any repository: the temporary directory stands for the project
+	// directory, so a project's local dependency sources resolve inside it.
+	workingDir = func() (string, error) { return os.TempDir(), nil }
 	// Turn off git's automatic maintenance in every repository a test
 	// creates. From git 2.47 the maintenance a commit starts runs detached,
 	// so it can write to .git/objects after the test returns, and the

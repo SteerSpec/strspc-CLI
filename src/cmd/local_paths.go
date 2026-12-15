@@ -41,10 +41,19 @@ func checkLocalSources(cwd string, entries []ruleresolve.SourceEntry) error {
 // checkDependencySources walks rf, the manifest of the realm in dir, the
 // manifests of the sub-realms it lists and those of the local dependencies
 // they reach, and refuses each local dependency source that projectPath
-// refuses, before the realm resolver opens any of them. seen holds the
-// directories already walked.
+// refuses, or that resolves outside the repository holding dir (sourceRoot),
+// before the realm resolver opens any of them. seen holds the directories
+// already walked.
 func checkDependencySources(dir string, rf *entity.RealmFile, seen *dirSet) error {
 	return walkDependencySources(dir, rf, seen, nil)
+}
+
+// checkCachedDependencySources is checkDependencySources for a realm
+// downloaded into the cache, which is in no repository of the project: its
+// local sources name paths of the repository it was downloaded from, which
+// the resolver resolves there (realmresolve.WithOrigin).
+func checkCachedDependencySources(dir string, rf *entity.RealmFile, seen *dirSet) error {
+	return walkDependencySourcesIn("", dir, rf, seen, nil)
 }
 
 // walkDependencySources is checkDependencySources, calling probe, when not
@@ -52,6 +61,17 @@ func checkDependencySources(dir string, rf *entity.RealmFile, seen *dirSet) erro
 // and the realm.json naming it, before the walk reads it. strspc sources
 // --local lists those paths through here.
 func walkDependencySources(dir string, rf *entity.RealmFile, seen *dirSet, probe func(manifest, origin string)) error {
+	root, err := sourceRoot(dir, "")
+	if err != nil {
+		return fmt.Errorf("realm %s: %w", rf.Realm.ID, err)
+	}
+	return walkDependencySourcesIn(root, dir, rf, seen, probe)
+}
+
+// walkDependencySourcesIn is walkDependencySources with each local
+// dependency source required to resolve inside root; an empty root requires
+// nothing.
+func walkDependencySourcesIn(root, dir string, rf *entity.RealmFile, seen *dirSet, probe func(manifest, origin string)) error {
 	type declarer struct {
 		dir  string
 		deps []entity.RealmDep
@@ -102,12 +122,15 @@ func walkDependencySources(dir string, rf *entity.RealmFile, seen *dirSet, probe
 				p, err = projectPath(d.dir, dep.Source)
 			}
 			if err == nil {
+				err = checkSourceInRoot(root, dep.Source, p)
+			}
+			if err == nil {
 				if probe != nil {
 					probe(filepath.Join(p, "realm.json"), filepath.Join(d.dir, "realm.json"))
 				}
 				var drf *entity.RealmFile
 				if drf, err = loadRealmIfAny(p); err == nil && drf != nil {
-					err = walkDependencySources(p, drf, seen, probe)
+					err = walkDependencySourcesIn(root, p, drf, seen, probe)
 				}
 			}
 			if err != nil {

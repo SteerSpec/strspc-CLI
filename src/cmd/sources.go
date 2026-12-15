@@ -738,8 +738,15 @@ func localSourcePaths(ctx context.Context, root, forOp string) ([]sourcePath, er
 	seenDeps := &dirSet{}
 	for _, source := range sortedKeys(r.realmTrees) {
 		t := r.realmTrees[source]
+		root := "" // a downloaded realm's, as check walks it
+		if isLocalSource(source) {
+			var err error
+			if root, err = sourceRoot(t.dir, r.cwd); err != nil {
+				return nil, fmt.Errorf("source %s: %w", printableText(source), err)
+			}
+		}
 		var probeErr error
-		err := walkDependencySources(t.dir, t.manifest, seenDeps, func(manifest, origin string) {
+		err := walkDependencySourcesIn(root, t.dir, t.manifest, seenDeps, func(manifest, origin string) {
 			if probeErr != nil {
 				return
 			}
