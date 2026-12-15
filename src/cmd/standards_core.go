@@ -108,8 +108,8 @@ func corePinRemedy(p realmPin) string {
 
 // corePinRemedyTo tells how to move p to minCore. `realm dep upgrade` moves
 // only a github:// source pinned to a release tag (planDepUpgrade); any other
-// source is re-pinned with `realm dep remove` and `realm dep add`, keeping the
-// source.
+// source is re-pinned with `realm dep add --replace`, keeping the source, in
+// one write: a top-level Realm can't drop its core dependency (RM034).
 func corePinRemedyTo(p realmPin, minCore *semver.Version) string {
 	dir := coverageCell(shellQuote(p.dir))
 	if depUpgradable(p.source) {
@@ -120,8 +120,8 @@ func corePinRemedyTo(p realmPin, minCore *semver.Version) string {
 		spec += "=" + p.source
 	}
 	return fmt.Sprintf("`realm dep upgrade` can't move its source, so re-pin it first with "+
-		"`strspc realm dep remove %s --dir %s` then `strspc realm dep add %s --dir %s`",
-		coreRealmID, dir, coverageCell(shellQuote(spec)), dir)
+		"`strspc realm dep add %s --replace --dir %s`",
+		coverageCell(shellQuote(spec)), dir)
 }
 
 // depUpgradable reports whether `realm dep upgrade` can move a dependency with
