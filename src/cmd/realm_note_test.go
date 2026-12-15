@@ -408,7 +408,7 @@ func writeNoteStandardRealm(t *testing.T, dir string) {
 	t.Helper()
 	writeLinkedStandardRealm(t, dir)
 	writeJSONFile(t, filepath.Join(dir, "realm.json"), &entity.RealmFile{Schema: "./_schema/realm.v1.schema.json", Realm: entity.RealmMeta{
-		ID: testStdRealm, Title: "ASVS", Version: "1.0.0", Kind: entity.KindStandard, Edition: "5.0.0", Profiles: []string{"L1", "L2"},
+		ID: testStdRealm, Title: "ASVS", Version: "5.0.0", Kind: entity.KindStandard, Edition: "5.0.0", Profiles: []string{"L1", "L2"},
 	}})
 }
 
@@ -468,6 +468,23 @@ func TestRealmNoteAddExclusionClauseList(t *testing.T) {
 		t.Errorf("realm.json changed on refusal:\n%s", after)
 	}
 
+	// realm validate reports the same exclusion, written by hand, as RM035:
+	// the command refuses no more than validate rejects.
+	if err := loadModifyWriteRealm(context.Background(), path, func(rf *entity.RealmFile) error {
+		rf.Notes = append(rf.Notes, entity.RealmNote{
+			ID: "REALM/001", Type: entity.NoteTypeExclusion, Ref: "owasp.asvs:V9",
+			Content: "Not in the list.", AddedBy: "github:alice", AddedAt: "2026-01-01",
+		})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	out, _ = validateWithSchemas(t, dir)
+	testutil.AssertContains(t, out, "RM035")
+	if err := os.WriteFile(path, before, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
 	// V2 is in the list but outside the reference's profile: the whole list
 	// counts, whatever the profile (STDREF-031).
 	out = addRealmNote(t, dir, "--type", "exclusion", "--ref", "owasp.asvs:V2", "--body", "No sessions.", "--added-by", "github:alice")
@@ -502,9 +519,24 @@ func TestRealmNoteAddExclusionUnreadStandard(t *testing.T) {
 			t.Helper()
 			writeJSONFile(t, filepath.Join(root, "std", "realm.json"), &entity.RealmFile{
 				Schema: "./_schema/realm.v1.schema.json",
-				Realm:  entity.RealmMeta{ID: testStdRealm, Title: "ASVS", Version: "1.0.0"},
+				Realm:  entity.RealmMeta{ID: testStdRealm, Title: "ASVS", Version: "5.0.0"},
 			})
 		}, "not a Standard Realm"},
+		{"another realm", "../std/", func(t *testing.T, root string) {
+			t.Helper()
+			writeJSONFile(t, filepath.Join(root, "std", "realm.json"), &entity.RealmFile{
+				Schema: "./_schema/realm.v1.schema.json",
+				Realm:  entity.RealmMeta{ID: "dev.other", Title: "ASVS", Version: "5.0.0", Kind: entity.KindStandard},
+			})
+		}, `declares dev.other version "5.0.0"`},
+		{"another version", "../std/", func(t *testing.T, root string) {
+			t.Helper()
+			writeJSONFile(t, filepath.Join(root, "std", "realm.json"), &entity.RealmFile{
+				Schema: "./_schema/realm.v1.schema.json",
+				Realm:  entity.RealmMeta{ID: testStdRealm, Title: "ASVS", Version: "4.0.0", Kind: entity.KindStandard},
+			})
+		}, `not version "5.0.0" as pinned (RM014)`},
+		{"source tag not the version", "github://example/asvs@v4.0.0", nil, `differs from source tag "v4.0.0" (RM014)`},
 		{"unreadable entity file", "../std/", func(t *testing.T, root string) {
 			t.Helper()
 			if err := os.WriteFile(filepath.Join(root, "std", "BAD.json"), []byte("{"), 0o644); err != nil {

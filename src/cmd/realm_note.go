@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"text/tabwriter"
 
@@ -13,6 +14,7 @@ import (
 
 	"github.com/SteerSpec/strspc-manager/src/entity"
 	"github.com/SteerSpec/strspc-manager/src/entityops"
+	"github.com/SteerSpec/strspc-manager/src/remote"
 )
 
 func newRealmNoteCmd() *cobra.Command {
@@ -107,12 +109,22 @@ func exclusionStandardRealm(ctx context.Context, dir string, rf *entity.RealmFil
 // Standard Realm (RM026).
 var errNotStandardRealm = errors.New("the dependency is not a Standard Realm")
 
+// depVersionTagRe matches a github:// source ref that names a release, as
+// realm-lint reads it for RM014.
+var depVersionTagRe = regexp.MustCompile(`^v?(\d+\.\d+\.\d+.*)$`)
+
 // loadLinkedStandardRealm reads the Standard Realm held by dep, a dependency
 // the Realm r declares. The dependency sources of r's tree are checked first,
-// as before realm-resolve reads them.
+// as before realm-resolve reads them. A dependency that isn't what was pinned
+// (RM014) is not read, as realm-lint then runs no RM035 on it.
 func loadLinkedStandardRealm(ctx context.Context, r treeRealm, dep entity.RealmDep) (*entity.StandardRealm, error) {
 	if err := checkDependencySources(r.dir, r.rf, &dirSet{}); err != nil {
 		return nil, err
+	}
+	if ref, err := remote.ParseGitHub(dep.Source); err == nil {
+		if m := depVersionTagRe.FindStringSubmatch(ref.Ref); len(m) == 2 && m[1] != dep.Version {
+			return nil, fmt.Errorf("version %q differs from source tag %q (RM014)", dep.Version, ref.Ref)
+		}
 	}
 	depDir, err := fetchRealmDependency(ctx, r.dir, dep)
 	if err != nil {
@@ -121,6 +133,10 @@ func loadLinkedStandardRealm(ctx context.Context, r treeRealm, dep entity.RealmD
 	depRF, err := entity.LoadRealm(filepath.Join(depDir, "realm.json"))
 	if err != nil {
 		return nil, err
+	}
+	if depRF.Realm.ID != dep.RealmID || depRF.Realm.Version != dep.Version {
+		return nil, fmt.Errorf("its manifest declares %s version %q, not version %q as pinned (RM014)",
+			printableRealmID(depRF.Realm.ID), coverageCell(depRF.Realm.Version), coverageCell(dep.Version))
 	}
 	if depRF.Realm.Kind != entity.KindStandard {
 		return nil, errNotStandardRealm
