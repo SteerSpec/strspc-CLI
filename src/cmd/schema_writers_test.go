@@ -50,7 +50,7 @@ func TestRewritersStopWhenInterrupted(t *testing.T) {
 				writeRealmManifest(t, dir, "dev.app")
 				writeInheritEntity(t, dir, "APP", "", inheritRule{id: "APP-001", state: "D"})
 			},
-			[]string{"realm", "rewrite-added-by", "--map", "github:test=github:other"},
+			[]string{"realm", "rewrite-added-by", "--map", "github:test=github:TEST"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

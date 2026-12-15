@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -194,6 +195,21 @@ func rewriteRealmNotes(v *schemaValidator, dir string, m map[string]string, gith
 			}
 			noteMap = githubHandleMapFor(addedBy, m)
 		}
+		// CTRB-011, as for rules and notes: the list is the Realm's before
+		// the rewrite, which never changes it.
+		contributors, err := entity.RealmContributors(filepath.Dir(path))
+		if err != nil {
+			return nil, fmt.Errorf("reading the contributors of the realm in %s: %w", filepath.Dir(path), err)
+		}
+		for i := range rf.Notes {
+			from := rf.Notes[i].AddedBy
+			if to, ok := noteMap[from]; ok && to != from && entity.IsContributorID(from) && !entity.SameContributor(contributors, from, to) {
+				return nil, fmt.Errorf("%s: cannot rewrite the added_by of Realm Note %s from %q to %q: "+
+					"they aren't identifiers of the same contributor in the Realm's contributors (CTRB-011); "+
+					"to follow a rename, list the new login with the old one's github_id first",
+					path, rf.Notes[i].ID, from, to)
+			}
+		}
 		n := 0
 		for i := range rf.Notes {
 			if to, ok := noteMap[rf.Notes[i].AddedBy]; ok && to != rf.Notes[i].AddedBy {
@@ -222,7 +238,7 @@ func rewriteRealmNotes(v *schemaValidator, dir string, m map[string]string, gith
 }
 
 // newRealmRewriteAddedByCmd returns `strspc realm rewrite-added-by`, which
-// migrates added_by values with entityops.RewriteAddedBy (#248).
+// migrates added_by values with entityops.RewriteAddedByReportWith (#248).
 func newRealmRewriteAddedByCmd() *cobra.Command {
 	var (
 		pairs         []string
@@ -252,6 +268,16 @@ kept; a file whose only matches are such notes is not touched. A file that is a 
 and never followed, as is a sub-realm directory that is one: rewrite its target
 where it lives. Use --dry-run to see
 what would change without writing.
+
+A value that is not a contributor identifier, such as an @handle or an email,
+maps to any identifier. A contributor identifier maps only to another one of the
+same contributor (CTRB-011): the same GitHub login in another case, or one that
+an entry of the Realm's contributors with the same github_id names. To follow a
+GitHub rename, first list the new login with the old one's github_id, then
+rewrite:
+
+  strspc realm contributor add github:alice-gh --github-id <old github_id>
+  strspc realm rewrite-added-by --map github:alice=github:alice-gh
 
 Examples:
   strspc realm rewrite-added-by --github-handles --dry-run
@@ -295,8 +321,16 @@ Examples:
 				if githubHandles {
 					fileMap = githubHandleMap(ef, m)
 				}
+				// CTRB-011: a change from one contributor identifier to another
+				// must stay with one contributor, as the Realm's list shows it
+				// before the rewrite, the list rule-diff reads (RD037). The
+				// rewrite never changes realm.json's contributors.
+				contributors, err := realmContributorsOf(path, dir)
+				if err != nil {
+					return err
+				}
 				oldVersion := ef.RuleSet.Version
-				rw, err := entityops.RewriteAddedByReport(ef, fileMap)
+				rw, err := entityops.RewriteAddedByReportWith(ef, fileMap, entityops.RewriteAddedByOptions{Contributors: contributors})
 				if err != nil {
 					return fmt.Errorf("rewriting %s: %w", path, err)
 				}
