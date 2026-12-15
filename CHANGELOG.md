@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.57.2](https://github.com/SteerSpec/strspc-CLI/compare/v1.57.1...v1.57.2) (2026-12-15)
+
+
+### Bug Fixes
+
+* **check:** serve pinned GitHub sources and dependencies from the user cache ([#529](https://github.com/SteerSpec/strspc-CLI/issues/529)) ([2748c0e](https://github.com/SteerSpec/strspc-CLI/commit/2748c0e0a0deb77265d11f579bd6c61c12e502a3))
+* **deps:** strspc-manager v1.73.0 ([#534](https://github.com/SteerSpec/strspc-CLI/issues/534)) ([9af7daf](https://github.com/SteerSpec/strspc-CLI/commit/9af7daf51b110605cbf7f04d6ed4361cae3efb52))
+
 ## [1.57.1](https://github.com/SteerSpec/strspc-CLI/compare/v1.57.0...v1.57.1) (2026-12-14)
 
 
