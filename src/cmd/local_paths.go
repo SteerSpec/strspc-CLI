@@ -82,7 +82,7 @@ func walkDependencySourcesIn(root, dir string, rf *entity.RealmFile, seen *dirSe
 	// and a directory cut off at a limit would be skipped when reached again.
 	var walk func(d string, r *entity.RealmFile) error
 	walk = func(d string, r *entity.RealmFile) error {
-		if !seen.enter(d) {
+		if !seen.enter(root, d) {
 			return nil
 		}
 		decls = append(decls, declarer{d, r.Dependencies})
@@ -143,17 +143,25 @@ func walkDependencySourcesIn(root, dir string, rf *entity.RealmFile, seen *dirSe
 
 // dirSet holds the directories a walk has entered, by identity rather than
 // by path: links leading back give a new path at every level, so only
-// identity keeps a walk over sub-realms and dependencies finite.
-type dirSet struct{ entered []os.FileInfo }
+// identity keeps a walk over sub-realms and dependencies finite. A directory
+// is entered once per root its sources must resolve inside: entered by a walk
+// held to no root, or to another, it is still checked against this one.
+type dirSet struct{ entered []enteredDir }
 
-// enter reports whether dir is new to s, and adds it. A directory that can't
-// be read isn't entered: there is nothing to walk in it.
-func (s *dirSet) enter(dir string) bool {
+// enteredDir is a directory a walk held to root entered.
+type enteredDir struct {
+	root string
+	fi   os.FileInfo
+}
+
+// enter reports whether dir is new to s for root, and adds it. A directory
+// that can't be read isn't entered: there is nothing to walk in it.
+func (s *dirSet) enter(root, dir string) bool {
 	fi, err := os.Stat(dir)
-	if err != nil || slices.ContainsFunc(s.entered, func(e os.FileInfo) bool { return os.SameFile(e, fi) }) {
+	if err != nil || slices.ContainsFunc(s.entered, func(e enteredDir) bool { return e.root == root && os.SameFile(e.fi, fi) }) {
 		return false
 	}
-	s.entered = append(s.entered, fi)
+	s.entered = append(s.entered, enteredDir{root, fi})
 	return true
 }
 

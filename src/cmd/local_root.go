@@ -12,40 +12,84 @@ import (
 // the repository holding the realm that declares it.
 var errSourceOutsideRepo = errors.New("resolves outside the repository: local dependency sources must be inside it")
 
-// workingDir returns the working directory, the project directory of the
-// commands given none. Package-level so tests can set it.
-var workingDir = os.Getwd
-
 // sourceRoot returns the directory that the local dependency sources of the
 // realm in dir must resolve inside: the top level of the git repository
-// holding dir, the first directory up from it holding .git. Outside a
-// repository it is the project directory when that holds dir, and dir itself
-// otherwise. The project directory is project, or the working directory when
-// project is "". The result is absolute, with its links evaluated.
+// holding dir (repoTop). Outside a repository it is project, a project
+// directory the user named, when that holds dir, and dir itself otherwise.
+// The result is absolute, with its links evaluated.
 func sourceRoot(dir, project string) (string, error) {
 	d, err := realPath(dir)
 	if err != nil {
 		return "", err
 	}
+	if top := repoTop(d); top != "" {
+		return top, nil
+	}
+	if project != "" {
+		if p, err := realPath(project); err == nil && pathWithin(p, d) {
+			return p, nil
+		}
+	}
+	return d, nil
+}
+
+// repoTop returns the top level of the git repository holding d, absolute and
+// with its links evaluated, or "" when there is none: the first directory from
+// d up that holds a repository (isRepoDir). For a realm under the user's home
+// directory the search stops below it, so neither it nor a directory above it
+// is taken for the realm's repository.
+func repoTop(d string) string {
+	home := ""
+	if h, err := os.UserHomeDir(); err == nil {
+		if h, err = realPath(h); err == nil && pathWithin(h, d) {
+			home = h
+		}
+	}
 	for cur := d; ; {
-		if _, err := os.Lstat(filepath.Join(cur, ".git")); err == nil {
-			return cur, nil
+		if home != "" && pathWithin(cur, home) {
+			return "" // home or above it
+		}
+		if isRepoDir(cur) {
+			return cur
 		}
 		parent := filepath.Dir(cur)
 		if parent == cur {
-			break
+			return ""
 		}
 		cur = parent
 	}
-	if project == "" {
-		if project, err = workingDir(); err != nil {
-			return d, nil //nolint:nilerr // no working directory: dir alone
-		}
+}
+
+// isRepoDir reports whether dir is the top level of a git repository: its
+// .git is a directory holding HEAD, or a file naming in a gitdir: line a
+// directory that exists, as a worktree's or a submodule's does.
+func isRepoDir(dir string) bool {
+	dotGit := filepath.Join(dir, ".git")
+	fi, err := os.Lstat(dotGit)
+	if err != nil {
+		return false
 	}
-	if p, err := realPath(project); err == nil && pathWithin(p, d) {
-		return p, nil
+	if fi.IsDir() {
+		head, err := os.Lstat(filepath.Join(dotGit, "HEAD"))
+		return err == nil && head.Mode().IsRegular()
 	}
-	return d, nil
+	if !fi.Mode().IsRegular() {
+		return false
+	}
+	data, err := os.ReadFile(dotGit)
+	if err != nil {
+		return false
+	}
+	line, _, _ := strings.Cut(string(data), "\n")
+	gitDir, ok := strings.CutPrefix(strings.TrimSpace(line), "gitdir:")
+	if gitDir = strings.TrimSpace(gitDir); !ok || gitDir == "" {
+		return false
+	}
+	if !filepath.IsAbs(gitDir) {
+		gitDir = filepath.Join(dir, gitDir)
+	}
+	gi, err := os.Stat(gitDir)
+	return err == nil && gi.IsDir()
 }
 
 // realPath returns p made absolute and cleaned, with the links of the part of

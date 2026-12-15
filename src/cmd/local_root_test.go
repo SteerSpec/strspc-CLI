@@ -12,19 +12,33 @@ import (
 	"github.com/SteerSpec/strspc-manager/src/entity"
 )
 
+// systemTempDir is the system's temporary directory, outside the repository
+// that TestMain makes the temporary directories of the tests in.
+var systemTempDir string
+
+// tempDirOutsideRepo returns a new directory in no repository, removed with
+// the test.
+func tempDirOutsideRepo(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp(systemTempDir, "strspc-test-norepo-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
+}
+
 // outsideTitle is the title of the realm outside the repository: an error
 // must never show it.
 const outsideTitle = "Outside Title Marker"
 
-// setupSourceRepo writes, under a new directory, a repository repo/ (marked
-// by .git) holding a realm in repo/rules and a realm in repo/lib, and a realm
-// outside it in outside/. It returns the new directory.
+// setupSourceRepo writes, under a new directory, a repository repo/ holding a
+// realm in repo/rules and a realm in repo/lib, and a realm outside it in
+// outside/. It returns the new directory.
 func setupSourceRepo(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "repo", ".git"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	makeRepo(t, filepath.Join(root, "repo"))
 	for _, r := range []struct{ dir, id, title string }{
 		{"repo/rules", "dev.app", "App"},
 		{"repo/lib", "dev.lib", "Lib"},
@@ -131,11 +145,124 @@ func TestDependencySourceOfDependency(t *testing.T) {
 	}
 }
 
-// TestDependencySourceOutsideRepositoryProject takes the project directory
-// for the repository when there is none: the working directory, or the realm's
-// own directory when the working directory doesn't hold it.
-func TestDependencySourceOutsideRepositoryProject(t *testing.T) {
+// TestDependencySourceWalkedUnheldFirst checks a directory that a walk held to
+// no root entered first, a downloaded realm's, against the root of a later
+// walk: the source it declares outside that root is refused.
+func TestDependencySourceWalkedUnheldFirst(t *testing.T) {
+	root := setupSourceRepo(t)
+	writeJSONFile(t, filepath.Join(root, "repo", "lib", "realm.json"), &entity.RealmFile{
+		Schema:       "./_schema/realm.v1.schema.json",
+		Realm:        entity.RealmMeta{ID: "dev.lib", Title: "Lib", Version: "1.0.0"},
+		Dependencies: []entity.RealmDep{{RealmID: "dev.outside", Version: "1.0.0", Source: "../../outside/"}},
+	})
+	rules := filepath.Join(root, "repo", "rules")
+	seen := &dirSet{}
+	if err := checkCachedDependencySources(rules, appRealm("../lib/"), seen); err != nil {
+		t.Fatalf("walk held to no root: %v", err)
+	}
+	err := checkDependencySources(rules, appRealm("../lib/"), seen)
+	if !errors.Is(err, errSourceOutsideRepo) || !strings.Contains(err.Error(), "dependency dev.outside of dev.lib") {
+		t.Fatalf("error = %v, want the source of dev.lib refused", err)
+	}
+}
+
+// makeRepo makes dir the top level of a repository: a .git holding HEAD.
+func makeRepo(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(dir, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// setHome makes dir the user's home directory for the test.
+func setHome(t *testing.T, dir string) {
+	t.Helper()
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+}
+
+// mustRealPath is realPath, failing the test on an error.
+func mustRealPath(t *testing.T, p string) string {
+	t.Helper()
+	r, err := realPath(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// assertSourceRoot checks the root sourceRoot gives the realm in dir.
+func assertSourceRoot(t *testing.T, dir, project, want string) {
+	t.Helper()
+	got, err := sourceRoot(dir, project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want = mustRealPath(t, want); got != want {
+		t.Errorf("sourceRoot(%s, %q) = %s, want %s", dir, project, got, want)
+	}
+}
+
+// TestSourceRootRepository takes a .git for a repository only when it is
+// one: a directory holding HEAD, or a file whose gitdir: exists.
+func TestSourceRootRepository(t *testing.T) {
 	root := t.TempDir()
+	setHome(t, root) // the repository of the test run, above, is not looked at
+	a := filepath.Join(root, "a")
+	c := filepath.Join(a, "b", "c")
+	rules := filepath.Join(c, "rules")
+	if err := os.MkdirAll(filepath.Join(a, ".git"), 0o755); err != nil { // empty
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(rules, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for path, content := range map[string]string{
+		filepath.Join(a, "b", ".git"): "not a gitfile\n",
+		filepath.Join(c, ".git"):      "gitdir: ../missing\n",
+	} {
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertSourceRoot(t, rules, "", rules)
+
+	makeRepo(t, a)
+	assertSourceRoot(t, rules, "", a)
+
+	if err := os.WriteFile(filepath.Join(c, ".git"), []byte("gitdir: ../../.git\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	assertSourceRoot(t, rules, "", c)
+}
+
+// TestSourceRootStopsBelowHome ignores a repository at the home directory or
+// above it.
+func TestSourceRootStopsBelowHome(t *testing.T) {
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	rules := filepath.Join(home, "proj", "rules")
+	if err := os.MkdirAll(rules, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	makeRepo(t, root)
+	makeRepo(t, home)
+	setHome(t, home)
+	assertSourceRoot(t, rules, "", rules)
+
+	makeRepo(t, filepath.Join(home, "proj"))
+	assertSourceRoot(t, rules, "", filepath.Join(home, "proj"))
+}
+
+// TestSourceRootNoRepository takes, outside a repository, the project
+// directory the user named when it holds the realm, and the realm's own
+// directory otherwise: never the working directory.
+func TestSourceRootNoRepository(t *testing.T) {
+	root := t.TempDir()
+	setHome(t, root)
 	project := filepath.Join(root, "project")
 	rules := filepath.Join(project, "rules")
 	for _, d := range []string{rules, filepath.Join(project, "lib")} {
@@ -143,25 +270,15 @@ func TestDependencySourceOutsideRepositoryProject(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	orig := workingDir
-	t.Cleanup(func() { workingDir = orig })
+	assertSourceRoot(t, rules, "", rules)
+	assertSourceRoot(t, rules, project, project)
+	assertSourceRoot(t, rules, filepath.Join(root, "unrelated"), rules)
 
-	workingDir = func() (string, error) { return project, nil }
-	if err := checkDependencySources(rules, appRealm("../lib/"), &dirSet{}); err != nil {
-		t.Errorf("sibling inside the project: %v", err)
-	}
-	if err := checkDependencySources(rules, appRealm("../../elsewhere/"), &dirSet{}); !errors.Is(err, errSourceOutsideRepo) {
-		t.Errorf("outside the project: error = %v", err)
-	}
-
-	workingDir = func() (string, error) { return filepath.Join(root, "unrelated"), nil }
 	if err := checkDependencySources(rules, appRealm("../lib/"), &dirSet{}); !errors.Is(err, errSourceOutsideRepo) {
-		t.Errorf("working directory not holding the realm: error = %v, want the realm's own directory as the limit", err)
+		t.Errorf("sibling, no repository: error = %v, want the realm's own directory as the limit", err)
 	}
-
-	workingDir = func() (string, error) { return "", errors.New("gone") }
 	if err := checkDependencySources(rules, appRealm("./sub/"), &dirSet{}); err != nil {
-		t.Errorf("no working directory: %v", err)
+		t.Errorf("below the realm, no repository: %v", err)
 	}
 }
 
@@ -201,9 +318,7 @@ func TestRealmValidateRefusesSourceOutsideRepository(t *testing.T) {
 // source realm depends on a realm outside the repository.
 func TestCheckRefusesSourceOutsideRepository(t *testing.T) {
 	dir, _ := setupInheritProject(t, "null", "./rules/")
-	if err := os.MkdirAll(filepath.Join(dir, ".git"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	makeRepo(t, dir)
 	// In the repository: the sibling lib/ is resolved.
 	if out, err := runCheckCmd(t, dir, "--static-only"); err != nil {
 		t.Fatalf("a source inside the repository: %v\n%s", err, out)

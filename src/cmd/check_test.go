@@ -32,6 +32,8 @@ import (
 //
 // It also keeps the --added-by default from reading the developer's
 // STRSPC_ADDED_BY or git user.email: tests that exercise it set their own.
+//
+// Temporary directories are made inside a repository: see below.
 func TestMain(m *testing.M) {
 	// Keep every test off the user's real schema cache.
 	schemaCache, err := os.MkdirTemp("", "strspc-test-schemas-")
@@ -78,10 +80,26 @@ func TestMain(m *testing.M) {
 		return newCachedSchemaFetcher(append(opts, schema.WithLocalDir(localConfigSchema))...)
 	}
 	_ = os.Unsetenv(addedByEnv)
-	// Tests run in src/cmd but build their projects in temporary directories,
-	// outside any repository: the temporary directory stands for the project
-	// directory, so a project's local dependency sources resolve inside it.
-	workingDir = func() (string, error) { return os.TempDir(), nil }
+	// Tests build their projects in temporary directories, many with a
+	// dependency beside the realm. Those directories are made inside one that
+	// holds a repository (a .git with HEAD), so that the repository holding a
+	// realm, which its local dependency sources must resolve inside
+	// (sourceRoot), holds its siblings too. A test that needs its own
+	// repository makes one below.
+	systemTempDir = os.TempDir()
+	testTmp, err := os.MkdirTemp("", "strspc-test-tmp-")
+	if err != nil {
+		panic(err)
+	}
+	if err := os.MkdirAll(filepath.Join(testTmp, ".git"), 0o755); err != nil {
+		panic(err)
+	}
+	if err := os.WriteFile(filepath.Join(testTmp, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o600); err != nil {
+		panic(err)
+	}
+	for _, env := range []string{"TMPDIR", "TMP", "TEMP"} {
+		_ = os.Setenv(env, testTmp)
+	}
 	// Turn off git's automatic maintenance in every repository a test
 	// creates. From git 2.47 the maintenance a commit starts runs detached,
 	// so it can write to .git/objects after the test returns, and the
@@ -101,6 +119,7 @@ func TestMain(m *testing.M) {
 	code := m.Run()
 	_ = os.RemoveAll(schemaCache)
 	_ = os.RemoveAll(localConfigSchema)
+	_ = os.RemoveAll(testTmp)
 	os.Exit(code)
 }
 

@@ -451,7 +451,7 @@ func TestDoctorGitMissing(t *testing.T) {
 	h := fakeDoctorHost(t)
 	delete(h.paths, "git")
 
-	outside := t.TempDir()
+	outside := tempDirOutsideRepo(t)
 	report, err := runDoctorJSON(t, outside)
 	assertExit(t, err, exitOK)
 	assertDoctorStatus(t, report, "tools.git", "", doctorWarn)
