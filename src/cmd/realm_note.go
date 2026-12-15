@@ -1,8 +1,11 @@
 package cmd
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
 	"strings"
 	"text/tabwriter"
 
@@ -10,6 +13,7 @@ import (
 
 	"github.com/SteerSpec/strspc-manager/src/entity"
 	"github.com/SteerSpec/strspc-manager/src/entityops"
+	"github.com/SteerSpec/strspc-manager/src/remote"
 )
 
 func newRealmNoteCmd() *cobra.Command {
@@ -71,6 +75,82 @@ func checkNoExclusionNames(rf *entity.RealmFile, id, verb string) error {
 		verb, id, len(ids), coverageCell(strings.Join(ids, ", ")))
 }
 
+// exclusionStandardRealm reads the Standard Realm that the Standard Reference
+// named by ref, an exclusion's <id>:<clause>, links, so that AddRealmNote
+// refuses a clause outside its clause list (STDREF-031). The link is resolved
+// the same way realm validate resolves it when run on dir (RM035). It returns
+// nil, and no error, when there is nothing to read: a ref AddRealmNote refuses
+// itself (NTE-034), or a link no Realm of the tree declares (RM026). An error
+// says the Standard Realm was there to read but couldn't be.
+func exclusionStandardRealm(ctx context.Context, dir string, rf *entity.RealmFile, ref string) (*entity.StandardRealm, error) {
+	if entity.CheckExclusionRef(ref, rf.Realm.Standards) != nil {
+		return nil, nil
+	}
+	id, _, _ := strings.Cut(ref, ":")
+	realmID := entity.FindStandard(rf.Realm.Standards, id).Realm
+	for _, r := range linkScope(dir) {
+		for _, dep := range r.rf.Dependencies {
+			if dep.RealmID != realmID {
+				continue
+			}
+			sr, err := loadLinkedStandardRealm(ctx, r, dep)
+			if err != nil {
+				return nil, fmt.Errorf("standard realm %s: %w", printableRealmID(realmID), err)
+			}
+			return sr, nil
+		}
+	}
+	return nil, nil
+}
+
+// linkScope returns the Realms of standardScope(dir) in the order a link's
+// dependency is looked up: a sub-realm's parent first, since realm-resolve
+// keeps the parent's pin over a sub-realm's repeat of it (RLM-014, RLM-027),
+// then the Realm at dir, then its sub-realms.
+func linkScope(dir string) []treeRealm {
+	scope := standardScope(dir)
+	if len(scope) > 1 && parentOf(dir, scope[0].rf) != nil {
+		scope[0], scope[1] = scope[1], scope[0]
+	}
+	return scope
+}
+
+// errNotStandardRealm is the error of a linked dependency that isn't a
+// Standard Realm (RM026).
+var errNotStandardRealm = errors.New("the dependency is not a Standard Realm")
+
+// loadLinkedStandardRealm reads the Standard Realm held by dep, a dependency
+// the Realm r declares. The dependency sources of r's tree are checked first,
+// as before realm-resolve reads them. A dependency that isn't what was pinned
+// (RM014) is not read, as realm-lint then runs no RM035 on it.
+func loadLinkedStandardRealm(ctx context.Context, r treeRealm, dep entity.RealmDep) (*entity.StandardRealm, error) {
+	if err := checkDependencySources(r.dir, r.rf, &dirSet{}); err != nil {
+		return nil, err
+	}
+	if ref, err := remote.ParseGitHub(dep.Source); err == nil && isReleaseRef(ref.Ref) && strings.TrimPrefix(ref.Ref, "v") != dep.Version {
+		return nil, fmt.Errorf("version %q differs from source tag %q (RM014)", dep.Version, ref.Ref)
+	}
+	depDir, err := fetchRealmDependency(ctx, r.dir, dep)
+	if err != nil {
+		return nil, err
+	}
+	depRF, err := entity.LoadRealm(filepath.Join(depDir, "realm.json"))
+	if err != nil {
+		return nil, err
+	}
+	if depRF.Realm.ID != dep.RealmID {
+		return nil, fmt.Errorf("its manifest declares realm %s, not the realm pinned (RR003)", printableRealmID(depRF.Realm.ID))
+	}
+	if depRF.Realm.Version != dep.Version {
+		return nil, fmt.Errorf("its manifest declares version %q, not version %q as pinned (RM014)",
+			coverageCell(depRF.Realm.Version), coverageCell(dep.Version))
+	}
+	if depRF.Realm.Kind != entity.KindStandard {
+		return nil, errNotStandardRealm
+	}
+	return entity.LoadStandardRealm(depDir, depRF)
+}
+
 // describeRealmNote renders a Realm Note's type and ref for human output.
 func describeRealmNote(noteType, ref string) string {
 	if ref == "" {
@@ -94,8 +174,11 @@ func newRealmNoteAddCmd() *cobra.Command {
 		Long: `Append a Realm Note at revision 0, with the next REALM/NNN of the manifest
 (NTE-030) and today's date. --ref is required on an exclusion and refused on any
 other type: it is <id>:<clause>, whose <id> names a Standard Reference of the
-same manifest linked to a Standard Realm with --realm (NTE-034). Whether the
-clause is one of that Realm's is checked by lint.
+same manifest linked to a Standard Realm with --realm (NTE-034). The clause
+must be in that Realm's clause list (STDREF-031): the Standard Realm is read
+from the dependency the link names, fetched as realm validate fetches it. When
+it can't be read, a warning says the clause wasn't checked, and realm validate
+reports it later (RM035).
 
 --added-by is resolved as for rule notes, and must name one of the Realm's
 contributors when it lists any, or for a sub-realm its parent's (CTRB-005,
@@ -140,7 +223,16 @@ Examples:
 
 			change := realmNoteChange{Path: realmPath, Type: noteType, Ref: ref, AddedBy: addedBy}
 			err = loadModifyWriteRealm(cmd.Context(), realmPath, func(rf *entity.RealmFile) error {
-				id, err := entityops.AddRealmNote(rf, noteType, body, ref, addedBy, list)
+				var linked []*entity.StandardRealm
+				if noteType == entity.NoteTypeExclusion {
+					sr, err := exclusionStandardRealm(cmd.Context(), dir, rf, ref)
+					if err != nil {
+						writeWarning(cmd.ErrOrStderr(), "%v: the clause of %s is not checked against its clause list; realm validate checks it (RM035)", err, coverageCell(ref))
+					} else if sr != nil {
+						linked = append(linked, sr)
+					}
+				}
+				id, err := entityops.AddRealmNote(rf, noteType, body, ref, addedBy, list, linked...)
 				if err != nil {
 					return err
 				}

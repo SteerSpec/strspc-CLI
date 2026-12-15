@@ -50,9 +50,10 @@ four types: `exclusion`, `rationale`, `clarification` or `reference` (NTE-031). 
 declares one clause not applicable to the realm, and its content is the justification (NTE-033). Its
 `--ref` is `<id>:<clause>`, and the `<id>` must name a reference of the same manifest that is linked
 with `--realm` (NTE-034). An exclusion is never deleted. To withdraw it, retype it to `reference`,
-which keeps its ref and content (NTE-035). When the linked Standard Realm can be fetched, `realm
-validate` reports an exclusion whose clause isn't one of its live rules' clauses as RM035
-(STDREF-031): it excludes nothing. `--added-by` is checked as for rule notes, against the
+which keeps its ref and content (NTE-035). An exclusion whose clause isn't one of the linked
+Standard Realm's live rules' clauses excludes nothing (STDREF-031): when that Realm can be fetched,
+`realm note add` refuses it, and `realm validate` reports it as RM035. When it can't, `realm note
+add` warns that the clause wasn't checked. `--added-by` is checked as for rule notes, against the
 realm's contributors, or for a sub-realm its parent's. A sub-realm holds its own notes, for its own
 linked references. Removing a reference, or clearing its `realm`, is refused while an exclusion names
 it. The notes are Draft rules of core 1.21.0 and need that core pin. Every write recomputes the
