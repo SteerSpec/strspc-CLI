@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -528,7 +530,7 @@ func TestRealmNoteAddExclusionUnreadStandard(t *testing.T) {
 				Schema: "./_schema/realm.v1.schema.json",
 				Realm:  entity.RealmMeta{ID: "dev.other", Title: "ASVS", Version: "5.0.0", Kind: entity.KindStandard},
 			})
-		}, `declares dev.other version "5.0.0"`},
+		}, "declares realm dev.other, not the realm pinned (RR003)"},
 		{"another version", "../std/", func(t *testing.T, root string) {
 			t.Helper()
 			writeJSONFile(t, filepath.Join(root, "std", "realm.json"), &entity.RealmFile{
@@ -561,6 +563,30 @@ func TestRealmNoteAddExclusionUnreadStandard(t *testing.T) {
 	}
 }
 
+// TestRealmNoteAddExclusionRefNotARelease compares a github:// source ref
+// with the pinned version only when it is a release tag (vX.Y.Z): 5.0.1 is
+// not one, so the dependency is fetched, here from a server that has nothing.
+func TestRealmNoteAddExclusionRefNotARelease(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(srv.Close)
+	orig := remoteBaseURL
+	t.Cleanup(func() { remoteBaseURL = orig })
+	remoteBaseURL = srv.URL
+	t.Setenv("GITHUB_TOKEN", "")
+	t.Setenv("GH_TOKEN", "")
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", home)
+	t.Setenv("LocalAppData", home)
+
+	dir := setupNoteRealmLinked(t, "github://example/asvs@5.0.1")
+	out := addRealmNote(t, dir, "--type", "exclusion", "--ref", "owasp.asvs:V9", "--body", "Unchecked.", "--added-by", "github:alice")
+	testutil.AssertContains(t, out, "warning: standard realm "+testStdRealm)
+	if strings.Contains(out, "source tag") {
+		t.Errorf("5.0.1 read as a release tag:\n%s", out)
+	}
+}
+
 // TestRealmNoteAddExclusionParentDependency reads the Standard Realm that a
 // sub-realm's link names from its parent's dependency (STDREF-017).
 func TestRealmNoteAddExclusionParentDependency(t *testing.T) {
@@ -579,10 +605,30 @@ func TestRealmNoteAddExclusionParentDependency(t *testing.T) {
 		"--version", "5.0.0", "--realm", testStdRealm, "--dir", sub); err != nil {
 		t.Fatal(err)
 	}
+	// The sub-realm repeats the dependency with another source, whose
+	// Standard Realm lists V9 too: realm-resolve keeps the parent's pin
+	// (RLM-027), so V9 is judged against the parent's Standard Realm.
+	std2 := filepath.Join(root, "std2")
+	writeNoteStandardRealm(t, std2)
+	writeJSONFile(t, filepath.Join(std2, "EXT.json"), &entity.File{
+		Schema:  "./_schema/entity.v1.schema.json",
+		Entity:  entity.Entity{ID: "EXT", Title: "E"},
+		RuleSet: entity.RuleSet{Version: "0.1.0", Timestamp: "2026-01-01T00:00:00Z"},
+		Rules: []entity.Rule{{
+			ID: "EXT-001", State: entity.StatePublished, Body: "MUST EXT-001.", AddedBy: "github:a", AddedAt: "2026-01-01", Clause: "V9",
+		}},
+		Notes: []entity.Note{},
+	})
+	if err := loadModifyWriteRealm(context.Background(), filepath.Join(sub, "realm.json"), func(rf *entity.RealmFile) error {
+		rf.Dependencies = append(rf.Dependencies, entity.RealmDep{RealmID: testStdRealm, Version: "5.0.0", Source: "../../std2/"})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	_, err := testutil.ExecuteCommand(NewRootCmd(), "realm", "note", "add", "--dir", sub, "--type", "exclusion",
 		"--ref", "owasp.asvs:V9", "--body", "x", "--added-by", "github:alice")
 	if err == nil || !strings.Contains(err.Error(), "STDREF-031") {
-		t.Fatalf("error = %v, want the STDREF-031 refusal", err)
+		t.Fatalf("error = %v, want the STDREF-031 refusal from the parent's pin", err)
 	}
 	out := addRealmNote(t, sub, "--type", "exclusion", "--ref", "owasp.asvs:V4", "--body", "Sub.", "--added-by", "github:alice")
 	testutil.AssertContains(t, out, "REALM/001")

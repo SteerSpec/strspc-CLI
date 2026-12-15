@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"text/tabwriter"
 
@@ -78,19 +77,18 @@ func checkNoExclusionNames(rf *entity.RealmFile, id, verb string) error {
 
 // exclusionStandardRealm reads the Standard Realm that the Standard Reference
 // named by ref, an exclusion's <id>:<clause>, links, so that AddRealmNote
-// refuses a clause outside its clause list (STDREF-031). The link resolves as
-// realm validate run on dir resolves it (RM035): to the dependency of the
-// nearest Realm of dir's tree that declares it. It returns nil, and no error,
-// when there is nothing to read: a ref AddRealmNote refuses itself (NTE-034),
-// or a link no Realm of the tree declares (RM026). An error says the Standard
-// Realm was there to read but couldn't be.
+// refuses a clause outside its clause list (STDREF-031). The link is resolved
+// the same way realm validate resolves it when run on dir (RM035). It returns
+// nil, and no error, when there is nothing to read: a ref AddRealmNote refuses
+// itself (NTE-034), or a link no Realm of the tree declares (RM026). An error
+// says the Standard Realm was there to read but couldn't be.
 func exclusionStandardRealm(ctx context.Context, dir string, rf *entity.RealmFile, ref string) (*entity.StandardRealm, error) {
 	if entity.CheckExclusionRef(ref, rf.Realm.Standards) != nil {
 		return nil, nil
 	}
 	id, _, _ := strings.Cut(ref, ":")
 	realmID := entity.FindStandard(rf.Realm.Standards, id).Realm
-	for _, r := range standardScope(dir) {
+	for _, r := range linkScope(dir) {
 		for _, dep := range r.rf.Dependencies {
 			if dep.RealmID != realmID {
 				continue
@@ -105,13 +103,21 @@ func exclusionStandardRealm(ctx context.Context, dir string, rf *entity.RealmFil
 	return nil, nil
 }
 
+// linkScope returns the Realms of standardScope(dir) in the order a link's
+// dependency is looked up: a sub-realm's parent first, since realm-resolve
+// keeps the parent's pin over a sub-realm's repeat of it (RLM-014, RLM-027),
+// then the Realm at dir, then its sub-realms.
+func linkScope(dir string) []treeRealm {
+	scope := standardScope(dir)
+	if len(scope) > 1 && parentOf(dir, scope[0].rf) != nil {
+		scope[0], scope[1] = scope[1], scope[0]
+	}
+	return scope
+}
+
 // errNotStandardRealm is the error of a linked dependency that isn't a
 // Standard Realm (RM026).
 var errNotStandardRealm = errors.New("the dependency is not a Standard Realm")
-
-// depVersionTagRe matches a github:// source ref that names a release, as
-// realm-lint reads it for RM014.
-var depVersionTagRe = regexp.MustCompile(`^v?(\d+\.\d+\.\d+.*)$`)
 
 // loadLinkedStandardRealm reads the Standard Realm held by dep, a dependency
 // the Realm r declares. The dependency sources of r's tree are checked first,
@@ -121,10 +127,8 @@ func loadLinkedStandardRealm(ctx context.Context, r treeRealm, dep entity.RealmD
 	if err := checkDependencySources(r.dir, r.rf, &dirSet{}); err != nil {
 		return nil, err
 	}
-	if ref, err := remote.ParseGitHub(dep.Source); err == nil {
-		if m := depVersionTagRe.FindStringSubmatch(ref.Ref); len(m) == 2 && m[1] != dep.Version {
-			return nil, fmt.Errorf("version %q differs from source tag %q (RM014)", dep.Version, ref.Ref)
-		}
+	if ref, err := remote.ParseGitHub(dep.Source); err == nil && isReleaseRef(ref.Ref) && strings.TrimPrefix(ref.Ref, "v") != dep.Version {
+		return nil, fmt.Errorf("version %q differs from source tag %q (RM014)", dep.Version, ref.Ref)
 	}
 	depDir, err := fetchRealmDependency(ctx, r.dir, dep)
 	if err != nil {
@@ -134,9 +138,12 @@ func loadLinkedStandardRealm(ctx context.Context, r treeRealm, dep entity.RealmD
 	if err != nil {
 		return nil, err
 	}
-	if depRF.Realm.ID != dep.RealmID || depRF.Realm.Version != dep.Version {
-		return nil, fmt.Errorf("its manifest declares %s version %q, not version %q as pinned (RM014)",
-			printableRealmID(depRF.Realm.ID), coverageCell(depRF.Realm.Version), coverageCell(dep.Version))
+	if depRF.Realm.ID != dep.RealmID {
+		return nil, fmt.Errorf("its manifest declares realm %s, not the realm pinned (RR003)", printableRealmID(depRF.Realm.ID))
+	}
+	if depRF.Realm.Version != dep.Version {
+		return nil, fmt.Errorf("its manifest declares version %q, not version %q as pinned (RM014)",
+			coverageCell(depRF.Realm.Version), coverageCell(dep.Version))
 	}
 	if depRF.Realm.Kind != entity.KindStandard {
 		return nil, errNotStandardRealm
