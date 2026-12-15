@@ -1262,7 +1262,9 @@ func failUnjudged(diags []result.Diagnostic, unjudged, inputs []ruleeval.RuleInp
 }
 
 // checkObserver counts evaluator events and detects a provider that became
-// unavailable mid-run (the evaluator itself reports only per-rule RE002s).
+// unavailable mid-run. The evaluator itself reports only per-rule
+// diagnostics: RE002 for a rule the provider failed, and RE008 for a rule left
+// unjudged when the run stopped, as when the observer cancels it.
 // Groups are evaluated concurrently, so every field is guarded.
 type checkObserver struct {
 	mu          sync.Mutex
