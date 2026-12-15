@@ -309,6 +309,10 @@ strspc realm dep remove com.acme.shared
 strspc realm add-subrealm --parent-dir rules --dir rules/sync --id com.acme.app.sync --title "Sync"
 ```
 
+`realm dep remove dev.steerspec.core` is refused for a top-level realm, which `realm validate` would
+then fail with RM034. To move to another core release, use
+`strspc realm dep upgrade dev.steerspec.core --to <version>`. A sub-realm, and core itself, may drop it.
+
 A sub-realm inherits its parent's dependencies unless you pass `--no-inherit-deps`. `add-subrealm`
 doesn't declare it in the parent: add the directory name to `sub_realms` in the parent's `realm.json`,
 or `realm validate --recursive` skips it.

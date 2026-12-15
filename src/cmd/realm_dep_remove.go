@@ -17,7 +17,10 @@ func newRealmDepRemoveCmd() *cobra.Command {
 		Long: "Remove the dependency declared for <realm_id> from realm.json.\n\n" +
 			"A dependency a Standard Reference of the Realm tree still links to (its realm) is kept,\n" +
 			"unless another Realm of the tree declares it too: the references would name no dependency\n" +
-			"(STDREF-017). Remove them, or clear their realm, first.",
+			"(STDREF-017). Remove them, or clear their realm, first.\n\n" +
+			"A top-level Realm other than " + coreRealmID + " keeps its dependency on " + coreRealmID + "\n" +
+			"(RLM-031, RM034): change its version with strspc realm dep upgrade " + coreRealmID + " --to <version>.\n" +
+			"A sub-realm inherits its parent's dependencies, so it may drop its own.",
 		Args:          cobra.ExactArgs(1),
 		SilenceUsage:  true,
 		SilenceErrors: true,
@@ -38,10 +41,10 @@ func newRealmDepRemoveCmd() *cobra.Command {
 				return err
 			}
 
-			err := loadAndWriteRealm(cmd.Context(), realmPath, func(deps []entity.RealmDep) ([]entity.RealmDep, error) {
-				filtered := make([]entity.RealmDep, 0, len(deps))
+			err := loadModifyWriteRealm(cmd.Context(), realmPath, func(rf *entity.RealmFile) error {
+				filtered := make([]entity.RealmDep, 0, len(rf.Dependencies))
 				found := false
-				for _, d := range deps {
+				for _, d := range rf.Dependencies {
 					if d.RealmID == realmID {
 						found = true
 						continue
@@ -49,9 +52,13 @@ func newRealmDepRemoveCmd() *cobra.Command {
 					filtered = append(filtered, d)
 				}
 				if !found {
-					return nil, fmt.Errorf("dependency %q not found", realmID)
+					return fmt.Errorf("dependency %q not found", realmID)
 				}
-				return filtered, nil
+				if err := refuseCoreRemoval(dir, rf, filtered); err != nil {
+					return err
+				}
+				rf.Dependencies = filtered
+				return nil
 			})
 			if err != nil {
 				return err
@@ -67,4 +74,23 @@ func newRealmDepRemoveCmd() *cobra.Command {
 	cmd.Flags().StringVar(&dir, "dir", "./rules", "realm directory")
 
 	return cmd
+}
+
+// refuseCoreRemoval refuses deps, what rf's dependencies would become, when
+// rf is a top-level Realm other than core and deps no longer hold core: the
+// Realm would fail realm validate (RLM-031, RM034). Core itself and a
+// sub-realm, which inherits its parent's dependencies (RLM-014), are exempt,
+// as RM034 exempts them.
+func refuseCoreRemoval(dir string, rf *entity.RealmFile, deps []entity.RealmDep) error {
+	if rf.Realm.ID == coreRealmID || !rf.DependsOn(coreRealmID) || entity.ParentRealm(dir, rf.Realm.ID) != nil {
+		return nil
+	}
+	for _, d := range deps {
+		if d.RealmID == coreRealmID {
+			return nil
+		}
+	}
+	return fmt.Errorf("realm %s is a top-level realm and must keep its dependency on %s (RLM-031, RM034): "+
+		"to change its version, run strspc realm dep upgrade %s --to <version>",
+		printableRealmID(rf.Realm.ID), coreRealmID, coreRealmID)
 }
