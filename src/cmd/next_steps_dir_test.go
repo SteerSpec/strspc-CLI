@@ -164,6 +164,7 @@ func TestRealmValidateDirFlag(t *testing.T) {
 	setupRealmValidateTest(t)
 	dir := t.TempDir()
 	setupValidRealm(t, dir)
+	withCoreDep(t, dir)
 
 	out, err := testutil.ExecuteCommand(NewRootCmd(), "realm", "validate", "--dir", dir)
 	if err != nil {

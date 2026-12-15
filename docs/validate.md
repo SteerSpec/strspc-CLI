@@ -23,7 +23,9 @@ violation. `lint`, `diff` and `realm validate` exit 4 when `--json` output can't
 
 **Schemas.** `lint` and `realm validate` use the schemas of the `dev.steerspec.core` version the realm
 pins, so a schema change reaches a realm when it bumps its pin. A realm with no pin uses the latest
-published schemas, and a realm's own `_schema/` never decides validation. `lint` reads the pin from
+published schemas, and a realm's own `_schema/` never decides validation. Only core itself and
+sub-realms may go without a pin (RLM-031): `realm validate` reports RM034, an error, for any other
+realm with none. `lint` reads the pin from
 `realm.json` in the directory it's given, or in the file's directory. A sub-realm uses its parent's
 schemas, with one exception: under a parent, or a realm above it, that declares no
 `dev.steerspec.core`, a sub-realm that pins core itself is checked only against its own pin, also when
@@ -100,7 +102,10 @@ in the same Realm tree. Check that such text still reads right. Deleting a file 
 changing or removing `inherits` on an entity that declares no `visibility` is RD020, an Info, as its
 visibility follows the inherited entity. A change that sets a Realm manifest's `version` below the
 highest strict-semver version the base holds for the same realm ID is RD035, an error
-(RLMMNFST-019).
+(RLMMNFST-019). RD007 and RD009 also check each changed contained entity (a sub-entity), and RD009
+requires a later `rule_set.timestamp` when the version rises; `lint` reports a timestamp not written
+as `YYYY-MM-DDThh:mm:ssZ` as RL053 (RSTVRS-006). Changing an `applies_to` note once its rule has
+left Draft is RD036 (NTE-048).
 
 **Core realm.** The core realm defines the schemas, so it has nothing to pin. Pass `--core` to validate
 it against its own `_schema/`:

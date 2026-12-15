@@ -124,6 +124,7 @@ func TestRealmValidateValid(t *testing.T) {
 	setupRealmValidateTest(t)
 	dir := t.TempDir()
 	setupValidRealm(t, dir)
+	withCoreDep(t, dir)
 
 	output, err := testutil.ExecuteCommand(NewRootCmd(), "realm", "validate", dir)
 	if err != nil {
@@ -151,6 +152,7 @@ func TestRealmValidateDefaultDir(t *testing.T) {
 	// Create rules/ subdirectory with valid realm.
 	rulesDir := filepath.Join(dir, "rules")
 	setupValidRealm(t, rulesDir)
+	withCoreDep(t, rulesDir)
 
 	// Change to dir so default ./rules/ resolves.
 	origWd, _ := os.Getwd()
@@ -198,6 +200,7 @@ func TestRealmValidateJSONOutputValid(t *testing.T) {
 	setupRealmValidateTest(t)
 	dir := t.TempDir()
 	setupValidRealm(t, dir)
+	withCoreDep(t, dir)
 
 	output, err := testutil.ExecuteCommand(NewRootCmd(), "realm", "validate", dir, "--json")
 	if err != nil {
@@ -275,6 +278,7 @@ func TestRealmValidateStrict(t *testing.T) {
 	setupRealmValidateTest(t)
 	dir := t.TempDir()
 	setupValidRealm(t, dir)
+	withCoreDep(t, dir)
 
 	// Without --strict: should pass (info diagnostics only).
 	_, err := testutil.ExecuteCommand(NewRootCmd(), "realm", "validate", dir)
@@ -307,6 +311,7 @@ func TestRealmValidateRecursiveValid(t *testing.T) {
 	setupRealmValidateTest(t)
 	dir := t.TempDir()
 	setupValidRealmWithSubs(t, dir)
+	withCoreDep(t, dir)
 
 	output, err := testutil.ExecuteCommand(NewRootCmd(), "realm", "validate", dir, "--recursive")
 	if err != nil {
@@ -329,6 +334,7 @@ func TestRealmValidateRecursiveOmitsSkippedEntityNote(t *testing.T) {
 			setupRealmValidateTest(t)
 			dir := t.TempDir()
 			setupValidRealmWithSubs(t, dir)
+			withCoreDep(t, dir)
 
 			args := append([]string{"realm", "validate", dir, "--recursive"}, tc.args...)
 			output, err := testutil.ExecuteCommand(NewRootCmd(), args...)
@@ -376,6 +382,7 @@ func TestRealmValidateRecursiveNoSubRealms(t *testing.T) {
 	setupRealmValidateTest(t)
 	dir := t.TempDir()
 	setupValidRealm(t, dir)
+	withCoreDep(t, dir)
 
 	output, err := testutil.ExecuteCommand(NewRootCmd(), "realm", "validate", dir, "--recursive")
 	if err != nil {
@@ -425,6 +432,7 @@ func TestRealmValidateRecursiveCrossRef(t *testing.T) {
 	setupRealmValidateTest(t)
 	dir := t.TempDir()
 	setupValidRealmWithSubs(t, dir)
+	withCoreDep(t, dir)
 
 	// Add entity in sub-realm with a supersedes reference to a non-existent rule.
 	// LintRealm should catch this as RL012.

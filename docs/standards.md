@@ -14,7 +14,9 @@ strspc entity standards add AUTH --id ietf.rfc2119 --relation derived_from --url
 strspc note add AUTH-004 --type standard --body "owasp.asvs:2.1.1" --added-by github:alice  # strspc-refs: ignore
 ```
 
-`implements` claims coverage of the standard and `derived_from` only cites it as a source. An id is
+`implements` claims coverage of the standard and `derived_from` only cites it as a source. An
+`implements` reference names the edition it claims with `--version` (STDREF-032): `add` refuses one
+without, and `lint` and `realm validate` report one already in a file as RL028. An id is
 declared once per `standards` array. `update` changes its relation, version or url in place
 (`--clear-version` and `--clear-url` remove those), so the notes mapping it keep resolving. A new
 version names another edition, so `update` lists the notes that now map clauses of it. The entity
