@@ -260,10 +260,14 @@ same GitHub login in another case, or a login that an entry of the Realm's contr
 sub-realm against its parent's, and refuses any other change before writing anything: a refusal
 anywhere in the tree leaves every file as it was. `strspc diff` reports one
 that got through as `RD037`, an error. To follow a GitHub rename, list the new login with the old
-one's `github_id`, then rewrite:
+one's `github_id`, then rewrite. These are two changes, and the first must merge before the second:
+`strspc diff` checks a renamed `added_by` against the contributors of the base, so the rewrite is
+refused while the new entry isn't merged yet. `rewrite-added-by` warns when the Realm's contributors
+differ from the committed ones.
 
 ```bash
 strspc realm contributor add github:alice-gh --github-id 1234567   # the old login's github_id
+# merge that change, then:
 strspc realm rewrite-added-by --map github:alice=github:alice-gh
 ```
 

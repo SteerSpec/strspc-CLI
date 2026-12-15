@@ -280,6 +280,11 @@ rewrite:
   strspc realm contributor add github:alice-gh --github-id <old github_id>
   strspc realm rewrite-added-by --map github:alice=github:alice-gh
 
+These are two changes: merge the first before making the second. strspc diff
+checks a renamed added_by against the contributors of the base (RD037), so
+the rewrite is refused there while the new entry isn't merged yet. The
+command warns when the contributors differ from the committed ones.
+
 Examples:
   strspc realm rewrite-added-by --github-handles --dry-run
   strspc realm rewrite-added-by --map @alice=github:alice-gh --map bob@example.com=github:bob
@@ -296,6 +301,16 @@ Examples:
 				return err
 			}
 
+			// strspc diff checks a renamed identifier against the base's
+			// contributors (RD037): a list changed here and not yet merged
+			// lets the rewrite through locally, and the gate refuses it.
+			if renamesIdentifier(m) {
+				if manifest, changed := uncommittedContributors(dir); changed {
+					writeWarning(cmd.ErrOrStderr(), "the contributors in %s differ from the committed ones: "+
+						"strspc diff checks a renamed added_by against the contributors of the base (RD037), "+
+						"so merge the change that lists the new login before this rewrite", manifest)
+				}
+			}
 			res := addedByResult{DryRun: dryRun}
 			validator := newSchemaValidator(cmd.Context())
 			// Every rewrite, and every refusal, is worked out before anything
