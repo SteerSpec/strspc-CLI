@@ -47,12 +47,12 @@ func sourceRootOf(dir, project string) (string, error) {
 }
 
 // refuseLinksBelow refuses, where the system needs it (refuseProjectLinks,
-// as projectPath does), a link or junction among the components of dir
-// below root: Windows doesn't evaluate a junction, so the repository found
-// from a path through one could be another than the one it leads to. It
-// walks dir up until a component resolves to root; reaching the top of the
-// volume first means dir isn't below root, which is refused too. An empty
-// root checks nothing.
+// as projectPath does), a link or junction among the components of dir from
+// dir itself up to root, both included: Windows doesn't evaluate a junction,
+// so the repository found from a path through one could be another than the
+// one it leads to. It walks dir up until a component resolves to root;
+// reaching the top of the volume first means dir isn't below root, which is
+// refused too. An empty root checks nothing.
 func refuseLinksBelow(root, dir string) error {
 	if !refuseProjectLinks || root == "" {
 		return nil
@@ -62,11 +62,13 @@ func refuseLinksBelow(root, dir string) error {
 		return fmt.Errorf("resolving %s: %w", dir, err)
 	}
 	for cur := abs; ; {
-		if r, err := realPath(cur); err == nil && r == root {
-			return nil
-		}
+		// The link check comes first, so that neither dir nor the component
+		// that is the root is taken as the boundary while being a link.
 		if fi, err := os.Lstat(cur); err == nil && isLinkOrJunction(cur, fi.Mode()) {
 			return fmt.Errorf("%s %w", cur, errProjectLink)
+		}
+		if r, err := realPath(cur); err == nil && r == root {
+			return nil
 		}
 		parent := filepath.Dir(cur)
 		if parent == cur {

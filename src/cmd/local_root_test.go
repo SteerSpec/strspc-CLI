@@ -259,6 +259,44 @@ func TestDependencySourceRealmThroughLink(t *testing.T) {
 	}
 }
 
+// TestDependencySourceRealmDirIsLink refuses, where links are refused, a
+// realm directory that is itself a link, or that lies in a repository whose
+// top is one: the component taken for the root is checked before it is
+// accepted, so no dependency is opened through it.
+func TestDependencySourceRealmDirIsLink(t *testing.T) {
+	root := t.TempDir()
+	setHome(t, root)
+	realDir := filepath.Join(root, "real")
+	if err := os.MkdirAll(filepath.Join(realDir, "rules", "dep"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	makeRepo(t, realDir)
+	linkOrSkip(t, filepath.Join(realDir, "rules"), filepath.Join(root, "rules-link"))
+	linkOrSkip(t, realDir, filepath.Join(root, "repo-link"))
+	refuseLinks(t)
+
+	for name, dir := range map[string]string{
+		"realm directory, no repository": filepath.Join(root, "rules-link"),
+		"repository top":                 filepath.Join(root, "repo-link", "rules"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := sourceRoot(dir, ""); !errors.Is(err, errProjectLink) {
+				t.Errorf("sourceRoot: error = %v, want the link refused", err)
+			}
+			if err := checkDependencySources(dir, appRealm("./dep/"), &dirSet{}); !errors.Is(err, errProjectLink) {
+				t.Errorf("walk: error = %v, want the link refused", err)
+			}
+			if err := fetchOnly(dir, "./dep/"); !errors.Is(err, errProjectLink) {
+				t.Errorf("fetch: error = %v, want the link refused", err)
+			}
+		})
+	}
+	// The same realm without a link is accepted.
+	if err := checkDependencySources(filepath.Join(realDir, "rules"), appRealm("./dep/"), &dirSet{}); err != nil {
+		t.Errorf("no link: %v", err)
+	}
+}
+
 // TestDependencySourceRealmUnresolved refuses a realm whose directory can't
 // be resolved, rather than holding its sources to the walk's root.
 func TestDependencySourceRealmUnresolved(t *testing.T) {
