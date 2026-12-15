@@ -267,7 +267,8 @@ changes once added (NTE-044): its added_by stays, and the command lists it as
 kept; a file whose only matches are such notes is not touched. A file that is a symbolic link is listed
 and never followed, as is a sub-realm directory that is one: rewrite its target
 where it lives. Use --dry-run to see
-what would change without writing.
+what would change without writing. Every file is checked before any is
+written, so a refused change anywhere in the tree writes nothing.
 
 A value that is not a contributor identifier, such as an @handle or an email,
 maps to any identifier. A contributor identifier maps only to another one of the
@@ -297,6 +298,14 @@ Examples:
 
 			res := addedByResult{DryRun: dryRun}
 			validator := newSchemaValidator(cmd.Context())
+			// Every rewrite, and every refusal, is worked out before anything
+			// is written: a refusal anywhere in the tree leaves it all as it
+			// was. pending holds the entity files to write, in walk order.
+			type pendingFile struct {
+				path string
+				ef   *entity.File
+			}
+			var pending []pendingFile
 			err = entity.WalkEntityFiles(dir, func(path string, data []byte, ef *entity.File, parseErr error) error {
 				// The walk has already read through a link; writing back
 				// through it could change a file outside --dir.
@@ -342,14 +351,7 @@ Examples:
 					res.Unchanged++
 					return nil
 				}
-				if !dryRun {
-					if err := validator.ctx.Err(); err != nil {
-						return fmt.Errorf("interrupted before writing %s: %w", path, err)
-					}
-					if err := replaceEntityFileBelow(dir, path, ef); err != nil {
-						return err
-					}
-				}
+				pending = append(pending, pendingFile{path: path, ef: ef})
 				res.Updated = append(res.Updated, addedByChange{
 					Entity: ef.Entity.ID, Path: path, Replaced: n,
 					OldVersion: oldVersion, Version: ef.RuleSet.Version,
@@ -358,6 +360,22 @@ Examples:
 			})
 			if err != nil {
 				return err
+			}
+			if !dryRun {
+				// The Realm Notes are checked too before any file is
+				// written; this pass writes nothing and its result is
+				// dropped, as the writing pass below records it.
+				if err := rewriteRealmNotes(validator, dir, m, githubHandles, true, &addedByResult{}); err != nil {
+					return err
+				}
+				for _, p := range pending {
+					if err := validator.ctx.Err(); err != nil {
+						return fmt.Errorf("interrupted before writing %s: %w", p.path, err)
+					}
+					if err := replaceEntityFileBelow(dir, p.path, p.ef); err != nil {
+						return err
+					}
+				}
 			}
 			if err := rewriteRealmNotes(validator, dir, m, githubHandles, dryRun, &res); err != nil {
 				return err

@@ -81,3 +81,32 @@ func TestRealmRewriteAddedBySubRealmUsesParentContributors(t *testing.T) {
 		t.Errorf("AUTH-001 added_by = %q, want github:alice-gh", got)
 	}
 }
+
+// A refusal anywhere in the tree, here a sub-realm's Realm Note, leaves
+// every file as it was, entity files the walk had already rewritten in
+// memory included.
+func TestRealmRewriteAddedByRefusalWritesNothing(t *testing.T) {
+	dir := t.TempDir()
+	setupNotesRealmTree(t, dir)
+	sub := filepath.Join(dir, "auth")
+	setupEntityFile(t, sub, "AUTH", makeRule("AUTH-001", "D", "The system MUST log in.", "github:alice"))
+	paths := []string{
+		filepath.Join(dir, "MYE.json"), filepath.Join(sub, "AUTH.json"),
+		filepath.Join(dir, "realm.json"), filepath.Join(sub, "realm.json"),
+	}
+	before := map[string]string{}
+	for _, p := range paths {
+		before[p] = readBytes(t, p)
+	}
+
+	_, err := testutil.ExecuteCommand(NewRootCmd(), "realm", "rewrite-added-by",
+		"--map", "github:alice=github:alice-gh", "--map", "github:bob=github:carol", "--dir", dir)
+	if err == nil || !strings.Contains(err.Error(), "REALM/002") {
+		t.Fatalf("error = %v, want the refusal of REALM/002", err)
+	}
+	for _, p := range paths {
+		if after := readBytes(t, p); after != before[p] {
+			t.Errorf("%s changed on a refused rewrite", p)
+		}
+	}
+}

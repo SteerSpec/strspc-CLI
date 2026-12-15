@@ -256,7 +256,8 @@ A value that isn't a contributor identifier, such as an `@handle` or an email ad
 identifier. An identifier changes only to another identifier of the same contributor (CTRB-011): the
 same GitHub login in another case, or a login that an entry of the Realm's contributors with the same
 `github_id` names. The command checks this against the contributors listed before the rewrite, a
-sub-realm against its parent's, and refuses any other change before writing. `strspc diff` reports one
+sub-realm against its parent's, and refuses any other change before writing anything: a refusal
+anywhere in the tree leaves every file as it was. `strspc diff` reports one
 that got through as `RD037`, an error. To follow a GitHub rename, list the new login with the old
 one's `github_id`, then rewrite:
 
