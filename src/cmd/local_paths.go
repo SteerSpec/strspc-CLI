@@ -68,22 +68,35 @@ func walkDependencySources(dir string, rf *entity.RealmFile, seen *dirSet, probe
 	return walkDependencySourcesIn(root, dir, rf, seen, probe)
 }
 
+// errRealmOutsideRepo refuses a realm a walk reaches whose directory resolves
+// outside the repository the walk is held to.
+var errRealmOutsideRepo = errors.New("its directory resolves outside the repository")
+
+// resolveDir is realPath, for declarerRoot. Package-level so tests can make
+// it fail.
+var resolveDir = realPath
+
 // declarerRoot returns the root that the local sources of the realm in dir,
 // reached by a walk held to root, must resolve inside: the innermost
-// repository holding dir (repoTop), such as a submodule, or root when no
-// repository holds it. A walk held to no root ("") stays so.
-func declarerRoot(root, dir string) string {
+// repository holding dir (repoTop), such as a submodule, when that is inside
+// root, and root otherwise. The root only narrows: a dir that resolves outside
+// root is refused, as is one that can't be resolved. A walk held to no root
+// ("") stays so.
+func declarerRoot(root, dir string) (string, error) {
 	if root == "" {
-		return ""
+		return "", nil
 	}
-	d, err := realPath(dir)
+	d, err := resolveDir(dir)
 	if err != nil {
-		return root
+		return "", err
 	}
-	if top := repoTop(d); top != "" {
-		return top
+	if !pathWithin(root, d) {
+		return "", errRealmOutsideRepo
 	}
-	return root
+	if top := repoTop(d); top != "" && pathWithin(root, top) {
+		return top, nil
+	}
+	return root, nil
 }
 
 // walkDependencySourcesIn is walkDependencySources with each local
@@ -92,8 +105,8 @@ func declarerRoot(root, dir string) string {
 // an empty root requires nothing.
 func walkDependencySourcesIn(root, dir string, rf *entity.RealmFile, seen *dirSet, probe func(manifest, origin string)) error {
 	type declarer struct {
-		dir  string
-		deps []entity.RealmDep
+		dir, root string
+		deps      []entity.RealmDep
 	}
 	var decls []declarer
 	// The realm and all its sub-realms, although the resolver refuses a
@@ -104,14 +117,22 @@ func walkDependencySourcesIn(root, dir string, rf *entity.RealmFile, seen *dirSe
 		if !seen.enter(root, d) {
 			return nil
 		}
-		decls = append(decls, declarer{d, r.Dependencies})
+		declRoot, err := declarerRoot(root, d)
+		if err != nil {
+			return fmt.Errorf("realm %s: %w", printableRealmID(r.Realm.ID), err)
+		}
+		decls = append(decls, declarer{d, declRoot, r.Dependencies})
 		for _, sub := range r.SubRealms {
 			if !isSubRealmName(sub) {
 				continue // RM008, which the resolver reports
 			}
 			subDir, err := projectPath(d, sub)
+			if err == nil {
+				// Before its manifest is read.
+				_, err = declarerRoot(root, subDir)
+			}
 			if err != nil {
-				return fmt.Errorf("sub-realm of %s: %w", r.Realm.ID, err)
+				return fmt.Errorf("sub-realm %q of %s: %w", sub, printableRealmID(r.Realm.ID), err)
 			}
 			if probe != nil {
 				probe(filepath.Join(subDir, "realm.json"), filepath.Join(d, "realm.json"))
@@ -132,7 +153,7 @@ func walkDependencySourcesIn(root, dir string, rf *entity.RealmFile, seen *dirSe
 		return err
 	}
 	for _, d := range decls {
-		declRoot := declarerRoot(root, d.dir)
+		declRoot := d.root
 		for _, dep := range d.deps {
 			if !isLocalSource(dep.Source) {
 				continue

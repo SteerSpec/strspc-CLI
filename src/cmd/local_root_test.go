@@ -188,6 +188,62 @@ func TestDependencySourceNestedRepository(t *testing.T) {
 	}
 }
 
+// TestDependencySourceRealmLinkedElsewhere refuses a sub-realm or a
+// dependency whose directory is a link into a repository outside the root,
+// before anything in it is read, so its sources are never held to that
+// repository instead.
+func TestDependencySourceRealmLinkedElsewhere(t *testing.T) {
+	root := setupSourceRepo(t)
+	repo := filepath.Join(root, "repo")
+	other := filepath.Join(root, "other")
+	makeRepo(t, other)
+	writeJSONFile(t, filepath.Join(other, "realm.json"), &entity.RealmFile{
+		Schema:       "./_schema/realm.v1.schema.json",
+		Realm:        entity.RealmMeta{ID: "dev.other", Title: outsideTitle, Version: "1.0.0"},
+		Dependencies: []entity.RealmDep{{RealmID: "dev.x", Version: "1.0.0", Source: "./x/"}},
+	})
+	symlinkOrSkip(t, other, filepath.Join(repo, "rules", "linked"))
+	symlinkOrSkip(t, other, filepath.Join(repo, "deplink"))
+	rules := filepath.Join(repo, "rules")
+
+	sub := appRealm("../lib/")
+	sub.SubRealms = []string{"linked"}
+	var probed []string
+	err := walkDependencySources(rules, sub, &dirSet{}, func(manifest, _ string) { probed = append(probed, manifest) })
+	switch {
+	case refuseProjectLinks && errors.Is(err, errProjectLink): // Windows refuses the link itself
+	case !errors.Is(err, errRealmOutsideRepo) || !strings.Contains(err.Error(), `sub-realm "linked" of dev.app`):
+		t.Fatalf("sub-realm: error = %v, want it refused", err)
+	}
+	if strings.Contains(err.Error(), outsideTitle) {
+		t.Errorf("the error shows what the link holds: %v", err)
+	}
+	for _, m := range probed {
+		if strings.Contains(m, "linked") {
+			t.Errorf("the linked sub-realm was looked at: %s", m)
+		}
+	}
+
+	err = checkDependencySources(rules, appRealm("../deplink/"), &dirSet{})
+	if !errors.Is(err, errSourceOutsideRepo) && (!refuseProjectLinks || !errors.Is(err, errProjectLink)) {
+		t.Fatalf("dependency: error = %v, want it refused", err)
+	}
+}
+
+// TestDependencySourceRealmUnresolved refuses a realm whose directory can't
+// be resolved, rather than holding its sources to the walk's root.
+func TestDependencySourceRealmUnresolved(t *testing.T) {
+	root := setupSourceRepo(t)
+	rules := filepath.Join(root, "repo", "rules")
+	orig := resolveDir
+	t.Cleanup(func() { resolveDir = orig })
+	resolveDir = func(string) (string, error) { return "", errors.New("cannot resolve") }
+	err := walkDependencySourcesIn(mustRealPath(t, filepath.Join(root, "repo")), rules, appRealm("../lib/"), &dirSet{}, nil)
+	if err == nil || !strings.Contains(err.Error(), "realm dev.app: cannot resolve") {
+		t.Fatalf("error = %v, want the realm refused", err)
+	}
+}
+
 // TestDependencySourceWalkedUnheldFirst checks a directory that a walk held to
 // no root entered first, a downloaded realm's, against the root of a later
 // walk: the source it declares outside that root is refused.
