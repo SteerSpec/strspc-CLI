@@ -86,6 +86,8 @@ func cacheRealmSchemas(t *testing.T, files ...string) *[]string {
 	cacheDir := t.TempDir()
 	for _, f := range files {
 		writeRefsFile(t, cacheDir, f, allowSchema)
+		// And as the release withCoreDep pins, for a realm that pins it.
+		writeRefsFile(t, cacheDir, releaseCacheKey(manifestMinCore.String(), f), allowSchema)
 	}
 	original := newSchemaFetcher
 	newSchemaFetcher = func(opts ...schema.Option) *schema.Fetcher {
@@ -553,6 +555,7 @@ func realmProject(t *testing.T) (project, rules string) {
 func TestDoctorRealmValidate(t *testing.T) {
 	fakeDoctorHost(t)
 	project, rules := realmProject(t)
+	withCoreDep(t, rules)
 
 	requested := cacheRealmSchemas(t)
 	report, err := runDoctorJSON(t, project)
@@ -584,6 +587,7 @@ func TestDoctorRealmDependencyNotCached(t *testing.T) {
 	fakeDoctorHost(t)
 	project, rules := realmProject(t)
 	writeRealmDeps(t, rules, entity.RealmDep{RealmID: "dev.example.other", Version: "1.0.0", Source: "github://acme/other@v1.0.0/rules"})
+	withCoreDep(t, rules)
 	requested := cacheRealmSchemas(t, "realm/v1.json", "entity/v1.json", "entity/bootstrap.json")
 
 	report, err := runDoctorJSON(t, project)

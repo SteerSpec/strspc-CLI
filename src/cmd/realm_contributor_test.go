@@ -50,6 +50,7 @@ func validateWithSchemas(t *testing.T, dir string) (string, error) {
 			t.Fatal(err)
 		}
 	}
+	withCoreDep(t, dir)
 	return testutil.ExecuteCommand(NewRootCmd(), "realm", "validate", dir)
 }
 

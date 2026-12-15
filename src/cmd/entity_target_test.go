@@ -38,7 +38,7 @@ func TestCommandsRejectPathEUID(t *testing.T) {
 		{"note", "add", "../OUTSIDE-001", "--type", "reference", "--body", "x", "--added-by", "github:test"},
 		{"note", "update", "..-001/01", "--body", "x"},
 		{"entity", "rehash", "../OUTSIDE"},
-		{"entity", "standards", "add", "../OUTSIDE", "--id", "iso.27001", "--relation", "implements"},
+		{"entity", "standards", "add", "../OUTSIDE", "--id", "iso.27001", "--relation", "implements", "--version", "2022"},
 		{"entity", "standards", "remove", "../OUTSIDE", "--id", "iso.27001"},
 		{"entity", "standards", "update", "../OUTSIDE", "--id", "iso.27001", "--version", "1"},
 		{"entity", "standards", "list", "../OUTSIDE"},

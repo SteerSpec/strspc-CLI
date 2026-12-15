@@ -53,10 +53,12 @@ func TestRealmInitStandard(t *testing.T) {
 		t.Fatalf("rule add: %v\n%s", err, out)
 	}
 	// The test server serves no core release to resolve the dependency
-	// realm init declared on it, so it is removed before validating offline.
+	// realm init declared on it, so a local core stands in for it to
+	// validate offline.
 	if out, err := testutil.ExecuteCommand(NewRootCmd(), "realm", "dep", "remove", coreRealmID, "--dir", target); err != nil {
 		t.Fatalf("realm dep remove: %v\n%s", err, out)
 	}
+	withCoreDep(t, target)
 	if out, err := testutil.ExecuteCommand(NewRootCmd(), "realm", "validate", target, "--strict"); err != nil {
 		t.Errorf("realm validate: %v\n%s", err, out)
 	}

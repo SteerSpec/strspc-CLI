@@ -132,7 +132,7 @@ func TestRealmWritesKeepNotesAndRecomputeHash(t *testing.T) {
 		{"realm", "contributor", "add", "github:bob"},
 		{"realm", "contributor", "remove", "github:bob"},
 		{"realm", "standards", "update", "--id", "owasp.asvs", "--url", "https://owasp.org/asvs"},
-		{"realm", "standards", "add", "--id", "ietf.rfc2119", "--relation", "implements"},
+		{"realm", "standards", "add", "--id", "ietf.rfc2119", "--relation", "implements", "--version", "1997"},
 		{"realm", "standards", "remove", "--id", "ietf.rfc2119"},
 	}
 	var hashes []string

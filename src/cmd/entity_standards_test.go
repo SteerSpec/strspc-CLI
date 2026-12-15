@@ -86,7 +86,7 @@ func TestEntityStandardsAddSubEntity(t *testing.T) {
 	setupEntityFileWithSub(t, dir, "PARENT", "CHILD")
 
 	if _, err := testutil.ExecuteCommand(NewRootCmd(), "entity", "standards", "add", "CHILD",
-		"--id", "iso.27001", "--relation", "implements", "--dir", dir); err != nil {
+		"--id", "iso.27001", "--relation", "implements", "--version", "2022", "--dir", dir); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	f := loadEntityFile(t, dir, "PARENT")
@@ -114,7 +114,7 @@ func TestEntityStandardsAddValidation(t *testing.T) {
 		{"bad id", []string{"--id", "ISO27001", "--relation", "implements"}, "STDREF-002"},
 		{"bad relation", []string{"--id", "iso.27001", "--relation", "covers"}, "STDREF-004"},
 		{"empty version", []string{"--id", "iso.27001", "--relation", "implements", "--version", ""}, "STDREF-007"},
-		{"relative url", []string{"--id", "iso.27001", "--relation", "implements", "--url", "iso.org/27001"}, "STDREF-008"},
+		{"relative url", []string{"--id", "iso.27001", "--relation", "implements", "--version", "2022", "--url", "iso.org/27001"}, "STDREF-008"},
 		{"control char", []string{"--id", "iso.27001", "--relation", "implements", "--version", "1\x1b[0m"}, "control character"},
 	}
 	for _, tt := range tests {
@@ -372,7 +372,7 @@ func TestEntityStandardsAddUnbumpableVersion(t *testing.T) {
 	setupEntityFile(t, dir, "MYE")
 	editEntityFile(t, dir, "MYE", func(f *entity.File) { f.RuleSet.Version = "one" })
 	before, _ := os.ReadFile(filepath.Join(dir, "MYE.json"))
-	_, err := testutil.ExecuteCommand(NewRootCmd(), "entity", "standards", "add", "MYE", "--id", "owasp.asvs", "--relation", "implements", "--dir", dir)
+	_, err := testutil.ExecuteCommand(NewRootCmd(), "entity", "standards", "add", "MYE", "--id", "owasp.asvs", "--relation", "implements", "--version", "4.0.3", "--dir", dir)
 	if err == nil || !strings.Contains(err.Error(), "does not match the entity/v1.json schema") {
 		t.Fatalf("error = %v, want a schema refusal", err)
 	}

@@ -40,10 +40,10 @@ func TestEntityCommandsRefuseAnInvalidEntityFile(t *testing.T) {
 		"rule add --sub-entity":         {"rule", "add", "TST", "--sub-entity", "TSTSUB", "--body", "Must do it."},
 		"entity standards list":         {"entity", "standards", "list", "TST"},
 		"entity standards list sub":     {"entity", "standards", "list", "TSTSUB"},
-		"entity standards add sub":      {"entity", "standards", "add", "TSTSUB", "--id", "owasp.asvs", "--relation", "implements"},
+		"entity standards add sub":      {"entity", "standards", "add", "TSTSUB", "--id", "owasp.asvs", "--relation", "implements", "--version", "4.0.3"},
 		"entity standards remove sub":   {"entity", "standards", "remove", "TSTSUB", "--id", "owasp.asvs"},
 		"rule update (modifyEntity)":    {"rule", "update", "TST-001", "--body", "Must do it again."},
-		"entity standards add (modify)": {"entity", "standards", "add", "TST", "--id", "owasp.asvs", "--relation", "implements"},
+		"entity standards add (modify)": {"entity", "standards", "add", "TST", "--id", "owasp.asvs", "--relation", "implements", "--version", "4.0.3"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()

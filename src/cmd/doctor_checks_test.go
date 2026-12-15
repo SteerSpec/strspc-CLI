@@ -135,6 +135,7 @@ func TestDoctorRealmDependencies(t *testing.T) {
 		h := fakeDoctorHost(t)
 		project, rules := realmProject(t)
 		writeRealmDeps(t, rules, entity.RealmDep{RealmID: "dev.example.other", Version: "1.0.0", Source: "github://acme/other@v1.0.0/rules"})
+		withCoreDep(t, rules)
 		writeCachedRealm(t, h.cacheDir, "other", "dev.example.other")
 		cacheRealmSchemas(t, "realm/v1.json", "entity/v1.json", "entity/bootstrap.json")
 		report, _ := runDoctorJSON(t, project)
