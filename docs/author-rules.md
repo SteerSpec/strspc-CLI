@@ -250,7 +250,23 @@ renaming a contributor updates them too; a changed manifest keeps its version an
 recomputed, if it has one. A sub-realm directory that is a symbolic link is listed and not followed.
 An `override_ack` note never changes once added, `added_by` included (NTE-044): the command leaves it
 as it is and lists it as kept (`kept` in `--json`), and a file whose only matches are such notes isn't
-touched. `strspc diff` reports any change to an existing `override_ack` note as `RD033`, an error. For example:
+touched. `strspc diff` reports any change to an existing `override_ack` note as `RD033`, an error.
+
+A value that isn't a contributor identifier, such as an `@handle` or an email address, migrates to any
+identifier. An identifier changes only to another identifier of the same contributor (CTRB-011): the
+same GitHub login in another case, or a login that an entry of the Realm's contributors with the same
+`github_id` names. The command checks this against the contributors listed before the rewrite, a
+sub-realm against its parent's, and refuses any other change before writing anything: a refusal
+anywhere in the tree leaves every file as it was. `strspc diff` reports one
+that got through as `RD037`, an error. To follow a GitHub rename, list the new login with the old
+one's `github_id`, then rewrite:
+
+```bash
+strspc realm contributor add github:alice-gh --github-id 1234567   # the old login's github_id
+strspc realm rewrite-added-by --map github:alice=github:alice-gh
+```
+
+For example:
 
 ```bash
 strspc realm rewrite-added-by --github-handles --dry-run         # preview @alice → github:alice
