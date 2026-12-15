@@ -348,7 +348,7 @@ Examples:
 	cmd.Flags().StringVar(&rulesPath, "rules-path", "rules/", "realm directory (realm kind)")
 	cmd.Flags().StringVar(&rulesSource, "rules-source", defaultCoreSource, "rule source written to .strspc/config.yaml (consumer kind)")
 	cmd.Flags().StringVar(&workflowRef, "workflow-ref", ciWorkflowRef, "ref of SteerSpec/.github the workflow calls")
-	cmd.Flags().StringVar(&cliVersion, "cli-version", "", "strspc release the workflow installs: X.Y.Z or latest (default: latest)")
+	cmd.Flags().StringVar(&cliVersion, "cli-version", "", "strspc release the workflow installs: X.Y.Z or latest (default: with a --workflow-ref of SteerSpec/.github v1.10.0 or later, v1 included, the STRSPC_CLI_VERSION repository or organization variable, else latest; older refs install latest)")
 	cmd.Flags().StringVar(&branch, "branch", "", "branch the workflow runs for (default: the repository's default branch, else main)")
 	cmd.Flags().BoolVar(&noDepsBump, "no-deps-bump", false, "do not write the dependency bump workflow (realm kind; written only when the realm declares dependencies)")
 	cmd.Flags().StringVar(&provider, "provider", defaultEvalProvider, "evaluator provider the config names and whose API key secret the check workflow passes (consumer kind): "+strings.Join(aiProviderNames(), "|")+experimentalNote())

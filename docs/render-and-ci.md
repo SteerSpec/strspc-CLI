@@ -103,8 +103,10 @@ strspc ci init --dry-run  # print the files instead of writing them
   to override, or `--kind realm|consumer` to override the detection.
 - `--rules-source` points a consumer at your realm. If it's a private GitHub repository, add a
   `STRSPC_GITHUB_TOKEN` repository secret with read access to it.
-- Workflows install the latest `strspc`. Pass `--cli-version X.Y.Z` to pin one, and `--workflow-ref` to
-  pin another ref of `SteerSpec/.github`.
+- Without `--cli-version`, the workflows install the release the `STRSPC_CLI_VERSION` repository or
+  organization variable names, and the latest `strspc` when it is unset (SteerSpec/.github v1.10.0 and
+  later). Pass `--cli-version X.Y.Z` to pin one, and `--workflow-ref` to pin another ref of
+  `SteerSpec/.github`.
 - If a file exists, including a config from `strspc init`, the command exits 1, also with `--dry-run`.
   `--force` regenerates every file from the flags given, so repeat any pins and re-add any rule
   sources you added by hand. A check workflow `--gated` wrote stays keyless under `--force`, flag or
