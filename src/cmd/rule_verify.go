@@ -17,6 +17,8 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	"github.com/SteerSpec/strspc-manager/src/entity"
+	"github.com/SteerSpec/strspc-manager/src/realmresolve"
 	"github.com/SteerSpec/strspc-manager/src/result"
 	"github.com/SteerSpec/strspc-manager/src/ruleeval"
 	"github.com/SteerSpec/strspc-manager/src/ruleeval/claude"
@@ -51,9 +53,12 @@ func newRuleVerifyCmd() *cobra.Command {
 		Long: "Audit the current code against rules, not a diff: every tracked file of the working tree\n" +
 			"(or of --path, minus --exclude) is sent to the configured AI provider with numbered lines, and\n" +
 			"each rule gets a verdict, compliant, violated, not_applicable or unknown, with an explanation\n" +
-			"and the lines it rests on. Something a rule requires that no file has is a violation. As with\n" +
-			"check, files under .strspc/ and rules/, and .beads/issues.jsonl, are never read, even when\n" +
-			"--path matches them; nor are untracked, deleted, symlinked or binary files.\n\n" +
+			"and the lines it rests on. Something a rule requires that no file has is a violation. The rule\n" +
+			"files under rules/ and .strspc/config.yaml are read like any other file (SPCFGSRC-004), but for\n" +
+			"the files holding the rules being verified, whose text quotes what they forbid. As with check,\n" +
+			"the tool state strspc writes under .strspc/ (verified/ and the evaluation cache) and\n" +
+			".beads/issues.jsonl are never read, even when --path matches them; nor are untracked, deleted,\n" +
+			"symlinked or binary files.\n\n" +
 			"This is the check rule promote runs before taking a rule from Published to Implemented.\n\n" +
 			"The files read stand for the whole code: --path and --exclude narrow what counts as existing,\n" +
 			"so excluding tests makes a rule such as \"every command has a test\" fail. A tree too large\n" +
@@ -275,6 +280,7 @@ func (r *verifyRun) run(ids []string, o *verifyOptions) error {
 	if err != nil {
 		return r.verifyFail(exitConfig, err)
 	}
+	r.dropVerifiedRuleFiles(selected) // before grouping, which replaces each entity ID
 	r.inputs = oneVerifyGroup(selected)
 	est := estimateVerify(r.files, evaluableInputs(r.inputs), maxRulesPerRequest(r.provider))
 	if !r.static {
@@ -290,6 +296,139 @@ func (r *verifyRun) run(ids []string, o *verifyOptions) error {
 		return r.writeVerify(&vo, nil)
 	}
 	return r.runVerifyEvaluation(&est)
+}
+
+// dropVerifiedRuleFiles leaves out of r.files the entity files that hold the
+// rules being verified: those of their entities and, for an inherited rule,
+// of its owner. A rule's body and Notes quote what the rule forbids, and an
+// audit reads a file as code, with no Edited context to tell the two apart,
+// so the rule's own file could count as a violation of it. The other rule
+// files are read, so a rule about rule files is still verified on them.
+//
+// It reads inputs as selected, before oneVerifyGroup replaces each entity ID:
+// an own rule's EntityID is its entity's bare EUID, and an inherited rule's
+// Owner is its owner's qualified ID (<realm-id>:<EUID>), found in the source
+// realms or in the dependencies they resolve.
+func (r *verifyRun) dropVerifiedRuleFiles(inputs []ruleeval.RuleInput) {
+	drop := map[string]bool{}
+	add := func(p string) {
+		if rel, err := repoRelativeFile(r.repoDir, p); err == nil {
+			drop[rel] = true
+		}
+	}
+	for i := range inputs {
+		in := &inputs[i]
+		if in.Owner == "" {
+			// An EUID is unique within its realm only: the file is the
+			// one of the input's own source, by the label buildInputs gave.
+			for _, p := range r.sourceEntityFiles(in.Source, in.EntityID) {
+				add(p)
+			}
+			continue
+		}
+		realmID, euid, ok := strings.Cut(in.Owner, ":")
+		if !ok {
+			realmID, euid = "", in.Owner
+		}
+		for _, p := range r.entityFiles(realmID, euid) {
+			add(p)
+		}
+	}
+	if len(drop) == 0 {
+		return
+	}
+	kept := r.files[:0]
+	for _, f := range r.files {
+		if drop[f.Path] {
+			r.verbosef("tree: %s left out: it holds a rule being verified", f.Path)
+			continue
+		}
+		kept = append(kept, f)
+	}
+	r.files = kept
+}
+
+// sourceEntityFiles returns the files of the local source labelled label
+// (sourceLabel, as buildInputs labels a RuleInput's Source) that hold the
+// entity euid.
+func (r *verifyRun) sourceEntityFiles(label, euid string) []string {
+	base := r.repoDir
+	if base == "" {
+		base = r.cwd
+	}
+	var out []string
+	one := map[string]bool{euid: true}
+	for _, rf := range r.resolved {
+		if isLocalSource(rf.Origin.Source) && r.sourceLabel(rf, base) == label && entityTreeHolds(rf.File, one) {
+			out = append(out, rf.Path)
+		}
+	}
+	return out
+}
+
+// entityFiles returns the files that hold the entity euid of the realm
+// realmID: in the local sources whose realm is the source realm's ID, and in
+// the sub-realms and dependencies the source realms resolve. An entity of a
+// sub-realm is under its tree's realm ID.
+func (r *verifyRun) entityFiles(realmID, euid string) []string {
+	var out []string
+	one := map[string]bool{euid: true}
+	for _, rf := range r.resolved {
+		if !isLocalSource(rf.Origin.Source) || (realmID != "" && r.sourceRealms[rf.Origin.Source] != realmID) {
+			continue
+		}
+		if entityTreeHolds(rf.File, one) {
+			out = append(out, rf.Path)
+		}
+	}
+	if realmID == "" {
+		return out
+	}
+	var walk func(realms []*realmresolve.ResolvedRealm)
+	walk = func(realms []*realmresolve.ResolvedRealm) {
+		for _, rr := range realms {
+			if rr == nil || rr.Realm == nil {
+				continue
+			}
+			if rr.Realm.Realm.ID == realmID {
+				if p, ok := rr.EUIDs[euid]; ok {
+					out = append(out, p)
+				}
+			}
+			walk(rr.Dependencies)
+		}
+	}
+	for _, t := range r.realmTrees {
+		if t == nil || t.resolved == nil {
+			continue
+		}
+		walk(t.resolved.Dependencies)
+		if t.manifest != nil && t.manifest.Realm.ID == realmID {
+			for _, sub := range t.resolved.SubRealms {
+				if p, ok := sub.EUIDs[euid]; ok {
+					out = append(out, p)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// entityTreeHolds reports whether f, or one of its sub-entities, is one of
+// the entities ids names.
+func entityTreeHolds(f *entity.File, ids map[string]bool) bool {
+	if f == nil {
+		return false
+	}
+	if ids[f.Entity.ID] {
+		return true
+	}
+	for i := range f.SubEntities {
+		if entityTreeHolds(&f.SubEntities[i], ids) {
+			return true
+		}
+	}
+	return false
 }
 
 // collectVerifyTree reads the tracked files of the project into r.files.

@@ -99,8 +99,13 @@ func newCheckCmd() *cobra.Command {
 			"the check; other violations are warnings.\n\n" +
 			"Diff selection, highest precedence first: --diff-file, --staged, --pr, --base,\n" +
 			"$GITHUB_BASE_REF (origin/<ref>, fetched when missing), then the working tree vs HEAD.\n" +
-			"--pr and --base diff from the merge base with HEAD. Files under .strspc/ and rules/,\n" +
-			"and .beads/issues.jsonl, are never evaluated.\n\n" +
+			"--pr and --base diff from the merge base with HEAD. The rule files under rules/ and\n" +
+			".strspc/config.yaml are evaluated like any other file (SPCFGSRC-004), and a rule the diff edits\n" +
+			"goes with it as context, not judged itself; with --diff-file, whose head side isn't known, it\n" +
+			"goes without. Never evaluated: the tool state strspc writes under .strspc/, the records of\n" +
+			"earlier verdicts (verified/) and the evaluation cache (cache/, cache.db and its .recover.lock and\n" +
+			".recover.tmp), and .beads/issues.jsonl, the beads tracker's export. Every other file under\n" +
+			".strspc/, such as its .gitignore, is evaluated.\n\n" +
 			coreVersionHelp +
 			"Exit codes: 0 compliant, 1 violations in fail_on states, 2 configuration or rule\n" +
 			"resolution error, 3 AI provider unavailable (no API key, rejected credentials),\n" +
@@ -898,6 +903,60 @@ func (r *checkRun) sourceLabel(rf *ruleresolve.ResolvedFile, base string) string
 	return rel + "/"
 }
 
+// ruleFiles returns the entity files of the loaded local rule sources, for
+// ruleeval.WithRuleFiles: a rule the diff edits goes with it as context and
+// is not judged itself. Each path is the one the diff names, relative to the
+// repository root (the run's directory outside one) with forward slashes,
+// and each content is the diff's head side: the index for --staged, else the
+// working tree, which every diff collected from git ends at. A diff file
+// gets none (evaluate). A file that can't be read is left out: its edits are
+// judged as any other file's.
+func (r *checkRun) ruleFiles() []ruleeval.RuleFile {
+	base := r.repoDir
+	if base == "" {
+		base = r.cwd
+	}
+	seen := map[string]bool{}
+	var out []ruleeval.RuleFile
+	for _, rf := range r.resolved {
+		if !isLocalSource(rf.Origin.Source) {
+			continue
+		}
+		rel, err := repoRelativeFile(base, rf.Path)
+		if err != nil {
+			continue
+		}
+		if seen[rel] {
+			continue
+		}
+		seen[rel] = true
+		content, err := r.headContent(rf.Path, rel)
+		if err != nil {
+			r.verbosef("rule files: %s left out of the context: %v", printableText(rel), err)
+			continue
+		}
+		out = append(out, ruleeval.RuleFile{Path: rel, Content: content})
+	}
+	return out
+}
+
+// headContent returns the content of the file at path, rel in the
+// repository, on the diff's head side.
+func (r *checkRun) headContent(path, rel string) (string, error) {
+	if r.diffSource.Kind == diffFromStaged && r.repoDir != "" {
+		out, err := git(r.ctx, r.repoDir, "show", ":"+rel)
+		if err != nil {
+			return "", fmt.Errorf("reading %s from the index: %w", rel, err)
+		}
+		return out, nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("reading %s: %w", rel, err)
+	}
+	return string(data), nil
+}
+
 // evalCacheName is the evaluation cache below .strspc.
 const evalCacheName = "cache.db"
 
@@ -949,6 +1008,16 @@ func (r *checkRun) evaluate() error {
 	}
 	if r.evaluateOn != nil {
 		evalOpts = append(evalOpts, ruleeval.WithEvaluateStates(r.evaluateOn))
+	}
+	// A diff file can come from any pair of commits, whose head side isn't
+	// known here: its edited rules go without context rather than with a
+	// version of the rule that may not be the one the diff leaves.
+	if !r.static && strings.TrimSpace(r.diff) != "" && r.diffSource.Kind != diffFromFile {
+		files := r.ruleFiles()
+		evalOpts = append(evalOpts, ruleeval.WithRuleFiles(files))
+		if edited := ruleeval.EditedRules(r.diff, files); len(edited) > 0 {
+			r.verbosef("rule files: %d rule(s) the diff edits go with it as context", len(edited))
+		}
 	}
 
 	obs := &checkObserver{}

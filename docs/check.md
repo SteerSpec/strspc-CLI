@@ -32,8 +32,18 @@ strspc check --format github                 # ::error/::warning annotations + $
 | `--verbose` | Print resolution, diff, cache and token-usage details to stderr |
 
 Diff selection precedence: `--diff-file` > `--staged` > `--pr` > `--base` > `$GITHUB_BASE_REF`
-(`origin/<ref>`, fetched when missing) > working tree vs HEAD. Files under `.strspc/` and `rules/`, and `.beads/issues.jsonl`, are
-never evaluated. The check only writes inside `.strspc/` (`cache/`, `cache.db`).
+(`origin/<ref>`, fetched when missing) > working tree vs HEAD. A source of scope `global` governs
+every file of the project (SPCFGSRC-004), so the rule files under `rules/` and `.strspc/config.yaml`
+are evaluated like any other file. A rule the diff edits, its body or one of its Notes, goes with the
+diff as context, with its body and every Note as the diff leaves them, and is not judged itself; for
+`--staged` that is the staged content, otherwise the working tree. A `--diff-file` can come from any
+pair of commits, whose head side isn't known, so its edited rules go without context. Never
+evaluated: the tool state strspc writes under `.strspc/`, the records of earlier verdicts under
+`.strspc/verified/` and the evaluation cache (`cache/`, `cache.db` and its `.recover.lock` and
+`.recover.tmp`), and `.beads/issues.jsonl`, the beads tracker's export. Those are tool state, not
+project content, and can be stale. Every other file under `.strspc/`, such as its `.gitignore`, is
+evaluated. A file moved out of an excluded path shows as added, with its content. The check only
+writes inside `.strspc/` (`cache/`, `cache.db`).
 
 | Exit code | Meaning |
 | --------- | ------- |

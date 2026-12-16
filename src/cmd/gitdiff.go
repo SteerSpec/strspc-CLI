@@ -92,13 +92,27 @@ func resolveDiffSource(f diffFlags, getenv func(string) string) diffSource {
 // tests can stub the gh CLI.
 var resolvePRBase = prBaseSHA
 
-// diffExcludes are paths that are never evaluated: the Configuration itself,
-// the project's own rule files (lint and diff cover those) and the beads
-// issue tracker's export, which is task state, not code, and can be stale
-// (an open issue read as evidence that a rule isn't met). Only the export is
-// excluded: the rest of .beads/, such as the git hooks it installs, is code
-// and stays evaluated. A directory pathspec matches everything beneath it.
-var diffExcludes = []string{".strspc", "rules", ".beads/issues.jsonl"}
+// diffExcludes are paths that are never evaluated. A source of scope global
+// governs every file of the project (SPCFGSRC-004), its rule files under
+// rules/ and the Configuration included, so those are evaluated; an edited
+// rule also goes with the diff as context (ruleeval.WithRuleFiles). What is
+// excluded is tool state, not project content, and can be stale evidence:
+// what the CLI writes under .strspc/, the records of earlier verdicts
+// (verifiedDir) and the evaluation cache (evalCacheFiles), and the beads
+// tracker's export, .beads/issues.jsonl (an open issue read as evidence that
+// a rule isn't met). Every other file under .strspc/ and .beads/, such as
+// .strspc/.gitignore or the git hooks beads installs, is evaluated. A
+// directory matches everything beneath it.
+var diffExcludes = toolStatePaths()
+
+// toolStatePaths returns the paths diffExcludes holds.
+func toolStatePaths() []string {
+	out := []string{verifiedDir}
+	for _, name := range evalCacheFiles {
+		out = append(out, path.Join(".strspc", name))
+	}
+	return append(out, ".beads/issues.jsonl")
+}
 
 // collectDiff produces the unified diff for src. Git commands run from
 // repoDir so that paths in the diff are repository-relative; subDir (also
@@ -194,7 +208,9 @@ func gitDiffArgs(subDir string, rangeArgs ...string) []string {
 }
 
 // diffExcludeSpecs returns the exclude pathspecs for diffExcludes, rooted
-// at subDir ("." for the repository root).
+// at subDir ("." for the repository root). git leaves an excluded path out
+// before it detects renames, so a file moved out of an excluded directory
+// shows as added, with its content.
 func diffExcludeSpecs(subDir string) []string {
 	specs := make([]string, 0, len(diffExcludes))
 	for _, ex := range diffExcludes {
@@ -338,18 +354,18 @@ func isDeletionSection(section string) bool {
 }
 
 // moveTouchesExclude reports whether a section with no `+++` line, such as
-// a pure rename or copy, names an excluded path on either side of its
-// `rename from`/`rename to`/`copy from`/`copy to` headers. Its
-// `diff --git a/X b/Y` header names two paths, so diffHeaderPath can't
-// read it, and the section would otherwise be kept. Such a section
-// carries no content, so dropping it loses nothing that is evaluated.
+// a pure rename or copy, moves a file to an excluded path: its `rename to` or
+// `copy to` header names one. Its `diff --git a/X b/Y` header names two
+// paths, so diffHeaderPath can't read it. A move out of an excluded path is
+// kept: the file it leaves is part of the project, as git shows it when the
+// source is left out by a pathspec.
 func moveTouchesExclude(section, subDir string) bool {
 	_, rest, _ := strings.Cut(section, "\n")
 	for _, line := range strings.Split(rest, "\n") {
 		if strings.HasPrefix(line, "@@") {
 			return false
 		}
-		for _, prefix := range []string{"rename from ", "rename to ", "copy from ", "copy to "} {
+		for _, prefix := range []string{"rename to ", "copy to "} {
 			v, ok := strings.CutPrefix(line, prefix)
 			if !ok {
 				continue
@@ -513,6 +529,30 @@ func git(ctx context.Context, repoDir string, args ...string) (string, error) {
 		return "", fmt.Errorf("git %s: %w", args[0], err)
 	}
 	return string(out), nil
+}
+
+// repoRelativeFile returns the file at p relative to repoDir with forward
+// slashes, as git names it: links are resolved on repoDir and on p's parent
+// directory, so that they compare, but not on the file itself, which a diff
+// names by its own path even when it is a link. It fails when p is not inside
+// repoDir.
+func repoRelativeFile(repoDir, p string) (string, error) {
+	realRepo, err := filepath.EvalSymlinks(repoDir)
+	if err != nil {
+		realRepo = repoDir
+	}
+	realFile, err := realAbs(p)
+	if err != nil {
+		return "", fmt.Errorf("resolving %s: %w", p, err)
+	}
+	rel, err := filepath.Rel(realRepo, realFile)
+	if err != nil {
+		return "", fmt.Errorf("resolving %s: %w", p, err)
+	}
+	if rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("%s is not a file inside %s", p, repoDir)
+	}
+	return filepath.ToSlash(rel), nil
 }
 
 // repoRelative returns dir relative to repoDir with forward slashes ("."
