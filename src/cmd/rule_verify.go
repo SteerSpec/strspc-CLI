@@ -18,6 +18,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/SteerSpec/strspc-manager/src/entity"
+	"github.com/SteerSpec/strspc-manager/src/realmresolve"
 	"github.com/SteerSpec/strspc-manager/src/result"
 	"github.com/SteerSpec/strspc-manager/src/ruleeval"
 	"github.com/SteerSpec/strspc-manager/src/ruleeval/claude"
@@ -279,8 +280,8 @@ func (r *verifyRun) run(ids []string, o *verifyOptions) error {
 	if err != nil {
 		return r.verifyFail(exitConfig, err)
 	}
+	r.dropVerifiedRuleFiles(selected) // before grouping, which replaces each entity ID
 	r.inputs = oneVerifyGroup(selected)
-	r.dropVerifiedRuleFiles()
 	est := estimateVerify(r.files, evaluableInputs(r.inputs), maxRulesPerRequest(r.provider))
 	if !r.static {
 		est.addTriage(r.cfg.Evaluator.Triage)
@@ -303,21 +304,32 @@ func (r *verifyRun) run(ids []string, o *verifyOptions) error {
 // audit reads a file as code, with no Edited context to tell the two apart,
 // so the rule's own file could count as a violation of it. The other rule
 // files are read, so a rule about rule files is still verified on them.
-func (r *verifyRun) dropVerifiedRuleFiles() {
-	ids := map[string]bool{}
-	for i := range r.inputs {
-		ids[r.inputs[i].EntityID] = true
-		if o := r.inputs[i].Owner; o != "" {
-			ids[o] = true
+//
+// It reads inputs as selected, before oneVerifyGroup replaces each entity ID:
+// an own rule's EntityID is its entity's bare EUID, and an inherited rule's
+// Owner is its owner's qualified ID (<realm-id>:<EUID>), found in the source
+// realms or in the dependencies they resolve.
+func (r *verifyRun) dropVerifiedRuleFiles(inputs []ruleeval.RuleInput) {
+	drop := map[string]bool{}
+	add := func(p string) {
+		if rel, err := repoRelativeFile(r.repoDir, p); err == nil {
+			drop[rel] = true
 		}
 	}
-	drop := map[string]bool{}
-	for _, rf := range r.resolved {
-		if !isLocalSource(rf.Origin.Source) || !entityTreeHolds(rf.File, ids) {
+	for i := range inputs {
+		in := &inputs[i]
+		if in.Owner == "" {
+			for _, p := range r.entityFiles("", in.EntityID) {
+				add(p)
+			}
 			continue
 		}
-		if rel, err := repoRelativeFile(r.repoDir, rf.Path); err == nil {
-			drop[rel] = true
+		realmID, euid, ok := strings.Cut(in.Owner, ":")
+		if !ok {
+			realmID, euid = "", in.Owner
+		}
+		for _, p := range r.entityFiles(realmID, euid) {
+			add(p)
 		}
 	}
 	if len(drop) == 0 {
@@ -332,6 +344,54 @@ func (r *verifyRun) dropVerifiedRuleFiles() {
 		kept = append(kept, f)
 	}
 	r.files = kept
+}
+
+// entityFiles returns the files that hold the entity euid of the realm
+// realmID ("" for any local source): in the local sources, whose realm is
+// the source realm's ID, and in the sub-realms and dependencies the source
+// realms resolve. An entity of a sub-realm is under its tree's realm ID.
+func (r *verifyRun) entityFiles(realmID, euid string) []string {
+	var out []string
+	one := map[string]bool{euid: true}
+	for _, rf := range r.resolved {
+		if !isLocalSource(rf.Origin.Source) || (realmID != "" && r.sourceRealms[rf.Origin.Source] != realmID) {
+			continue
+		}
+		if entityTreeHolds(rf.File, one) {
+			out = append(out, rf.Path)
+		}
+	}
+	if realmID == "" {
+		return out
+	}
+	var walk func(realms []*realmresolve.ResolvedRealm)
+	walk = func(realms []*realmresolve.ResolvedRealm) {
+		for _, rr := range realms {
+			if rr == nil || rr.Realm == nil {
+				continue
+			}
+			if rr.Realm.Realm.ID == realmID {
+				if p, ok := rr.EUIDs[euid]; ok {
+					out = append(out, p)
+				}
+			}
+			walk(rr.Dependencies)
+		}
+	}
+	for _, t := range r.realmTrees {
+		if t == nil || t.resolved == nil {
+			continue
+		}
+		walk(t.resolved.Dependencies)
+		if t.manifest != nil && t.manifest.Realm.ID == realmID {
+			for _, sub := range t.resolved.SubRealms {
+				if p, ok := sub.EUIDs[euid]; ok {
+					out = append(out, p)
+				}
+			}
+		}
+	}
+	return out
 }
 
 // entityTreeHolds reports whether f, or one of its sub-entities, is one of

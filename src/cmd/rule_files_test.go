@@ -113,6 +113,27 @@ func TestCheckDiffFileSendsNoRuleContext(t *testing.T) {
 	}
 }
 
+// rule verify leaves out the owner's file of an inherited rule it verifies:
+// the input names the owner by its qualified ID, dev.lib:ACCT, and the file
+// is found in the dependency the source realm resolves.
+func TestRuleVerifyLeavesOutInheritedRuleOwnerFile(t *testing.T) {
+	t.Setenv("GITHUB_BASE_REF", "")
+	dir, _ := setupInheritProject(t, "claude", "./rules/")
+	writeInheritEntity(t, filepath.Join(dir, "rules"), "SAVACCT", "dev.lib:ACCT", inheritRule{id: "SAVACCT-001", state: "P"})
+	writeFile(t, dir, "src/main.go", "package main\n")
+	gitRun(t, dir, "init", "-q", "-b", "main")
+	gitRun(t, dir, "add", ".")
+	gitRun(t, dir, "commit", "-q", "-m", "base")
+	stubEvalProvider(t, nil, errors.New("dry run"))
+
+	out, err := runVerifyCmd(t, "ACCT-002", "--project", dir, "--dry-run", "--verbose")
+	assertExit(t, err, exitOK)
+	testutil.AssertContains(t, out, "lib/ACCT.json left out: it holds a rule being verified")
+	if strings.Contains(out, "rules/SAVACCT.json left out") {
+		t.Errorf("the inheriting entity's file was left out too:\n%s", out)
+	}
+}
+
 // rule verify leaves out the file of the rules it verifies, whose text quotes
 // what they forbid, and reads the other rule files.
 func TestRuleVerifyLeavesOutVerifiedRuleFile(t *testing.T) {
