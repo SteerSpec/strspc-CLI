@@ -55,8 +55,9 @@ func newRuleVerifyCmd() *cobra.Command {
 			"and the lines it rests on. Something a rule requires that no file has is a violation. The rule\n" +
 			"files under rules/ and .strspc/config.yaml are read like any other file (SPCFGSRC-004), but for\n" +
 			"the files holding the rules being verified, whose text quotes what they forbid. As with check,\n" +
-			"the rest of .strspc/ and .beads/issues.jsonl are never read, even when --path matches them; nor\n" +
-			"are untracked, deleted, symlinked or binary files.\n\n" +
+			"the tool state strspc writes under .strspc/ (verified/ and the evaluation cache) and\n" +
+			".beads/issues.jsonl are never read, even when --path matches them; nor are untracked, deleted,\n" +
+			"symlinked or binary files.\n\n" +
 			"This is the check rule promote runs before taking a rule from Published to Implemented.\n\n" +
 			"The files read stand for the whole code: --path and --exclude narrow what counts as existing,\n" +
 			"so excluding tests makes a rule such as \"every command has a test\" fail. A tree too large\n" +

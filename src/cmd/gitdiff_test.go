@@ -46,12 +46,16 @@ func TestResolveDiffSourcePrecedence(t *testing.T) {
 
 func TestGitDiffArgs(t *testing.T) {
 	got := strings.Join(gitDiffArgs(".", "HEAD"), " ")
-	want := "diff --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ -U3 --diff-filter=ACMR HEAD -- . :(exclude,literal).beads/issues.jsonl"
+	want := "diff --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ -U3 --diff-filter=ACMR HEAD -- . " +
+		":(exclude,literal).strspc/verified :(exclude,literal).strspc/cache :(exclude,literal).strspc/cache.db " +
+		":(exclude,literal).strspc/cache.db.recover.lock :(exclude,literal).strspc/cache.db.recover.tmp :(exclude,literal).beads/issues.jsonl"
 	if got != want {
 		t.Errorf("root args:\n got %s\nwant %s", got, want)
 	}
 	got = strings.Join(gitDiffArgs("svc/api", "--cached"), " ")
-	want = "diff --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ -U3 --diff-filter=ACMR --cached -- :(literal)svc/api :(exclude,literal)svc/api/.beads/issues.jsonl"
+	want = "diff --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ -U3 --diff-filter=ACMR --cached -- :(literal)svc/api " +
+		":(exclude,literal)svc/api/.strspc/verified :(exclude,literal)svc/api/.strspc/cache :(exclude,literal)svc/api/.strspc/cache.db " +
+		":(exclude,literal)svc/api/.strspc/cache.db.recover.lock :(exclude,literal)svc/api/.strspc/cache.db.recover.tmp :(exclude,literal)svc/api/.beads/issues.jsonl"
 	if got != want {
 		t.Errorf("subdir args:\n got %s\nwant %s", got, want)
 	}
@@ -62,18 +66,18 @@ func TestGitDiffArgs(t *testing.T) {
 // export, so that each form of path is covered.
 func withExcludes(t *testing.T, excludes ...string) {
 	t.Helper()
-	orig, origIncludes := diffExcludes, diffIncludes
-	t.Cleanup(func() { diffExcludes, diffIncludes = orig, origIncludes })
-	diffExcludes, diffIncludes = excludes, nil
+	orig := diffExcludes
+	t.Cleanup(func() { diffExcludes = orig })
+	diffExcludes = excludes
 }
 
 // mechanicsExcludes are the paths the exclusion mechanics tests exclude.
 var mechanicsExcludes = []string{".strspc", "rules", ".beads/issues.jsonl"}
 
-// The rule files and the Configuration are in the diff; the tracker's export
-// is not, nor is anything else under .strspc/, such as the records of earlier
-// verdicts (SPCFGSRC-004). The same holds for the tracked files rule verify
-// reads.
+// The rule files, the Configuration and the rest of .strspc/, such as its
+// .gitignore, are in the diff (SPCFGSRC-004); the tool state the CLI writes,
+// the records of earlier verdicts and the tracker's export, is not. The same
+// holds for the tracked files rule verify reads.
 func TestCollectDiffKeepsRulesAndConfig(t *testing.T) {
 	dir := newDiffRepo(t)
 	writeFile(t, dir, ".strspc/verified/SEC-001.json", "{}\n")
@@ -89,16 +93,48 @@ func TestCollectDiffKeepsRulesAndConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertFiles(t, diff, ".strspc/config.yaml", "b.go", "c.go", "rules/R.json")
+	assertFiles(t, diff, ".strspc/.gitignore", ".strspc/config.yaml", "b.go", "c.go", "rules/R.json")
 
 	files, _, err := collectTreeFiles(context.Background(), dir, ".", []string{"."})
 	if err != nil {
 		t.Fatal(err)
 	}
 	got := strings.Join(pathsOf(files), ",")
-	if !strings.Contains(got, ".strspc/config.yaml") || !strings.Contains(got, "rules/R.json") ||
-		strings.Contains(got, ".strspc/verified") || strings.Contains(got, ".strspc/.gitignore") || strings.Contains(got, ".beads/issues.jsonl") {
-		t.Errorf("tree files = %s, want the Configuration and the rule files, and no other tool state", got)
+	if !strings.Contains(got, ".strspc/config.yaml") || !strings.Contains(got, ".strspc/.gitignore") || !strings.Contains(got, "rules/R.json") ||
+		strings.Contains(got, ".strspc/verified") || strings.Contains(got, ".beads/issues.jsonl") {
+		t.Errorf("tree files = %s, want the project's files, and no tool state", got)
+	}
+}
+
+// A file moved out of an excluded directory keeps its content in the diff:
+// git leaves the excluded source out before it detects renames, so the
+// destination shows as added. A diff file's rename section is kept too when
+// only its source is excluded.
+func TestCollectDiffKeepsFileMovedOutOfToolState(t *testing.T) {
+	dir := newDiffRepo(t)
+	writeFile(t, dir, ".strspc/verified/x.go", "package x\n\nfunc X() {}\n")
+	gitRun(t, dir, "add", ".strspc/verified/x.go")
+	gitRun(t, dir, "commit", "-q", "-m", "x", "--", ".strspc/verified/x.go")
+	if err := os.MkdirAll(filepath.Join(dir, "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, dir, "mv", ".strspc/verified/x.go", "src/x.go")
+
+	diff, err := collectDiff(context.Background(), dir, ".", diffSource{Kind: diffFromHead})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(diff, "+++ b/src/x.go") || !strings.Contains(diff, "+func X() {}") {
+		t.Errorf("the moved file lost its content:\n%s", diff)
+	}
+
+	pureMove := "diff --git a/.strspc/verified/y.go b/src/y.go\nsimilarity index 100%\nrename from .strspc/verified/y.go\nrename to src/y.go\n"
+	if got := filterDiff(pureMove, "."); got != pureMove {
+		t.Errorf("a move out of tool state was dropped: %q", got)
+	}
+	into := "diff --git a/src/y.go b/.strspc/verified/y.go\nsimilarity index 100%\nrename from src/y.go\nrename to .strspc/verified/y.go\n"
+	if got := filterDiff(into, "."); got != "" {
+		t.Errorf("a move into tool state was kept: %q", got)
 	}
 }
 
@@ -437,13 +473,20 @@ func TestFilterDiff(t *testing.T) {
 			t.Errorf("ambiguous header must be kept, got %q", got)
 		}
 	})
-	t.Run("a pure rename or copy touching an exclude is dropped", func(t *testing.T) {
+	t.Run("a pure rename or copy into an exclude is dropped, one out of it kept", func(t *testing.T) {
 		move := func(kind, from, to string) string {
 			return "diff --git a/" + from + " b/" + to + "\nsimilarity index 100%\n" + kind + " from " + from + "\n" + kind + " to " + to + "\n"
 		}
 		for _, sec := range []string{
-			move("rename", "src/task.json", ".beads/issues.jsonl"),
 			move("rename", ".beads/issues.jsonl", "src/task.json"),
+			move("copy", "rules/A.json", "src/a.json"),
+		} {
+			if got := filterDiff(sec, "."); got != sec {
+				t.Errorf("a move out of an exclude was dropped:\n%s", got)
+			}
+		}
+		for _, sec := range []string{
+			move("rename", "src/task.json", ".beads/issues.jsonl"),
 			move("copy", "src/a.json", "rules/A.json"),
 			move("rename", "src/c.yaml", ".strspc/config.yaml"),
 			"diff --git \"a/src/t\\303\\251.json\" \"b/rules/t\\303\\251.json\"\nsimilarity index 100%\nrename from \"src/t\\303\\251.json\"\nrename to \"rules/t\\303\\251.json\"\n",

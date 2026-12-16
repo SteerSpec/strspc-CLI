@@ -53,7 +53,8 @@ refs:
 > `./rules/`, the rule files only. A `global` source governs every file of the project
 > (SPCFGSRC-004), the rule files under `rules/` and `.strspc/config.yaml` included: they go to the
 > evaluator like any other file, and a rule a diff edits goes with it as context (except with
-> `check --diff-file`). The rest of `.strspc/` and `.beads/issues.jsonl` are never evaluated. A rule of a `local` source is
+> `check --diff-file`). The tool state strspc writes under `.strspc/` (`verified/` and the
+> evaluation cache) and `.beads/issues.jsonl` are never evaluated. A rule of a `local` source is
 > `not_applicable`, decided without a request to the provider, when the diff (or `rule verify`'s file
 > set) changes no file under that directory; `check --verbose` counts these rules as "not applicable
 > by scope". A `local` source must be a directory of the project (SPCFGSRC-006); `strspc doctor`

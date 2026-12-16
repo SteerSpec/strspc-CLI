@@ -58,9 +58,6 @@ func collectTreeFiles(ctx context.Context, repoDir, subDir string, pathspecs []s
 			continue // an unmerged path is listed once per stage
 		}
 		seen[p] = true
-		if underAnyExclude(p, subDirOrRoot(subDir)) {
-			continue // an exclude the pathspecs can't apply (diffExcludeSpecs)
-		}
 		if reason := treeFileSkip(repoDir, p, links); reason != "" {
 			skipped = append(skipped, skippedFile{Path: p, Reason: reason})
 			continue

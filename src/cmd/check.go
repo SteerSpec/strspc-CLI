@@ -102,8 +102,10 @@ func newCheckCmd() *cobra.Command {
 			"--pr and --base diff from the merge base with HEAD. The rule files under rules/ and\n" +
 			".strspc/config.yaml are evaluated like any other file (SPCFGSRC-004), and a rule the diff edits\n" +
 			"goes with it as context, not judged itself; with --diff-file, whose head side isn't known, it\n" +
-			"goes without. Never evaluated: the rest of .strspc/ (such as the records of earlier verdicts\n" +
-			"under .strspc/verified/) and .beads/issues.jsonl, the beads tracker's export.\n\n" +
+			"goes without. Never evaluated: the tool state strspc writes under .strspc/, the records of\n" +
+			"earlier verdicts (verified/) and the evaluation cache (cache/, cache.db and its .recover.lock and\n" +
+			".recover.tmp), and .beads/issues.jsonl, the beads tracker's export. Every other file under\n" +
+			".strspc/, such as its .gitignore, is evaluated.\n\n" +
 			coreVersionHelp +
 			"Exit codes: 0 compliant, 1 violations in fail_on states, 2 configuration or rule\n" +
 			"resolution error, 3 AI provider unavailable (no API key, rejected credentials),\n" +

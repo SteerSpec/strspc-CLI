@@ -155,9 +155,11 @@ As with `strspc check`, the rule files under `rules/` and `.strspc/config.yaml` 
 other file (SPCFGSRC-004), so a rule about rule files can be verified. The files holding the rules
 being verified are left out: a rule's body and Notes quote what it forbids, and an audit reads a file
 as code, so the rule's own file could count as violating it. Never read, even when `--path` matches
-them: everything else under `.strspc/`, such as the records of earlier verdicts under
-`.strspc/verified/`, and `.beads/issues.jsonl`, the beads tracker's export. Those are tool state that
-can be out of date, not project content. The rest of `.beads/`, such as its git hooks, is read. Untracked, deleted, symlinked and binary files aren't
+them: the tool state strspc writes under `.strspc/`, the records of earlier verdicts under
+`.strspc/verified/` and the evaluation cache (`cache/`, `cache.db` and its `.recover.lock` and
+`.recover.tmp`), and `.beads/issues.jsonl`, the beads tracker's export. Those are tool state that can
+be out of date, not project content. Every other file under `.strspc/`, such as its `.gitignore`, and
+the rest of `.beads/`, such as its git hooks, is read. Untracked, deleted, symlinked and binary files aren't
 read either; the report lists those it skipped. Tracked in
 [#291](https://github.com/SteerSpec/strspc-CLI/issues/291).
 

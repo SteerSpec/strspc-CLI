@@ -9,18 +9,9 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 )
-
-// subDirOrRoot returns subDir, or "." for the repository root when empty.
-func subDirOrRoot(subDir string) string {
-	if subDir == "" {
-		return "."
-	}
-	return filepath.ToSlash(subDir)
-}
 
 // diffSourceKind names where `strspc check` takes its diff from.
 type diffSourceKind string
@@ -106,16 +97,22 @@ var resolvePRBase = prBaseSHA
 // rules/ and the Configuration included, so those are evaluated; an edited
 // rule also goes with the diff as context (ruleeval.WithRuleFiles). What is
 // excluded is tool state, not project content, and can be stale evidence:
-// .strspc/, but for the Configuration (diffIncludes), holds the records of
-// earlier verdicts (.strspc/verified/) and the cache; .beads/issues.jsonl is
-// the beads tracker's export (an open issue read as evidence that a rule
-// isn't met). The rest of .beads/, such as the git hooks it installs, is code
-// and stays evaluated. A directory matches everything beneath it.
-var diffExcludes = []string{".strspc", ".beads/issues.jsonl"}
+// what the CLI writes under .strspc/, the records of earlier verdicts
+// (verifiedDir) and the evaluation cache (evalCacheFiles), and the beads
+// tracker's export, .beads/issues.jsonl (an open issue read as evidence that
+// a rule isn't met). Every other file under .strspc/ and .beads/, such as
+// .strspc/.gitignore or the git hooks beads installs, is evaluated. A
+// directory matches everything beneath it.
+var diffExcludes = toolStatePaths()
 
-// diffIncludes are paths under an exclude that are evaluated all the same:
-// the Configuration, .strspc/config.yaml.
-var diffIncludes = []string{".strspc/config.yaml"}
+// toolStatePaths returns the paths diffExcludes holds.
+func toolStatePaths() []string {
+	out := []string{verifiedDir}
+	for _, name := range evalCacheFiles {
+		out = append(out, path.Join(".strspc", name))
+	}
+	return append(out, ".beads/issues.jsonl")
+}
 
 // collectDiff produces the unified diff for src. Git commands run from
 // repoDir so that paths in the diff are repository-relative; subDir (also
@@ -211,15 +208,12 @@ func gitDiffArgs(subDir string, rangeArgs ...string) []string {
 }
 
 // diffExcludeSpecs returns the exclude pathspecs for diffExcludes, rooted
-// at subDir ("." for the repository root). An exclude that holds a path of
-// diffIncludes gets none: a pathspec can't take a path back once excluded, so
-// such an exclude is applied to git's output instead (underAnyExclude).
+// at subDir ("." for the repository root). git leaves an excluded path out
+// before it detects renames, so a file moved out of an excluded directory
+// shows as added, with its content.
 func diffExcludeSpecs(subDir string) []string {
 	specs := make([]string, 0, len(diffExcludes))
 	for _, ex := range diffExcludes {
-		if slices.ContainsFunc(diffIncludes, func(in string) bool { return matchesExclude(in, ex) }) {
-			continue
-		}
 		p := ex
 		if subDir != "." && subDir != "" {
 			p = path.Join(filepath.ToSlash(subDir), ex)
@@ -360,18 +354,18 @@ func isDeletionSection(section string) bool {
 }
 
 // moveTouchesExclude reports whether a section with no `+++` line, such as
-// a pure rename or copy, names an excluded path on either side of its
-// `rename from`/`rename to`/`copy from`/`copy to` headers. Its
-// `diff --git a/X b/Y` header names two paths, so diffHeaderPath can't
-// read it, and the section would otherwise be kept. Such a section
-// carries no content, so dropping it loses nothing that is evaluated.
+// a pure rename or copy, moves a file to an excluded path: its `rename to` or
+// `copy to` header names one. Its `diff --git a/X b/Y` header names two
+// paths, so diffHeaderPath can't read it. A move out of an excluded path is
+// kept: the file it leaves is part of the project, as git shows it when the
+// source is left out by a pathspec.
 func moveTouchesExclude(section, subDir string) bool {
 	_, rest, _ := strings.Cut(section, "\n")
 	for _, line := range strings.Split(rest, "\n") {
 		if strings.HasPrefix(line, "@@") {
 			return false
 		}
-		for _, prefix := range []string{"rename from ", "rename to ", "copy from ", "copy to "} {
+		for _, prefix := range []string{"rename to ", "copy to "} {
 			v, ok := strings.CutPrefix(line, prefix)
 			if !ok {
 				continue
@@ -493,14 +487,8 @@ func excludedFromDiff(p, subDir string) bool {
 }
 
 // underAnyExclude reports whether p is one of diffExcludes, or lies under
-// one, rooted at subDir (or at the repository root when subDir is "."), and
-// is not one of diffIncludes.
+// one, rooted at subDir (or at the repository root when subDir is ".").
 func underAnyExclude(p, subDir string) bool {
-	for _, in := range diffIncludes {
-		if (subDir != "." && p == path.Join(subDir, in)) || p == in {
-			return false
-		}
-	}
 	for _, ex := range diffExcludes {
 		if subDir != "." && matchesExclude(p, path.Join(subDir, ex)) {
 			return true
@@ -518,14 +506,12 @@ func matchesExclude(p, ex string) bool {
 	return p == ex || strings.HasPrefix(p, ex+"/")
 }
 
-// runGitDiff runs git diff and drops what the pathspecs couldn't: an exclude
-// that holds an include (diffExcludeSpecs) is applied to the output.
 func runGitDiff(ctx context.Context, repoDir, subDir string, rangeArgs ...string) (string, error) {
 	out, err := git(ctx, repoDir, gitDiffArgs(subDir, rangeArgs...)...)
 	if err != nil {
 		return "", fmt.Errorf("collecting diff: %w", err)
 	}
-	return filterDiff(out, subDirOrRoot(subDir)), nil
+	return out, nil
 }
 
 // git runs a git command in repoDir and returns its stdout. Failures carry
