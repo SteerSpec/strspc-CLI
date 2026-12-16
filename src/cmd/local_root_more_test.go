@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -245,6 +246,18 @@ func TestRealPathTargetDotDot(t *testing.T) {
 	realRepo := mustRealPath(t, repo)
 	for name, inside := range map[string]bool{"abs-link": false, "rel-link": false, "abs-plain": true, "rel-plain": true} {
 		t.Run(name, func(t *testing.T) {
+			stored, err := os.Readlink(filepath.Join(rules, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("target stored for %s: %q", name, stored)
+			if runtime.GOOS == "windows" && !slices.Contains(splitPath(stored), "..") {
+				// Windows stores an absolute target already normalized,
+				// its .. collapsed as written (<repo>\x for abs-link), and
+				// that is the path it opens, so it is inside. A relative
+				// target is stored as written and walked as on Unix.
+				inside = true
+			}
 			got, err := realPath(filepath.Join(rules, name))
 			if err != nil {
 				t.Fatal(err)
