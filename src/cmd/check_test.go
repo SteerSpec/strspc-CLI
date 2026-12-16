@@ -993,7 +993,7 @@ func TestResolveEndpoint(t *testing.T) {
 
 func TestCheckProviderNotImplemented(t *testing.T) {
 	dir, diff := setupCheckProject(t, "openai", []string{"I"})
-	stubEvalProvider(t, nil, fmt.Errorf("%w: %q", providers.ErrProviderNotImplemented, "openai"))
+	stubEvalProvider(t, nil, fmt.Errorf("%w: %q", errProviderNotOffered, "openai"))
 
 	_, err := runCheckCmd(t, dir, "--diff-file", diff)
 	assertExit(t, err, exitConfig)
