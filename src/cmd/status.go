@@ -202,7 +202,7 @@ func sourceStatus(cwd string, fetcher *remote.Fetcher, source string) (s statusS
 		s.State = sourceUnsupported
 		return s, ""
 	}
-	dir, err := projectPath(cwd, source)
+	dir, err := localRuleSourceDir(cwd, source)
 	if err != nil {
 		s.State, s.Error = sourceInvalid, err.Error()
 		return s, ""

@@ -411,7 +411,10 @@ func collectSubRealmLinters(dir string, parent realmLinting, newLinter realmLint
 		if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
 			continue
 		}
-		subDir := filepath.Join(dir, name)
+		subDir, err := subRealmDir(dir, name)
+		if err != nil {
+			continue // never read
+		}
 		m, err := entity.LoadRealm(filepath.Join(subDir, "realm.json"))
 		if err != nil {
 			continue

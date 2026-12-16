@@ -182,11 +182,15 @@ func realmNotesUsing(dir string, rf *entity.RealmFile, id string) []string {
 	}
 	walk(dir, opts...)
 	for _, name := range rf.SubRealms {
-		sub, err := entity.LoadRealm(filepath.Join(dir, name, "realm.json"))
+		subDir, err := subRealmDir(dir, name)
+		if err != nil {
+			continue // never read
+		}
+		sub, err := entity.LoadRealm(filepath.Join(subDir, "realm.json"))
 		if err != nil || entity.FindStandard(sub.Realm.Standards, id) != nil {
 			continue
 		}
-		walk(filepath.Join(dir, name))
+		walk(subDir)
 	}
 	return notesNaming(unresolved, id)
 }

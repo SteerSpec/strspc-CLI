@@ -343,6 +343,21 @@ strspc realm dep add dev.steerspec.core@<version>=../core --replace --dir rules
 `realm dep add` refuses a dependency the realm already declares unless you pass `--replace`, and
 `--replace` needs one to replace.
 
+**Where a local source may point.** A local `source` is a path relative to the realm that declares
+it, written with `/`, such as `../shared`.
+- It must resolve, with its links followed, inside the innermost git repository that holds the
+  declaring realm. Outside any repository it must resolve inside the project: the directory `check`
+  runs in for `check` and the commands built on it, and the realm's own directory for the other
+  commands.
+- A realm inside a submodule or another nested repository can therefore depend only on realms in
+  that repository. It can't use a sibling in the outer repository: give that dependency a
+  `github://` source instead.
+- The same applies to a sub-realm's directory, and to a local rule source in
+  `.strspc/config.yaml`, which must resolve inside the repository that holds the project.
+- On Windows, a link or junction on the way is refused.
+- Commands that read the realm refuse a source that doesn't meet this, and the error names the
+  source.
+
 A sub-realm inherits its parent's dependencies unless you pass `--no-inherit-deps`. `add-subrealm`
 doesn't declare it in the parent: add the directory name to `sub_realms` in the parent's `realm.json`,
 or `realm validate --recursive` skips it.

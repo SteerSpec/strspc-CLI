@@ -237,7 +237,14 @@ func TestSchemaFetchAbsoluteSource(t *testing.T) {
 	project := t.TempDir()
 	writeRefsFile(t, project, ".strspc/config.yaml", "rules:\n  - source: '"+realm+"'\n    scope: local\n")
 
+	// Outside the project, which is in no repository: refused.
 	_, err := testutil.ExecuteCommand(NewRootCmd(), "schema", "fetch", project)
+	assertExit(t, err, exitConfig)
+	testutil.AssertContains(t, err.Error(), "resolves outside the repository: local rule sources must be inside it")
+
+	// Within the repository holding both: read.
+	makeRepo(t, filepath.Dir(project))
+	_, err = testutil.ExecuteCommand(NewRootCmd(), "schema", "fetch", project)
 	assertExit(t, err, exitOK)
 	cachedSchema(t, cache, "versions/1.2.3/entity/v1.json")
 	cachedSchema(t, cache, "versions/1.3.0/entity/v1.json")
