@@ -666,7 +666,8 @@ func (r *checkRun) resolveRealmDeps(cacheDir string) []result.Diagnostic {
 
 // checkDependencySources refuses, before resolveRealmDeps opens them, the
 // local dependency sources that checkDependencySources refuses in the
-// manifest of each source realm.
+// manifest of each source realm. Outside a git repository, those of a local
+// source must resolve inside the project directory.
 func (r *checkRun) checkDependencySources() error {
 	seen := &dirSet{}
 	for _, e := range r.entries {
@@ -675,8 +676,15 @@ func (r *checkRun) checkDependencySources() error {
 			continue // as resolveRealmDeps does
 		}
 		rf, err := loadRealmIfAny(dir)
-		if err == nil && rf != nil {
-			err = checkDependencySources(dir, rf, seen)
+		switch {
+		case err != nil || rf == nil:
+		case isLocalSource(e.Source):
+			var root string
+			if root, err = sourceRoot(dir, r.cwd); err == nil {
+				err = walkDependencySourcesIn(root, dir, rf, seen, nil)
+			}
+		default:
+			err = checkCachedDependencySources(dir, rf, seen)
 		}
 		if err != nil {
 			return fmt.Errorf("source %s: %w", printableText(e.Source), err)

@@ -421,6 +421,7 @@ func writeNoteStandardRealm(t *testing.T, dir string) {
 func setupNoteRealmLinked(t *testing.T, source string) string {
 	t.Helper()
 	root := t.TempDir()
+	makeRepo(t, root) // which the Standard Realm's source must resolve inside
 	dir := filepath.Join(root, "rules")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -591,6 +592,7 @@ func TestRealmNoteAddExclusionRefNotARelease(t *testing.T) {
 // sub-realm's link names from its parent's dependency (STDREF-017).
 func TestRealmNoteAddExclusionParentDependency(t *testing.T) {
 	root := t.TempDir()
+	makeRepo(t, root) // which the Standard Realm's source must resolve inside
 	dir := filepath.Join(root, "rules")
 	setupValidRealmWithSubs(t, dir)
 	pinCoreFrom(t, dir, manifestMinCore.String(), "")

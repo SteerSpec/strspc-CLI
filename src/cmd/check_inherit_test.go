@@ -80,10 +80,12 @@ func writeRealmManifest(t *testing.T, dir, id string, deps ...string) {
 
 // setupInheritProject writes the realm dev.app in rules/ depending on the
 // realm dev.lib in lib/, which holds ACCT with two Published rules. The
-// config lists the given sources.
+// config lists the given sources. dir is a repository, which the sources
+// of the realms must resolve inside.
 func setupInheritProject(t *testing.T, provider string, sources ...string) (dir, diffFile string) {
 	t.Helper()
 	dir = t.TempDir()
+	makeRepo(t, dir)
 	writeRealmManifest(t, filepath.Join(dir, "rules"), "dev.app",
 		`{"realm_id": "dev.lib", "version": "1.0.0", "source": "../lib/"}`)
 	lib := filepath.Join(dir, "lib")
