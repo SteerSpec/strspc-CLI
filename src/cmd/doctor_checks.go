@@ -563,14 +563,20 @@ func doctorRealmCore(rd doctorRealmDir) doctorResult {
 }
 
 // standardsDeclarations lists the files under dir that declare standards: the
-// realm manifests (dir's and its sub-realms') and the entity files.
+// realm manifests (dir's and its sub-realms') and the entity files. The walk
+// of dir leaves out every sub-realm it declares, and each sub-realm that
+// subRealmDir accepts is walked on its own: one it refuses is never read.
 func standardsDeclarations(dir string) []string {
 	var paths []string
 	manifests := []string{filepath.Join(dir, "realm.json")}
+	dirs := []string{dir}
+	var exclude []string
 	if rf, err := entity.LoadRealm(manifests[0]); err == nil {
+		exclude = rf.SubRealms
 		for _, sub := range rf.SubRealms {
 			if subDir, err := subRealmDir(dir, sub); err == nil {
 				manifests = append(manifests, filepath.Join(subDir, "realm.json"))
+				dirs = append(dirs, subDir)
 			}
 		}
 	}
@@ -579,13 +585,17 @@ func standardsDeclarations(dir string) []string {
 			paths = append(paths, m)
 		}
 	}
-	// A file that doesn't parse is realm.validate's to report.
-	_ = entity.WalkEntityFiles(dir, func(path string, _ []byte, ef *entity.File, _ error) error {
+	collect := func(path string, _ []byte, ef *entity.File, _ error) error {
 		if ef != nil && declaresStandards(ef) {
 			paths = append(paths, path)
 		}
 		return nil
-	})
+	}
+	// A file that doesn't parse is realm.validate's to report.
+	_ = entity.WalkEntityFiles(dirs[0], collect, entity.WithExcludeDirs(exclude))
+	for _, d := range dirs[1:] {
+		_ = entity.WalkEntityFiles(d, collect)
+	}
 	return paths
 }
 

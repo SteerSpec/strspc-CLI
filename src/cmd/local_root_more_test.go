@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -111,5 +112,41 @@ func TestCheckRefusesRuleSourceOutsideRepository(t *testing.T) {
 	s, gotDir := sourceStatus(dir, nil, "../elsewhere/")
 	if s.State != sourceInvalid || gotDir != "" || !strings.Contains(s.Error, "local rule sources must be inside it") {
 		t.Errorf("status = %+v, %q, want it invalid", s, gotDir)
+	}
+}
+
+// TestStandardsDeclarationsSkipsRefusedSubRealm reads neither the manifest
+// nor the entity files of a sub-realm that links outside the repository: the
+// walk of its parent leaves it out and it is not walked itself. An accepted
+// sub-realm is read.
+func TestStandardsDeclarationsSkipsRefusedSubRealm(t *testing.T) {
+	root := setupSourceRepo(t)
+	rules := filepath.Join(root, "repo", "rules")
+	std := []entity.StandardRef{{ID: "owasp.asvs", Relation: "implements"}}
+	writeJSONFile(t, filepath.Join(rules, "realm.json"), &entity.RealmFile{
+		Realm:     entity.RealmMeta{ID: "dev.app", Title: "App", Version: "1.0.0"},
+		SubRealms: []string{"inside", "out-link"},
+	})
+	for _, d := range []string{filepath.Join(rules, "inside"), filepath.Join(root, "outside")} {
+		writeJSONFile(t, filepath.Join(d, "realm.json"), &entity.RealmFile{
+			Realm: entity.RealmMeta{ID: "dev.app.x", Title: "X", Version: "1.0.0", Standards: std},
+		})
+		writeJSONFile(t, filepath.Join(d, "STD.json"), &entity.File{
+			Entity:  entity.Entity{ID: "STD", Title: "S", Standards: std},
+			RuleSet: entity.RuleSet{Version: "0.1.0", Timestamp: "2026-01-01T00:00:00Z"},
+		})
+	}
+	linkOrSkip(t, filepath.Join(root, "outside"), filepath.Join(rules, "out-link"))
+
+	got := standardsDeclarations(rules)
+	for _, p := range got {
+		if strings.Contains(p, "out-link") || strings.Contains(p, "outside") {
+			t.Errorf("read through the refused sub-realm: %s", p)
+		}
+	}
+	for _, p := range []string{filepath.Join(rules, "inside", "realm.json"), filepath.Join(rules, "inside", "STD.json")} {
+		if !slices.Contains(got, p) {
+			t.Errorf("%s not listed: %v", p, got)
+		}
 	}
 }
