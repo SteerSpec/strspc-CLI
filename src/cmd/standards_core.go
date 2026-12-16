@@ -163,7 +163,10 @@ func corePinFor(dir, path string) *realmPin {
 			if !slices.Contains(cur.rf.SubRealms, part) {
 				break
 			}
-			subDir := filepath.Join(cur.dir, part)
+			subDir, err := subRealmDir(cur.dir, part)
+			if err != nil {
+				break // never read
+			}
 			sub, err := entity.LoadRealm(filepath.Join(subDir, "realm.json"))
 			if err != nil {
 				break

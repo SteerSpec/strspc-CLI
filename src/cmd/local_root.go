@@ -173,15 +173,80 @@ func pathWithin(root, p string) bool {
 // checkSourceInRoot refuses source, a local dependency source that names the
 // path p, unless p resolves inside root. An empty root checks nothing.
 func checkSourceInRoot(root, source, p string) error {
-	if root == "" {
-		return nil
-	}
-	resolved, err := realPath(p)
+	inside, err := pathInRoot(root, p)
 	if err != nil {
 		return fmt.Errorf("source %q: %w", source, err)
 	}
-	if !pathWithin(root, resolved) {
+	if !inside {
 		return fmt.Errorf("source %q %w", source, errSourceOutsideRepo)
 	}
 	return nil
+}
+
+// pathInRoot reports whether p resolves inside root. An empty root holds
+// every path.
+func pathInRoot(root, p string) (bool, error) {
+	if root == "" {
+		return true, nil
+	}
+	resolved, err := realPath(p)
+	if err != nil {
+		return false, fmt.Errorf("resolving %s: %w", p, err)
+	}
+	return pathWithin(root, resolved), nil
+}
+
+// errRuleSourceOutsideRepo refuses a local rule source of the config that
+// resolves outside the repository holding the project.
+var errRuleSourceOutsideRepo = errors.New("resolves outside the repository: local rule sources must be inside it")
+
+// errSubRealmOutsideRepo refuses a sub-realm whose directory resolves outside
+// the repository holding the realm that declares it.
+var errSubRealmOutsideRepo = errors.New("resolves outside the repository: sub-realms must be inside it")
+
+// localRuleSourceDir returns the directory that source, a local rule source
+// of the config in the project at cwd, names. It is refused, as projectPath
+// refuses it or when it resolves outside the repository holding the project
+// (sourceRoot, with cwd as the project directory).
+func localRuleSourceDir(cwd, source string) (string, error) {
+	p, err := projectPath(cwd, source)
+	if err != nil {
+		return "", fmt.Errorf("source %q: %w", source, err)
+	}
+	root, err := sourceRoot(cwd, cwd)
+	if err != nil {
+		return "", fmt.Errorf("source %q: %w", source, err)
+	}
+	inside, err := pathInRoot(root, p)
+	if err != nil {
+		return "", fmt.Errorf("source %q: %w", source, err)
+	}
+	if !inside {
+		return "", fmt.Errorf("source %q %w", source, errRuleSourceOutsideRepo)
+	}
+	return p, nil
+}
+
+// subRealmDir returns the directory of the sub-realm name that the realm in
+// dir declares. It is refused as projectPath refuses it, which includes a
+// link or junction where the system needs it, or when it resolves outside the
+// repository holding dir (sourceRoot): a link there may not lead out of it.
+func subRealmDir(dir, name string) (string, error) {
+	p, err := projectPath(dir, name)
+	if err != nil {
+		return "", fmt.Errorf("sub-realm %q: %w", name, err)
+	}
+	root, err := sourceRoot(dir, "")
+	if err != nil {
+		return "", fmt.Errorf("sub-realm %q: %w", name, err)
+	}
+	inside, err := pathInRoot(root, p)
+	if err != nil {
+		return "", fmt.Errorf("sub-realm %q: %w", name, err)
+	}
+	if !inside {
+		return "", fmt.Errorf("sub-realm %q %w", name, errSubRealmOutsideRepo)
+	}
+	// The same directory as p, spelled as dir is: callers key on that form.
+	return filepath.Join(dir, name), nil
 }

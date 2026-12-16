@@ -95,7 +95,14 @@ func TestSchemaFetchFollowsLinksElsewhere(t *testing.T) {
 	_, cache := serveSchemaCache(t)
 	dir := writeSchemaProject(t)
 	linkOrSkip(t, filepath.Join(writeSchemaProject(t), "rules"), filepath.Join(dir, "rules"))
+	// Out of the project, which is in no repository: refused.
 	_, err := testutil.ExecuteCommand(NewRootCmd(), "schema", "fetch", dir)
+	assertExit(t, err, exitConfig)
+	testutil.AssertContains(t, err.Error(), `source "./rules/" resolves outside the repository`)
+
+	// Within the repository holding both: followed.
+	makeRepo(t, filepath.Dir(dir))
+	_, err = testutil.ExecuteCommand(NewRootCmd(), "schema", "fetch", dir)
 	assertExit(t, err, exitOK)
 	cachedSchema(t, cache, "versions/1.3.0/realm/v1.json")
 }

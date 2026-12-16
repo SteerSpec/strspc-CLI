@@ -1,0 +1,115 @@
+package cmd
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/SteerSpec/strspc-CLI/src/internal/testutil"
+	"github.com/SteerSpec/strspc-manager/src/entity"
+)
+
+// TestSubRealmDirInRepository accepts a sub-realm directory inside the
+// repository holding its realm, a link to another place in it included where
+// links are followed, and refuses one that resolves outside it. The error
+// names the sub-realm and shows nothing it holds.
+func TestSubRealmDirInRepository(t *testing.T) {
+	root := setupSourceRepo(t)
+	repo := filepath.Join(root, "repo")
+	rules := filepath.Join(repo, "rules")
+	if err := os.MkdirAll(filepath.Join(rules, "inside"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := subRealmDir(rules, "inside"); err != nil || got != filepath.Join(rules, "inside") {
+		t.Errorf("inside: %q, %v", got, err)
+	}
+	if _, err := subRealmDir(rules, "missing"); err != nil {
+		t.Errorf("missing, inside: %v", err)
+	}
+
+	linkOrSkip(t, filepath.Join(repo, "lib"), filepath.Join(rules, "in-link"))
+	linkOrSkip(t, filepath.Join(root, "outside"), filepath.Join(rules, "out-link"))
+	if !refuseProjectLinks {
+		if _, err := subRealmDir(rules, "in-link"); err != nil {
+			t.Errorf("link inside the repository: %v", err)
+		}
+	}
+	_, err := subRealmDir(rules, "out-link")
+	switch {
+	case refuseProjectLinks && errors.Is(err, errProjectLink): // Windows refuses the link itself
+	case !errors.Is(err, errSubRealmOutsideRepo) || !strings.Contains(err.Error(), `sub-realm "out-link"`):
+		t.Fatalf("link out: error = %v, want the sub-realm refused", err)
+	}
+	if strings.Contains(err.Error(), outsideTitle) {
+		t.Errorf("the error shows what the link holds: %v", err)
+	}
+
+	// subRealmsOf leaves out the refused one: it is never read.
+	rf := &entity.RealmFile{Realm: entity.RealmMeta{ID: "dev.app"}, SubRealms: []string{"out-link"}}
+	if subs := subRealmsOf(rules, rf); len(subs) != 0 {
+		t.Errorf("subRealmsOf = %+v, want none", subs)
+	}
+
+	// Where links are refused, both links are.
+	refuseLinks(t)
+	for _, name := range []string{"in-link", "out-link"} {
+		if _, err := subRealmDir(rules, name); !errors.Is(err, errProjectLink) {
+			t.Errorf("%s, links refused: error = %v", name, err)
+		}
+	}
+}
+
+// TestLocalRuleSourceDirInRepository accepts a local rule source inside the
+// repository holding the project and refuses one outside it, through .., a
+// link or an absolute path.
+func TestLocalRuleSourceDirInRepository(t *testing.T) {
+	root := setupSourceRepo(t)
+	repo := filepath.Join(root, "repo")
+	for _, source := range []string{"./rules/", "rules", "./missing/"} {
+		if _, err := localRuleSourceDir(repo, source); err != nil {
+			t.Errorf("%s: %v", source, err)
+		}
+	}
+	linkOrSkip(t, filepath.Join(root, "outside"), filepath.Join(repo, "out-link"))
+	for _, source := range []string{"../outside/", "./out-link/", filepath.ToSlash(filepath.Join(root, "outside"))} {
+		_, err := localRuleSourceDir(repo, source)
+		if refuseProjectLinks && errors.Is(err, errProjectLink) {
+			continue // Windows refuses the link itself
+		}
+		if !errors.Is(err, errRuleSourceOutsideRepo) || !strings.Contains(err.Error(), `source "`+source+`"`) {
+			t.Errorf("%s: error = %v, want the source refused", source, err)
+		}
+	}
+	// Outside a repository the project directory is the limit.
+	project := filepath.Join(root, "outside")
+	setHome(t, root)
+	if _, err := localRuleSourceDir(project, "./rules/"); err != nil {
+		t.Errorf("inside the project, no repository: %v", err)
+	}
+	if _, err := localRuleSourceDir(project, "../repo/"); !errors.Is(err, errRuleSourceOutsideRepo) {
+		t.Errorf("outside the project, no repository: error = %v", err)
+	}
+}
+
+// TestCheckRefusesRuleSourceOutsideRepository runs check, status and doctor
+// on a project whose config names a rule source outside its repository.
+func TestCheckRefusesRuleSourceOutsideRepository(t *testing.T) {
+	dir, _ := setupInheritProject(t, "null", "./rules/")
+	if out, err := runCheckCmd(t, dir, "--static-only"); err != nil {
+		t.Fatalf("a rule source inside the repository: %v\n%s", err, out)
+	}
+
+	outside := filepath.Join(filepath.Dir(dir), "elsewhere")
+	writeRealmManifest(t, outside, "dev.elsewhere")
+	writeRawCheckConfig(t, dir, "rules:\n  - source: ../elsewhere/\n    scope: local\nevaluator:\n  provider: null\n")
+	_, err := runCheckCmd(t, dir, "--static-only")
+	assertExit(t, err, exitConfig)
+	testutil.AssertContains(t, err.Error(), `source "../elsewhere/" resolves outside the repository: local rule sources must be inside it`)
+
+	s, gotDir := sourceStatus(dir, nil, "../elsewhere/")
+	if s.State != sourceInvalid || gotDir != "" || !strings.Contains(s.Error, "local rule sources must be inside it") {
+		t.Errorf("status = %+v, %q, want it invalid", s, gotDir)
+	}
+}

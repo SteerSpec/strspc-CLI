@@ -24,14 +24,15 @@ func isLocalSource(source string) bool {
 // system, as strspc-manager refuses it (RR001).
 var errBackslashSource = errors.New(`source holds a backslash: use / to separate directories`)
 
-// checkLocalSources refuses each local source of entries that projectPath
-// refuses, before anything opens it: project content chooses them.
+// checkLocalSources refuses each local source of entries that
+// localRuleSourceDir refuses, before anything opens it: project content
+// chooses them.
 func checkLocalSources(cwd string, entries []ruleresolve.SourceEntry) error {
 	for _, e := range entries {
 		if !isLocalSource(e.Source) {
 			continue
 		}
-		if _, err := projectPath(cwd, e.Source); err != nil {
+		if _, err := localRuleSourceDir(cwd, e.Source); err != nil {
 			return fmt.Errorf("rule source: %w", err)
 		}
 	}

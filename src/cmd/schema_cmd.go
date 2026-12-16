@@ -255,11 +255,14 @@ func schemaProjectRealms(cwd string) ([]string, error) {
 			continue
 		}
 		// --dir is typed by the user, so only what is below it is checked.
-		manifest, err := projectPath(cwd, filepath.Join(r.Source, "realm.json"))
+		dir, err := localRuleSourceDir(cwd, r.Source)
+		if err != nil {
+			return nil, fmt.Errorf("rule source: %w", err)
+		}
+		manifest, err := projectPath(dir, "realm.json")
 		if err != nil {
 			return nil, fmt.Errorf("source %q: %w", r.Source, err)
 		}
-		dir := filepath.Dir(manifest)
 		// Lstat: a manifest that is there but can't be read must fail the
 		// fetch, as its pin would be missing from the cache.
 		switch _, err := os.Lstat(manifest); {
@@ -297,7 +300,11 @@ func versionsOfRealmTree(dir string, add func(string)) error {
 			if !isSubRealmName(name) {
 				continue // RM008
 			}
-			subManifest, err := projectPath(d, filepath.Join(name, "realm.json"))
+			subDir, err := subRealmDir(d, name)
+			if err != nil {
+				return fmt.Errorf("in sub-realm %s: %w", name, err)
+			}
+			subManifest, err := projectPath(subDir, "realm.json")
 			if err != nil {
 				return fmt.Errorf("in sub-realm %s: %w", name, err)
 			}

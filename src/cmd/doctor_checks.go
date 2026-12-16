@@ -569,7 +569,9 @@ func standardsDeclarations(dir string) []string {
 	manifests := []string{filepath.Join(dir, "realm.json")}
 	if rf, err := entity.LoadRealm(manifests[0]); err == nil {
 		for _, sub := range rf.SubRealms {
-			manifests = append(manifests, filepath.Join(dir, sub, "realm.json"))
+			if subDir, err := subRealmDir(dir, sub); err == nil {
+				manifests = append(manifests, filepath.Join(subDir, "realm.json"))
+			}
 		}
 	}
 	for _, m := range manifests {
