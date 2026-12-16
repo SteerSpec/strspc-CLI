@@ -9,7 +9,9 @@ import (
 	"testing"
 
 	"github.com/SteerSpec/strspc-CLI/src/internal/testutil"
+	"github.com/SteerSpec/strspc-manager/src/entity"
 	"github.com/SteerSpec/strspc-manager/src/ruleeval"
+	"github.com/SteerSpec/strspc-manager/src/ruleresolve"
 )
 
 // editedSpy records the edited rules of every batch it is sent.
@@ -131,6 +133,28 @@ func TestRuleVerifyLeavesOutInheritedRuleOwnerFile(t *testing.T) {
 	testutil.AssertContains(t, out, "lib/ACCT.json left out: it holds a rule being verified")
 	if strings.Contains(out, "rules/SAVACCT.json left out") {
 		t.Errorf("the inheriting entity's file was left out too:\n%s", out)
+	}
+}
+
+// An EUID is unique within its realm only: verifying a rule of one source
+// leaves out that source's entity file, not another source's file of the
+// same EUID. Rule resolution refuses one EUID in two sources (RSV005), so the
+// run is built by hand.
+func TestRuleVerifyLeavesOutOnlyTheVerifiedSourceFile(t *testing.T) {
+	repo := t.TempDir()
+	writeFile(t, repo, "rules/TST.json", "{}\n")
+	writeFile(t, repo, "specs/TST.json", "{}\n")
+	tst := &entity.File{Entity: entity.Entity{ID: "TST"}}
+	r := &verifyRun{
+		checkRun: &checkRun{repoDir: repo, cwd: repo, resolved: []*ruleresolve.ResolvedFile{
+			{File: tst, Origin: ruleresolve.SourceEntry{Source: "./rules/"}, Path: filepath.Join(repo, "rules", "TST.json"), ResolvedSource: filepath.Join(repo, "rules")},
+			{File: tst, Origin: ruleresolve.SourceEntry{Source: "./specs/"}, Path: filepath.Join(repo, "specs", "TST.json"), ResolvedSource: filepath.Join(repo, "specs")},
+		}},
+		files: []ruleeval.File{{Path: "rules/TST.json"}, {Path: "specs/TST.json"}, {Path: "src/main.go"}},
+	}
+	r.dropVerifiedRuleFiles([]ruleeval.RuleInput{{Rule: entity.Rule{ID: "TST-001"}, EntityID: "TST", Source: "rules/"}})
+	if got := strings.Join(pathsOf(r.files), ","); got != "specs/TST.json,src/main.go" {
+		t.Errorf("files = %s, want specs/TST.json kept and rules/TST.json left out", got)
 	}
 }
 

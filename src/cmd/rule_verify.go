@@ -319,7 +319,9 @@ func (r *verifyRun) dropVerifiedRuleFiles(inputs []ruleeval.RuleInput) {
 	for i := range inputs {
 		in := &inputs[i]
 		if in.Owner == "" {
-			for _, p := range r.entityFiles("", in.EntityID) {
+			// An EUID is unique within its realm only: the file is the
+			// one of the input's own source, by the label buildInputs gave.
+			for _, p := range r.sourceEntityFiles(in.Source, in.EntityID) {
 				add(p)
 			}
 			continue
@@ -346,10 +348,28 @@ func (r *verifyRun) dropVerifiedRuleFiles(inputs []ruleeval.RuleInput) {
 	r.files = kept
 }
 
+// sourceEntityFiles returns the files of the local source labelled label
+// (sourceLabel, as buildInputs labels a RuleInput's Source) that hold the
+// entity euid.
+func (r *verifyRun) sourceEntityFiles(label, euid string) []string {
+	base := r.repoDir
+	if base == "" {
+		base = r.cwd
+	}
+	var out []string
+	one := map[string]bool{euid: true}
+	for _, rf := range r.resolved {
+		if isLocalSource(rf.Origin.Source) && r.sourceLabel(rf, base) == label && entityTreeHolds(rf.File, one) {
+			out = append(out, rf.Path)
+		}
+	}
+	return out
+}
+
 // entityFiles returns the files that hold the entity euid of the realm
-// realmID ("" for any local source): in the local sources, whose realm is
-// the source realm's ID, and in the sub-realms and dependencies the source
-// realms resolve. An entity of a sub-realm is under its tree's realm ID.
+// realmID: in the local sources whose realm is the source realm's ID, and in
+// the sub-realms and dependencies the source realms resolve. An entity of a
+// sub-realm is under its tree's realm ID.
 func (r *verifyRun) entityFiles(realmID, euid string) []string {
 	var out []string
 	one := map[string]bool{euid: true}
