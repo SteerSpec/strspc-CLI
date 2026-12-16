@@ -1,5 +1,27 @@
 # Changelog
 
+## [1.58.0](https://github.com/SteerSpec/strspc-CLI/compare/v1.57.2...v1.58.0) (2026-12-16)
+
+
+### Features
+
+* **realm:** keep a top-level realm's core dependency, re-pin it with dep add --replace ([#539](https://github.com/SteerSpec/strspc-CLI/issues/539)) ([5576758](https://github.com/SteerSpec/strspc-CLI/commit/5576758cb46e3bcd8e92448f33b4f36434dc1901))
+
+
+### Bug Fixes
+
+* **check:** don't add an RE002 for a rule the manager already failed ([#546](https://github.com/SteerSpec/strspc-CLI/issues/546)) ([ea757b5](https://github.com/SteerSpec/strspc-CLI/commit/ea757b51f2a94b7bb03a79486feff5fc6352eae9))
+* **deps:** strspc-manager v1.74.0 ([#541](https://github.com/SteerSpec/strspc-CLI/issues/541)) ([edf0ecc](https://github.com/SteerSpec/strspc-CLI/commit/edf0ecccd04f6a31a85d1f626cdbbe502b639b3c))
+* **diff:** RD037 checks a renamed added_by against the base Realm's contributors; manager v1.74.1 ([#543](https://github.com/SteerSpec/strspc-CLI/issues/543)) ([8af3e96](https://github.com/SteerSpec/strspc-CLI/commit/8af3e963857db54f66fc941430243ac3513fe77d))
+* **note:** refuse a second applies_to note and applies_to changes after Draft ([#540](https://github.com/SteerSpec/strspc-CLI/issues/540)) ([1b1f7d5](https://github.com/SteerSpec/strspc-CLI/commit/1b1f7d5eb5d67b681a16dddada5aee7769da6972))
+* **realm:** note add refuses an exclusion the linked Standard Realm doesn't list (RM035) ([#545](https://github.com/SteerSpec/strspc-CLI/issues/545)) ([a2d6031](https://github.com/SteerSpec/strspc-CLI/commit/a2d6031525780ae4f80ea2e0af88b5d63680bbe6))
+* **realm:** resolve local dependency sources inside the repository ([#548](https://github.com/SteerSpec/strspc-CLI/issues/548)) ([1a6feb9](https://github.com/SteerSpec/strspc-CLI/commit/1a6feb9766c2b918291c73ea6efde22124082856))
+
+
+### Documentation
+
+* **ci:** say ci init's callers follow STRSPC_CLI_VERSION without --cli-version ([#538](https://github.com/SteerSpec/strspc-CLI/issues/538)) ([6496901](https://github.com/SteerSpec/strspc-CLI/commit/6496901eb2082cccd77a8ad595404350d650179d))
+
 ## [1.57.2](https://github.com/SteerSpec/strspc-CLI/compare/v1.57.1...v1.57.2) (2026-12-15)
 
 
