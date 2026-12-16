@@ -11,7 +11,7 @@ Back to the [README](../README.md).
 
 ```yaml
 rules:
-  - source: github://SteerSpec/strspc-rules@v1.33.0/rules/core   # bumped per rules release
+  - source: github://SteerSpec/strspc-rules@v1.34.0/rules/core   # bumped per rules release
     scope: global
   - source: ./rules/
     scope: global
@@ -50,8 +50,15 @@ refs:
 > Use `scope: global` for a local realm that governs your code, as the CLI's
 > [own config](../.strspc/config.yaml) does, and as `strspc init` and `strspc realm init` suggest.
 > `scope: local` limits the rules to files under the source's own directory (SPCFGSRC-005): for
-> `./rules/`, the rule files, which are never evaluated. A `local` source must be a directory of the
-> project (SPCFGSRC-006); `strspc doctor` warns about one that isn't.
+> `./rules/`, the rule files only. A `global` source governs every file of the project
+> (SPCFGSRC-004), the rule files under `rules/` and `.strspc/config.yaml` included: they go to the
+> evaluator like any other file, and a rule a diff edits goes with it as context (except with
+> `check --diff-file`). The tool state strspc writes under `.strspc/` (`verified/` and the
+> evaluation cache) and `.beads/issues.jsonl` are never evaluated. A rule of a `local` source is
+> `not_applicable`, decided without a request to the provider, when the diff (or `rule verify`'s file
+> set) changes no file under that directory; `check --verbose` counts these rules as "not applicable
+> by scope". A `local` source must be a directory of the project (SPCFGSRC-006); `strspc doctor`
+> warns about one that isn't.
 
 ## See how a project stands
 
@@ -68,7 +75,7 @@ Config: .strspc/config.yaml
   Cache TTL: 24h0m0s
 
 Sources:
-  - github://SteerSpec/strspc-rules@v1.33.0/rules/core (global): pinned, cached, 340 rule(s)
+  - github://SteerSpec/strspc-rules@v1.34.0/rules/core (global): pinned, cached, 340 rule(s)
   - ./rules/ (global): local, 22 rule(s)
 
 Rules: 362 total

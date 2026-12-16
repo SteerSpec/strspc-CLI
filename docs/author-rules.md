@@ -151,11 +151,15 @@ every rule is then judged on all of it, so a rule spanning files is judged on th
 each file holds is kept in `.strspc/cache.db` (`--no-cache` skips it), so a rerun reads only the
 files that changed. An audit that fits one request isn't cached.
 
-As with `strspc check`, files under `.strspc/` and `rules/`, and `.beads/issues.jsonl`, are never read, even when `--path` matches
-them: the configuration and the project's own rule files are covered by `lint` and `diff`, and the beads
-tracker's export is task state that can be out of date, not code. The rest of `.beads/`, such as its git
-hooks, is read. A rule
-about those files can't be verified this way. Untracked, deleted, symlinked and binary files aren't
+As with `strspc check`, the rule files under `rules/` and `.strspc/config.yaml` are read like any
+other file (SPCFGSRC-004), so a rule about rule files can be verified. The files holding the rules
+being verified are left out: a rule's body and Notes quote what it forbids, and an audit reads a file
+as code, so the rule's own file could count as violating it. Never read, even when `--path` matches
+them: the tool state strspc writes under `.strspc/`, the records of earlier verdicts under
+`.strspc/verified/` and the evaluation cache (`cache/`, `cache.db` and its `.recover.lock` and
+`.recover.tmp`), and `.beads/issues.jsonl`, the beads tracker's export. Those are tool state that can
+be out of date, not project content. Every other file under `.strspc/`, such as its `.gitignore`, and
+the rest of `.beads/`, such as its git hooks, is read. Untracked, deleted, symlinked and binary files aren't
 read either; the report lists those it skipped. Tracked in
 [#291](https://github.com/SteerSpec/strspc-CLI/issues/291).
 
@@ -183,7 +187,10 @@ strspc-manager's `CompareDir` does, when the entity file sits in the Standard Re
 note can be revised but never removed. `changelog`, `supersedes`, `extends` and `related` notes can't change
 once added. A rule has at most one `applies_to` note (NTE-047, RL052), and it is frozen once the rule
 leaves Draft (NTE-048): `diff` reports a change to it as RD036. `note add` and `note update` refuse
-a second `applies_to` note, and any add, edit or retype of one once the rule has left Draft.
+a second `applies_to` note, and any add, edit or retype of one once the rule has left Draft. A note
+or Realm Note of a type other than `structured` must hold no more than 800 Unicode code points after a
+change that adds it or changes its content or type (NTE-050): `diff` reports a longer one as RD038, an
+error.
 
 A `standard` note maps its rule to one clause of a declared standard (`<standard-id>:<clause>`). It can be
 added, revised, or retyped to `reference` and back in any rule state, without changing the rule's revision

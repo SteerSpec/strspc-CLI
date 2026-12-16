@@ -7,7 +7,29 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/SteerSpec/strspc-manager/src/realmresolve"
 )
+
+// managerSourceRoot returns the option that passes the per-realm source root
+// to the manager, for the local realm in dir: the root the CLI holds the
+// realm's local dependency sources to (sourceRoot, with project as the
+// project directory). Where a git repository holds the realm, it returns
+// none, and the manager's default, that repository, applies. Outside any
+// repository it keeps sibling dependency sources working: the manager's
+// default there is the realm's own directory. When the root can't be worked
+// out, it returns none too, leaving the manager's default.
+func managerSourceRoot(dir, project string) []realmresolve.Option {
+	d, err := realPath(dir)
+	if err != nil || repoTop(d) != "" {
+		return nil
+	}
+	root, err := sourceRoot(dir, project)
+	if err != nil {
+		return nil
+	}
+	return []realmresolve.Option{realmresolve.WithSourceRoot(root)}
+}
 
 // errSourceOutsideRepo refuses a local dependency source that resolves outside
 // the repository holding the realm that declares it.

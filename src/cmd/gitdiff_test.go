@@ -46,18 +46,130 @@ func TestResolveDiffSourcePrecedence(t *testing.T) {
 
 func TestGitDiffArgs(t *testing.T) {
 	got := strings.Join(gitDiffArgs(".", "HEAD"), " ")
-	want := "diff --no-color --no-ext-diff -U3 --diff-filter=ACMR HEAD -- . :(exclude,literal).strspc :(exclude,literal)rules :(exclude,literal).beads/issues.jsonl"
+	want := "diff --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ -U3 --diff-filter=ACMR HEAD -- . " +
+		":(exclude,literal).strspc/verified :(exclude,literal).strspc/cache :(exclude,literal).strspc/cache.db " +
+		":(exclude,literal).strspc/cache.db.recover.lock :(exclude,literal).strspc/cache.db.recover.tmp :(exclude,literal).beads/issues.jsonl"
 	if got != want {
 		t.Errorf("root args:\n got %s\nwant %s", got, want)
 	}
 	got = strings.Join(gitDiffArgs("svc/api", "--cached"), " ")
-	want = "diff --no-color --no-ext-diff -U3 --diff-filter=ACMR --cached -- :(literal)svc/api :(exclude,literal)svc/api/.strspc :(exclude,literal)svc/api/rules :(exclude,literal)svc/api/.beads/issues.jsonl"
+	want = "diff --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ -U3 --diff-filter=ACMR --cached -- :(literal)svc/api " +
+		":(exclude,literal)svc/api/.strspc/verified :(exclude,literal)svc/api/.strspc/cache :(exclude,literal)svc/api/.strspc/cache.db " +
+		":(exclude,literal)svc/api/.strspc/cache.db.recover.lock :(exclude,literal)svc/api/.strspc/cache.db.recover.tmp :(exclude,literal)svc/api/.beads/issues.jsonl"
 	if got != want {
 		t.Errorf("subdir args:\n got %s\nwant %s", got, want)
 	}
 }
 
+// withExcludes sets diffExcludes for the test. The exclusion mechanics are
+// tested with more paths than the one excluded by default, the tracker's
+// export, so that each form of path is covered.
+func withExcludes(t *testing.T, excludes ...string) {
+	t.Helper()
+	orig := diffExcludes
+	t.Cleanup(func() { diffExcludes = orig })
+	diffExcludes = excludes
+}
+
+// mechanicsExcludes are the paths the exclusion mechanics tests exclude.
+var mechanicsExcludes = []string{".strspc", "rules", ".beads/issues.jsonl"}
+
+// The rule files, the Configuration and the rest of .strspc/, such as its
+// .gitignore, are in the diff (SPCFGSRC-004); the tool state the CLI writes,
+// the records of earlier verdicts and the tracker's export, is not. The same
+// holds for the tracked files rule verify reads.
+func TestCollectDiffKeepsRulesAndConfig(t *testing.T) {
+	dir := newDiffRepo(t)
+	writeFile(t, dir, ".strspc/verified/SEC-001.json", "{}\n")
+	writeFile(t, dir, ".strspc/.gitignore", "cache/\n")
+	writeFile(t, dir, ".beads/issues.jsonl", "{}\n")
+	gitRun(t, dir, "add", ".strspc/verified/SEC-001.json", ".strspc/.gitignore", ".beads/issues.jsonl")
+	gitRun(t, dir, "commit", "-q", "-m", "tool state", "--", ".strspc/verified/SEC-001.json", ".strspc/.gitignore", ".beads/issues.jsonl")
+	writeFile(t, dir, ".strspc/verified/SEC-001.json", "{\"verdict\": \"compliant\"}\n")
+	writeFile(t, dir, ".strspc/.gitignore", "cache/\ncache.db\n")
+	writeFile(t, dir, ".beads/issues.jsonl", "{\"status\": \"open\"}\n")
+
+	diff, err := collectDiff(context.Background(), dir, ".", diffSource{Kind: diffFromHead})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertFiles(t, diff, ".strspc/.gitignore", ".strspc/config.yaml", "b.go", "c.go", "rules/R.json")
+
+	files, _, err := collectTreeFiles(context.Background(), dir, ".", []string{"."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(pathsOf(files), ",")
+	if !strings.Contains(got, ".strspc/config.yaml") || !strings.Contains(got, ".strspc/.gitignore") || !strings.Contains(got, "rules/R.json") ||
+		strings.Contains(got, ".strspc/verified") || strings.Contains(got, ".beads/issues.jsonl") {
+		t.Errorf("tree files = %s, want the project's files, and no tool state", got)
+	}
+}
+
+// A file moved out of an excluded directory keeps its content in the diff:
+// git leaves the excluded source out before it detects renames, so the
+// destination shows as added. A diff file's rename section is kept too when
+// only its source is excluded.
+func TestCollectDiffKeepsFileMovedOutOfToolState(t *testing.T) {
+	dir := newDiffRepo(t)
+	writeFile(t, dir, ".strspc/verified/x.go", "package x\n\nfunc X() {}\n")
+	gitRun(t, dir, "add", ".strspc/verified/x.go")
+	gitRun(t, dir, "commit", "-q", "-m", "x", "--", ".strspc/verified/x.go")
+	if err := os.MkdirAll(filepath.Join(dir, "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, dir, "mv", ".strspc/verified/x.go", "src/x.go")
+
+	diff, err := collectDiff(context.Background(), dir, ".", diffSource{Kind: diffFromHead})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(diff, "+++ b/src/x.go") || !strings.Contains(diff, "+func X() {}") {
+		t.Errorf("the moved file lost its content:\n%s", diff)
+	}
+
+	pureMove := "diff --git a/.strspc/verified/y.go b/src/y.go\nsimilarity index 100%\nrename from .strspc/verified/y.go\nrename to src/y.go\n"
+	if got := filterDiff(pureMove, "."); got != pureMove {
+		t.Errorf("a move out of tool state was dropped: %q", got)
+	}
+	into := "diff --git a/src/y.go b/.strspc/verified/y.go\nsimilarity index 100%\nrename from src/y.go\nrename to .strspc/verified/y.go\n"
+	if got := filterDiff(into, "."); got != "" {
+		t.Errorf("a move into tool state was kept: %q", got)
+	}
+}
+
+// A sub-project's Configuration is evaluated, the rest of its .strspc/ is not.
+func TestFilterDiffKeepsSubProjectConfig(t *testing.T) {
+	section := func(p string) string {
+		return "diff --git a/" + p + " b/" + p + "\n--- a/" + p + "\n+++ b/" + p + "\n@@ -1 +1 @@\n-a\n+b\n"
+	}
+	in := section("svc/.strspc/config.yaml") + section("svc/.strspc/verified/X.json") + section("svc/a.go")
+	if got, want := filterDiff(in, "svc"), section("svc/.strspc/config.yaml")+section("svc/a.go"); got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// A rule file reached through a link is named by its own path, as the diff
+// names it, not by its target's.
+func TestRepoRelativeFileKeepsLinkName(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "real/TST.json", "{}\n")
+	if err := os.MkdirAll(filepath.Join(dir, "rules"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "real", "TST.json"), filepath.Join(dir, "rules", "TST.json")); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	if got, err := repoRelativeFile(dir, filepath.Join(dir, "rules", "TST.json")); err != nil || got != "rules/TST.json" {
+		t.Errorf("repoRelativeFile = %q, %v; want rules/TST.json", got, err)
+	}
+	if _, err := repoRelativeFile(dir, filepath.Join(t.TempDir(), "x.json")); err == nil {
+		t.Error("a file outside the repository was accepted")
+	}
+}
+
 func TestCollectDiffLiteralProjectName(t *testing.T) {
+	withExcludes(t, mechanicsExcludes...)
 	dir := newDiffRepo(t)
 	writeFile(t, dir, "svc[1]/x.go", "package svc\n")
 	writeFile(t, dir, "svc[1]/.strspc/config.yaml", "rules: []\n")
@@ -158,6 +270,7 @@ func assertFiles(t *testing.T, diff string, want ...string) {
 }
 
 func TestCollectDiffHead(t *testing.T) {
+	withExcludes(t, mechanicsExcludes...)
 	dir := newDiffRepo(t)
 	diff, err := collectDiff(context.Background(), dir, ".", diffSource{Kind: diffFromHead})
 	if err != nil {
@@ -167,6 +280,27 @@ func TestCollectDiffHead(t *testing.T) {
 	assertFiles(t, diff, "b.go", "c.go")
 	if !strings.Contains(diff, "+func B() {}") {
 		t.Errorf("expected unified diff body, got:\n%s", diff)
+	}
+}
+
+// The diff keeps git's default a/ and b/ prefixes whatever the repository's
+// diff.mnemonicPrefix or diff.noprefix say: the evaluator reads its paths in
+// that form (SPCFGSRC-005).
+func TestCollectDiffDefaultPrefixes(t *testing.T) {
+	for _, cfg := range [][2]string{{"diff.mnemonicPrefix", "true"}, {"diff.noprefix", "true"}} {
+		t.Run(cfg[0], func(t *testing.T) {
+			dir := newDiffRepo(t)
+			gitRun(t, dir, "config", cfg[0], cfg[1])
+			diff, err := collectDiff(context.Background(), dir, ".", diffSource{Kind: diffFromHead})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range []string{"diff --git a/b.go b/b.go", "--- a/b.go", "+++ b/b.go"} {
+				if !strings.Contains(diff, want) {
+					t.Errorf("diff lacks %q:\n%s", want, diff)
+				}
+			}
+		})
 	}
 }
 
@@ -180,6 +314,7 @@ func TestCollectDiffStaged(t *testing.T) {
 }
 
 func TestCollectDiffBaseUsesMergeBase(t *testing.T) {
+	withExcludes(t, mechanicsExcludes...)
 	dir := newDiffRepo(t)
 	diff, err := collectDiff(context.Background(), dir, ".", diffSource{Kind: diffFromBase, Ref: "main"})
 	if err != nil {
@@ -199,6 +334,7 @@ func TestCollectDiffBaseInvalidRef(t *testing.T) {
 }
 
 func TestCollectDiffPRUsesStubbedBase(t *testing.T) {
+	withExcludes(t, mechanicsExcludes...)
 	dir := newDiffRepo(t)
 	orig := resolvePRBase
 	t.Cleanup(func() { resolvePRBase = orig })
@@ -261,6 +397,7 @@ func TestCollectDiffFile(t *testing.T) {
 }
 
 func TestCollectDiffSubdirRestrictsAndExcludes(t *testing.T) {
+	withExcludes(t, mechanicsExcludes...)
 	dir := newDiffRepo(t)
 	writeFile(t, dir, "svc/x.go", "package svc\n")
 	writeFile(t, dir, "svc/rules/R.json", "{}\n")
@@ -297,6 +434,7 @@ func TestRepoRelative(t *testing.T) {
 }
 
 func TestFilterDiff(t *testing.T) {
+	withExcludes(t, mechanicsExcludes...)
 	section := func(p string) string {
 		return "diff --git a/" + p + " b/" + p + "\n--- a/" + p + "\n+++ b/" + p + "\n@@ -1 +1 @@\n-a\n+b\n"
 	}
@@ -335,13 +473,20 @@ func TestFilterDiff(t *testing.T) {
 			t.Errorf("ambiguous header must be kept, got %q", got)
 		}
 	})
-	t.Run("a pure rename or copy touching an exclude is dropped", func(t *testing.T) {
+	t.Run("a pure rename or copy into an exclude is dropped, one out of it kept", func(t *testing.T) {
 		move := func(kind, from, to string) string {
 			return "diff --git a/" + from + " b/" + to + "\nsimilarity index 100%\n" + kind + " from " + from + "\n" + kind + " to " + to + "\n"
 		}
 		for _, sec := range []string{
-			move("rename", "src/task.json", ".beads/issues.jsonl"),
 			move("rename", ".beads/issues.jsonl", "src/task.json"),
+			move("copy", "rules/A.json", "src/a.json"),
+		} {
+			if got := filterDiff(sec, "."); got != sec {
+				t.Errorf("a move out of an exclude was dropped:\n%s", got)
+			}
+		}
+		for _, sec := range []string{
+			move("rename", "src/task.json", ".beads/issues.jsonl"),
 			move("copy", "src/a.json", "rules/A.json"),
 			move("rename", "src/c.yaml", ".strspc/config.yaml"),
 			"diff --git \"a/src/t\\303\\251.json\" \"b/rules/t\\303\\251.json\"\nsimilarity index 100%\nrename from \"src/t\\303\\251.json\"\nrename to \"rules/t\\303\\251.json\"\n",
@@ -507,6 +652,7 @@ func TestCollectDiffPRErrors(t *testing.T) {
 }
 
 func TestCollectDiffGitHubBaseRef(t *testing.T) {
+	withExcludes(t, mechanicsExcludes...)
 	dir := newDiffRepo(t)
 	// origin/main already tracked: no fetch is needed, and there is no origin.
 	gitRun(t, dir, "update-ref", "refs/remotes/origin/main", "main")
@@ -530,6 +676,7 @@ func TestCollectDiffOutsideARepository(t *testing.T) {
 }
 
 func TestGitDiffArgsEmptySubDir(t *testing.T) {
+	withExcludes(t, mechanicsExcludes...)
 	got := strings.Join(gitDiffArgs("", "HEAD"), " ")
 	if !strings.Contains(got, "HEAD -- . :(exclude,literal).strspc :(exclude,literal)rules") {
 		t.Errorf("gitDiffArgs(\"\") = %s, want the repository root", got)

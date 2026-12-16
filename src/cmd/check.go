@@ -99,8 +99,13 @@ func newCheckCmd() *cobra.Command {
 			"the check; other violations are warnings.\n\n" +
 			"Diff selection, highest precedence first: --diff-file, --staged, --pr, --base,\n" +
 			"$GITHUB_BASE_REF (origin/<ref>, fetched when missing), then the working tree vs HEAD.\n" +
-			"--pr and --base diff from the merge base with HEAD. Files under .strspc/ and rules/,\n" +
-			"and .beads/issues.jsonl, are never evaluated.\n\n" +
+			"--pr and --base diff from the merge base with HEAD. The rule files under rules/ and\n" +
+			".strspc/config.yaml are evaluated like any other file (SPCFGSRC-004), and a rule the diff edits\n" +
+			"goes with it as context, not judged itself; with --diff-file, whose head side isn't known, it\n" +
+			"goes without. Never evaluated: the tool state strspc writes under .strspc/, the records of\n" +
+			"earlier verdicts (verified/) and the evaluation cache (cache/, cache.db and its .recover.lock and\n" +
+			".recover.tmp), and .beads/issues.jsonl, the beads tracker's export. Every other file under\n" +
+			".strspc/, such as its .gitignore, is evaluated.\n\n" +
 			coreVersionHelp +
 			"Exit codes: 0 compliant, 1 violations in fail_on states, 2 configuration or rule\n" +
 			"resolution error, 3 AI provider unavailable (no API key, rejected credentials),\n" +
@@ -402,7 +407,7 @@ func (r *checkRun) buildProvider() (int, error) {
 		return exitOK, nil
 	case errors.Is(err, ruleeval.ErrUnavailable):
 		return exitUnavailable, fmt.Errorf("provider %q unavailable: %w (run with --static-only to skip AI evaluation)", r.providerName, err)
-	case errors.Is(err, providers.ErrProviderNotImplemented), errors.Is(err, providers.ErrUnknownProvider):
+	case errors.Is(err, errProviderNotOffered), errors.Is(err, providers.ErrUnknownProvider):
 		return exitConfig, providerNameError(r.providerName, err)
 	default:
 		return exitConfig, fmt.Errorf("configuring evaluator %q: %w", r.providerName, err)
@@ -413,7 +418,7 @@ func (r *checkRun) buildProvider() (int, error) {
 // implemented yet, or unknown, which carries SPCFG-014's advice for static
 // and "null".
 func providerNameError(name string, err error) error {
-	if errors.Is(err, providers.ErrProviderNotImplemented) {
+	if errors.Is(err, errProviderNotOffered) {
 		return fmt.Errorf("evaluator.provider %q is not implemented yet; use %s, or static-only (or a bare null) for static checks: %w", name, aiProviderChoices(), err)
 	}
 	return fmt.Errorf("evaluator.provider %q is not a known provider (%s): %w", name, providerChoices(), err)
@@ -426,7 +431,7 @@ func providerNameError(name string, err error) error {
 // as rule verify --dry-run.
 func checkProviderName(name string) error {
 	_, err := buildEvalProvider(name, providers.Options{})
-	if errors.Is(err, providers.ErrProviderNotImplemented) || errors.Is(err, providers.ErrUnknownProvider) {
+	if errors.Is(err, errProviderNotOffered) || errors.Is(err, providers.ErrUnknownProvider) {
 		return providerNameError(strings.TrimSpace(name), err)
 	}
 	return nil
@@ -586,19 +591,25 @@ func (r *checkRun) validateRuleSchemas() error {
 }
 
 // realmResolver returns a resolver that fetches through the run's cache, for
-// a realm fetched from origin, or a local one when origin is nil. The extra
-// options come last, so they win.
-func (r *checkRun) realmResolver(cacheDir string, origin *remote.Ref, extra ...realmresolve.Option) *realmresolve.RealmResolver {
+// the realm in dir fetched from origin, or a local one when origin is nil.
+// A local realm gets the per-realm source root (managerSourceRoot), with the
+// run's directory as the project directory. The extra options come last, so
+// they win.
+func (r *checkRun) realmResolver(cacheDir, dir string, origin *remote.Ref, extra ...realmresolve.Option) *realmresolve.RealmResolver {
+	var opts []realmresolve.Option
+	if origin == nil {
+		opts = managerSourceRoot(dir, r.cwd)
+	}
 	if r.offline {
 		// No cache directory and no fetcher: a github:// dependency fails
 		// to resolve (RR012) without a request.
-		return realmresolve.New()
+		return realmresolve.New(opts...)
 	}
-	opts := []realmresolve.Option{
+	opts = append(opts,
 		realmresolve.WithCacheDir(cacheDir),
 		realmresolve.WithRemoteFetcher(r.fetcher),
 		realmresolve.WithCacheTTL(r.ttl),
-	}
+	)
 	if origin != nil {
 		// The cache holds only the fetched subtree; the origin lets
 		// realmresolve rebase relative dependencies (`../core/`, also those of
@@ -651,7 +662,7 @@ func (r *checkRun) resolveRealmDeps(cacheDir string) []result.Diagnostic {
 				origin = &ref
 			}
 		}
-		rr := r.realmResolver(cacheDir, origin)
+		rr := r.realmResolver(cacheDir, dir, origin)
 		out, res := rr.Resolve(r.ctx, rf, dir)
 		diags = append(diags, res.Diagnostics...)
 		r.realmTrees[e.Source] = &realmTree{dir: dir, manifest: rf, resolved: out}
@@ -892,6 +903,60 @@ func (r *checkRun) sourceLabel(rf *ruleresolve.ResolvedFile, base string) string
 	return rel + "/"
 }
 
+// ruleFiles returns the entity files of the loaded local rule sources, for
+// ruleeval.WithRuleFiles: a rule the diff edits goes with it as context and
+// is not judged itself. Each path is the one the diff names, relative to the
+// repository root (the run's directory outside one) with forward slashes,
+// and each content is the diff's head side: the index for --staged, else the
+// working tree, which every diff collected from git ends at. A diff file
+// gets none (evaluate). A file that can't be read is left out: its edits are
+// judged as any other file's.
+func (r *checkRun) ruleFiles() []ruleeval.RuleFile {
+	base := r.repoDir
+	if base == "" {
+		base = r.cwd
+	}
+	seen := map[string]bool{}
+	var out []ruleeval.RuleFile
+	for _, rf := range r.resolved {
+		if !isLocalSource(rf.Origin.Source) {
+			continue
+		}
+		rel, err := repoRelativeFile(base, rf.Path)
+		if err != nil {
+			continue
+		}
+		if seen[rel] {
+			continue
+		}
+		seen[rel] = true
+		content, err := r.headContent(rf.Path, rel)
+		if err != nil {
+			r.verbosef("rule files: %s left out of the context: %v", printableText(rel), err)
+			continue
+		}
+		out = append(out, ruleeval.RuleFile{Path: rel, Content: content})
+	}
+	return out
+}
+
+// headContent returns the content of the file at path, rel in the
+// repository, on the diff's head side.
+func (r *checkRun) headContent(path, rel string) (string, error) {
+	if r.diffSource.Kind == diffFromStaged && r.repoDir != "" {
+		out, err := git(r.ctx, r.repoDir, "show", ":"+rel)
+		if err != nil {
+			return "", fmt.Errorf("reading %s from the index: %w", rel, err)
+		}
+		return out, nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("reading %s: %w", rel, err)
+	}
+	return string(data), nil
+}
+
 // evalCacheName is the evaluation cache below .strspc.
 const evalCacheName = "cache.db"
 
@@ -944,6 +1009,16 @@ func (r *checkRun) evaluate() error {
 	if r.evaluateOn != nil {
 		evalOpts = append(evalOpts, ruleeval.WithEvaluateStates(r.evaluateOn))
 	}
+	// A diff file can come from any pair of commits, whose head side isn't
+	// known here: its edited rules go without context rather than with a
+	// version of the rule that may not be the one the diff leaves.
+	if !r.static && strings.TrimSpace(r.diff) != "" && r.diffSource.Kind != diffFromFile {
+		files := r.ruleFiles()
+		evalOpts = append(evalOpts, ruleeval.WithRuleFiles(files))
+		if edited := ruleeval.EditedRules(r.diff, files); len(edited) > 0 {
+			r.verbosef("rule files: %d rule(s) the diff edits go with it as context", len(edited))
+		}
+	}
 
 	obs := &checkObserver{}
 	ctx, cancel := context.WithCancel(r.ctx)
@@ -964,6 +1039,7 @@ func (r *checkRun) evaluate() error {
 	// judged (SPCFGFAIL-003). A static run builds no provider.
 	rec := newVerdictRecorder()
 	rec.dropPartial = true
+	obs.rec = rec
 	provider := r.provider
 	if provider != nil {
 		provider = wrapRecording(provider, rec)
@@ -1001,8 +1077,8 @@ func (r *checkRun) evaluate() error {
 
 	hits, misses, calls, skipped := obs.counts()
 	if !r.static {
-		r.verbosef("rules: %d loaded, %d skipped by evaluate_on, cache hits %d, misses %d, provider calls %d",
-			len(r.inputs), skipped, hits, misses, calls)
+		r.verbosef("rules: %d loaded, %d skipped by evaluate_on, %d not applicable by scope, cache hits %d, misses %d, provider calls %d",
+			len(r.inputs), skipped, obs.outOfScopeCount(), hits, misses, calls)
 		r.verbosef("usage: %d request(s), %d input / %d output tokens, cache read %d / write %d",
 			usage.Requests, usage.InputTokens, usage.OutputTokens, usage.CacheReadTokens, usage.CacheWriteTokens)
 	}
@@ -1282,9 +1358,14 @@ type checkObserver struct {
 	failed      int   // provider calls that returned an error (cancellation excluded)
 	firstErr    error // the first such error, for the exit message
 	skipped     int
+	outOfScope  int            // rules not_applicable by scope, decided without the provider
 	hitRules    map[string]int // cache hits, by rule ID
 	unavailable error
 	cancel      context.CancelFunc
+	// rec, when set, records the verdict of a rule decided out of scope
+	// (EventOutOfScope) as the provider's verdicts are recorded: it was
+	// judged, though never sent.
+	rec *verdictRecorder
 }
 
 func (o *checkObserver) Observe(ev ruleeval.Event) { //nolint:gocritic // signature fixed by ruleeval.Observer
@@ -1301,6 +1382,13 @@ func (o *checkObserver) Observe(ev ruleeval.Event) { //nolint:gocritic // signat
 		o.misses++
 	case ruleeval.EventSkipped:
 		o.skipped++
+	case ruleeval.EventOutOfScope:
+		// A rule of a local source the subject touches nowhere under its
+		// directory: not_applicable, with no request (SPCFGSRC-005).
+		o.outOfScope++
+		if o.rec != nil {
+			o.rec.recordDecided(ev.EntityID, ev.RuleID, ev.Response)
+		}
 	case ruleeval.EventProviderCall:
 		o.calls++
 		// Only a cancellation is excluded: the observer itself cancels the
@@ -1377,6 +1465,13 @@ func (o *checkObserver) counts() (hits, misses, calls, skipped int) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	return o.hits, o.misses, o.calls, o.skipped
+}
+
+// outOfScopeCount returns how many rules were not_applicable by scope.
+func (o *checkObserver) outOfScopeCount() int {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.outOfScope
 }
 
 // stateNameToCode maps the long lifecycle state names to their single-letter

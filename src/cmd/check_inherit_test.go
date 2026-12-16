@@ -95,7 +95,7 @@ func setupInheritProject(t *testing.T, provider string, sources ...string) (dir,
 	var b strings.Builder
 	b.WriteString("rules:\n")
 	for _, s := range sources {
-		fmt.Fprintf(&b, "  - source: %s\n    scope: local\n", s)
+		fmt.Fprintf(&b, "  - source: %s\n    scope: global\n", s)
 	}
 	fmt.Fprintf(&b, "evaluator:\n  provider: %s\n  effort: low\ncache:\n  ttl: 24h\n", provider)
 	writeRawCheckConfig(t, dir, b.String())
@@ -209,16 +209,25 @@ func TestCheckStaticOnlyFailsOnUnknownOverrideTarget(t *testing.T) {
 	testutil.AssertContains(t, output, "RR015")
 }
 
+// A Draft override of a Draft rule is a warning (RR016); a Published one is
+// an error (RR028, RUL-028).
 func TestCheckWarnsOnOverrideOfUnpublishedRule(t *testing.T) {
-	dir, _ := setupInheritProject(t, "null", "./rules/")
-	writeInheritEntity(t, filepath.Join(dir, "lib"), "ACCT", "",
-		inheritRule{id: "ACCT-001", state: "D"}, inheritRule{id: "ACCT-002", state: "I"})
-	writeInheritEntity(t, filepath.Join(dir, "rules"), "SAVACCT", "dev.lib:ACCT",
-		inheritRule{id: "SAVACCT-001", state: "P", overrides: "dev.lib:ACCT-001"})
+	for state, c := range map[string]struct {
+		exit int
+		code string
+	}{"D": {exitOK, "RR016"}, "P": {exitConfig, "RR028"}} {
+		t.Run(state, func(t *testing.T) {
+			dir, _ := setupInheritProject(t, "null", "./rules/")
+			writeInheritEntity(t, filepath.Join(dir, "lib"), "ACCT", "",
+				inheritRule{id: "ACCT-001", state: "D"}, inheritRule{id: "ACCT-002", state: "I"})
+			writeInheritEntity(t, filepath.Join(dir, "rules"), "SAVACCT", "dev.lib:ACCT",
+				inheritRule{id: "SAVACCT-001", state: state, overrides: "dev.lib:ACCT-001"})
 
-	output, err := runCheckCmd(t, dir, "--static-only")
-	assertExit(t, err, exitOK)
-	testutil.AssertContains(t, output, "RR016")
+			output, err := runCheckCmd(t, dir, "--static-only")
+			assertExit(t, err, c.exit)
+			testutil.AssertContains(t, output, c.code)
+		})
+	}
 }
 
 func TestCheckStaticOnlyFailsOnOverrideWithoutInherits(t *testing.T) {
@@ -339,18 +348,20 @@ func TestCheckEvaluatesInheritedRuleOnceUnderOwner(t *testing.T) {
 
 // When the owner's source is local to another directory, its copy doesn't
 // see the inheriting entity's files, so the inherited copy stays; a global
-// owner source covers them.
+// owner source covers them. The diff changes nothing under lib/, so the
+// owner's own copy, local there, is not applicable without a request
+// (SPCFGSRC-005).
 func TestCheckInheritedRuleKeptForNarrowerOwnerSource(t *testing.T) {
 	for name, c := range map[string]struct {
-		libScope  string
-		inherited int
+		libScope       string
+		own, inherited int
 	}{
-		"local owner":  {libScope: "local", inherited: 1},
-		"global owner": {libScope: "global", inherited: 0},
+		"local owner":  {libScope: "local", own: 0, inherited: 1},
+		"global owner": {libScope: "global", own: 1, inherited: 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir, diff := setupInheritProject(t, "claude", "./rules/")
-			writeRawCheckConfig(t, dir, "rules:\n  - source: ./rules/\n    scope: local\n  - source: ./lib/\n    scope: "+c.libScope+
+			writeRawCheckConfig(t, dir, "rules:\n  - source: ./rules/\n    scope: global\n  - source: ./lib/\n    scope: "+c.libScope+
 				"\nevaluator:\n  provider: claude\n  effort: low\ncache:\n  ttl: 24h\n")
 			writeInheritEntity(t, filepath.Join(dir, "rules"), "SAVACCT", "dev.lib:ACCT", inheritRule{id: "SAVACCT-001", state: "P"})
 			p := &recordingProvider{}
@@ -359,8 +370,8 @@ func TestCheckInheritedRuleKeptForNarrowerOwnerSource(t *testing.T) {
 			_, err := runCheckCmd(t, dir, "--diff-file", diff, "--no-cache")
 			assertExit(t, err, exitOK)
 
-			if own, inherited := requestsFor(p, "ACCT-002"); own != 1 || inherited != c.inherited {
-				t.Errorf("ACCT-002: %d under ACCT, %d inherited, want 1 and %d", own, inherited, c.inherited)
+			if own, inherited := requestsFor(p, "ACCT-002"); own != c.own || inherited != c.inherited {
+				t.Errorf("ACCT-002: %d under ACCT, %d inherited, want %d and %d", own, inherited, c.own, c.inherited)
 			}
 		})
 	}
@@ -532,7 +543,7 @@ func TestCheckInheritedRuleOfConfiguredSubRealmOnce(t *testing.T) {
 	writeRealmManifest(t, sub, "dev.lib.sub")
 	writeInheritEntity(t, sub, "ACCT", "", inheritRule{id: "ACCT-001", state: "P"}, inheritRule{id: "ACCT-002", state: "I"})
 	writeInheritEntity(t, filepath.Join(dir, "rules"), "SAVACCT", "dev.lib.sub:ACCT", inheritRule{id: "SAVACCT-001", state: "P"})
-	writeRawCheckConfig(t, dir, "rules:\n  - source: ./rules/\n    scope: local\n  - source: ./lib/\n    scope: global\n"+
+	writeRawCheckConfig(t, dir, "rules:\n  - source: ./rules/\n    scope: global\n  - source: ./lib/\n    scope: global\n"+
 		"evaluator:\n  provider: claude\n  effort: low\ncache:\n  ttl: 24h\n")
 	p := &recordingProvider{}
 	stubEvalProvider(t, p, nil)

@@ -57,7 +57,7 @@ func TestCheckTriage(t *testing.T) {
 // triageConfigYAML is a check config with evaluator.triage set to triage
 // (YAML under triage:, "" for no triage) and provider.
 func triageConfigYAML(provider, triage string) string {
-	cfg := "rules:\n  - source: ./rules/\n    scope: local\nevaluator:\n  provider: " + provider + "\n"
+	cfg := "rules:\n  - source: ./rules/\n    scope: global\nevaluator:\n  provider: " + provider + "\n"
 	if triage != "" {
 		cfg += "  triage:\n" + triage
 	}
@@ -347,7 +347,7 @@ func TestVerifyDryRunJudgesProviderName(t *testing.T) {
 			allowAnyConfig(t)
 			t.Setenv("ANTHROPIC_API_KEY", "")
 			dir := setupVerifyRepo(t, "claude")
-			writeRawCheckConfig(t, dir, "rules:\n  - source: ./rules/\n    scope: local\nevaluator:\n  provider: "+tc.provider+"\n")
+			writeRawCheckConfig(t, dir, "rules:\n  - source: ./rules/\n    scope: global\nevaluator:\n  provider: "+tc.provider+"\n")
 			out, err := runVerifyCmd(t, "TST-001", "--project", dir, "--dry-run")
 			assertExit(t, err, tc.wantExit)
 			if tc.wantExit == exitConfig {
