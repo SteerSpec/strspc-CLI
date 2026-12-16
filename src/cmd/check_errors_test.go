@@ -39,7 +39,7 @@ func TestCheckConfigLoadErrors(t *testing.T) {
 		{"unparsable YAML", "rules: [\n", "parsing config.yaml", false},
 		{"unknown scope", "rules:\n  - source: ./rules/\n    scope: everywhere\n" + tail, "/rules/0/scope", false},
 		{"unknown scope past the schema", "rules:\n  - source: ./rules/\n    scope: everywhere\n" + tail, "invalid scope", true},
-		{"bad cache ttl", "rules:\n  - source: ./rules/\n    scope: local\n" + tail + "cache:\n  ttl: forever\n", "parsing cache.ttl", false},
+		{"bad cache ttl", "rules:\n  - source: ./rules/\n    scope: global\n" + tail + "cache:\n  ttl: forever\n", "parsing cache.ttl", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -195,7 +195,7 @@ func TestCheckCacheStates(t *testing.T) {
 			"TST-001": {Verdict: ruleeval.Compliant, Explanation: "ok"},
 		}}}
 		stubEvalProvider(t, p, nil)
-		cfg := "rules:\n  - source: ./rules/\n    scope: local\nevaluator:\n  provider: claude\ncache:\n  ttl: 1ns\nfail_on: [I]\n"
+		cfg := "rules:\n  - source: ./rules/\n    scope: global\nevaluator:\n  provider: claude\ncache:\n  ttl: 1ns\nfail_on: [I]\n"
 		writeRawCheckConfig(t, dir, cfg)
 		if _, err := runCheckCmd(t, dir, "--diff-file", diff); exitCodeOf(err) != exitOK {
 			t.Fatalf("first run: %v", err)
@@ -442,7 +442,9 @@ func (p *entityFailingProvider) Evaluate(ctx context.Context, req ruleeval.EvalR
 // it failed under: the RE002 naming the shared ID can't stand for it.
 func TestCheckSharedIDJudgedInOneRealmOnly(t *testing.T) {
 	dir, diff := setupInheritProject(t, "claude", "./rules/")
-	writeRawCheckConfig(t, dir, "rules:\n  - source: ./rules/\n    scope: local\n  - source: ./lib/\n    scope: local\n"+
+	// lib/ local: its own copy of ACCT-002, out of the diff, is not
+	// applicable by scope, and the inherited copy under SAVACCT is sent.
+	writeRawCheckConfig(t, dir, "rules:\n  - source: ./rules/\n    scope: global\n  - source: ./lib/\n    scope: local\n"+
 		"evaluator:\n  provider: claude\n  effort: low\ncache:\n  ttl: 24h\nfail_on: [I]\n")
 	writeInheritEntity(t, filepath.Join(dir, "rules"), "SAVACCT", "dev.lib:ACCT", inheritRule{id: "SAVACCT-001", state: "P"})
 	stubEvalProvider(t, &entityFailingProvider{entityID: "SAVACCT", ruleID: "ACCT-002"}, nil)

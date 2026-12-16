@@ -46,12 +46,12 @@ func TestResolveDiffSourcePrecedence(t *testing.T) {
 
 func TestGitDiffArgs(t *testing.T) {
 	got := strings.Join(gitDiffArgs(".", "HEAD"), " ")
-	want := "diff --no-color --no-ext-diff -U3 --diff-filter=ACMR HEAD -- . :(exclude,literal).strspc :(exclude,literal)rules :(exclude,literal).beads/issues.jsonl"
+	want := "diff --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ -U3 --diff-filter=ACMR HEAD -- . :(exclude,literal).strspc :(exclude,literal)rules :(exclude,literal).beads/issues.jsonl"
 	if got != want {
 		t.Errorf("root args:\n got %s\nwant %s", got, want)
 	}
 	got = strings.Join(gitDiffArgs("svc/api", "--cached"), " ")
-	want = "diff --no-color --no-ext-diff -U3 --diff-filter=ACMR --cached -- :(literal)svc/api :(exclude,literal)svc/api/.strspc :(exclude,literal)svc/api/rules :(exclude,literal)svc/api/.beads/issues.jsonl"
+	want = "diff --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ -U3 --diff-filter=ACMR --cached -- :(literal)svc/api :(exclude,literal)svc/api/.strspc :(exclude,literal)svc/api/rules :(exclude,literal)svc/api/.beads/issues.jsonl"
 	if got != want {
 		t.Errorf("subdir args:\n got %s\nwant %s", got, want)
 	}
@@ -167,6 +167,27 @@ func TestCollectDiffHead(t *testing.T) {
 	assertFiles(t, diff, "b.go", "c.go")
 	if !strings.Contains(diff, "+func B() {}") {
 		t.Errorf("expected unified diff body, got:\n%s", diff)
+	}
+}
+
+// The diff keeps git's default a/ and b/ prefixes whatever the repository's
+// diff.mnemonicPrefix or diff.noprefix say: the evaluator reads its paths in
+// that form (SPCFGSRC-005).
+func TestCollectDiffDefaultPrefixes(t *testing.T) {
+	for _, cfg := range [][2]string{{"diff.mnemonicPrefix", "true"}, {"diff.noprefix", "true"}} {
+		t.Run(cfg[0], func(t *testing.T) {
+			dir := newDiffRepo(t)
+			gitRun(t, dir, "config", cfg[0], cfg[1])
+			diff, err := collectDiff(context.Background(), dir, ".", diffSource{Kind: diffFromHead})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range []string{"diff --git a/b.go b/b.go", "--- a/b.go", "+++ b/b.go"} {
+				if !strings.Contains(diff, want) {
+					t.Errorf("diff lacks %q:\n%s", want, diff)
+				}
+			}
+		})
 	}
 }
 

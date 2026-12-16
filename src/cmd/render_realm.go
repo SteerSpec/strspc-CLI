@@ -171,7 +171,8 @@ func (c *chainResolver) resolve(root locatedRealm) (map[string]render.Chain, err
 	if err := checkDependencySources(root.dir, root.RealmFile, &dirSet{}); err != nil {
 		return nil, fmt.Errorf("realm %s: %w", root.Realm.ID, err)
 	}
-	out, res := realmresolve.New(realmresolve.WithCacheDir(cacheDir)).Resolve(c.ctx, root.RealmFile, root.dir)
+	opts := append(managerSourceRoot(root.dir, ""), realmresolve.WithCacheDir(cacheDir))
+	out, res := realmresolve.New(opts...).Resolve(c.ctx, root.RealmFile, root.dir)
 	for _, d := range res.Diagnostics {
 		if d.Severity == result.Error {
 			writeWarning(c.errW, "realm %s: %s: %s", root.Realm.ID, d.Code, d.Message)

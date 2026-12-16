@@ -351,7 +351,9 @@ func setupCheckProject(t *testing.T, provider string, failOn []string) (dir, dif
 	return dir, diffFile
 }
 
-// writeCheckConfig writes .strspc/config.yaml under dir.
+// writeCheckConfig writes .strspc/config.yaml under dir. The source has scope
+// global: the diffs of the tests change files outside it, where the rules of
+// a local source are not applicable without a request (SPCFGSRC-005).
 func writeCheckConfig(t *testing.T, dir, source, provider string, failOn, evaluateOn []string) {
 	t.Helper()
 	strspcDir := filepath.Join(dir, ".strspc")
@@ -359,7 +361,7 @@ func writeCheckConfig(t *testing.T, dir, source, provider string, failOn, evalua
 		t.Fatal(err)
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "rules:\n  - source: %s\n    scope: local\n", source)
+	fmt.Fprintf(&b, "rules:\n  - source: %s\n    scope: global\n", source)
 	fmt.Fprintf(&b, "evaluator:\n  provider: %s\n  effort: low\n", provider)
 	b.WriteString("cache:\n  ttl: 24h\n")
 	if len(failOn) > 0 {

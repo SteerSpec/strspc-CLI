@@ -117,12 +117,15 @@ exit 2, also with `--static-only`:
 | `RR015` | An `overrides` target isn't a rule of an inherited entity |
 | `RR017` | A `supersedes`, `extends` or `related` note of a live rule names a Realm that isn't declared |
 | `RR018` | Such a note names a known Realm that holds no such rule |
+| `RR028` | A Published or Implemented rule overrides a rule that is Draft in an inherited entity (RUL-028) |
+| `RR029` | A rule overrides a rule of an inherited entity that itself declares `overrides` (RUL-026) |
+| `RR030` | A local dependency `source` names a directory outside its root: the innermost git repository holding the declaring realm, or, outside any repository, the project directory |
 
 These are warnings:
 
 | Code | Warning |
 | ---- | ------- |
-| `RR016` | An overridden rule isn't Published or Implemented, so the override has no effect |
+| `RR016` | An overridden rule isn't Published or Implemented, so the override has no effect. A Draft override of a Draft rule; a Published or Implemented one is `RR028` |
 | `RR027` | A Published or Implemented override targets a rule an entity in between already overrides, so it replaces nothing (RUL-040) |
 | `RR019` | A note or a rule body names a rule that isn't live: Abandoned, Retired, Terminated or superseded (RUL-032) |
 | `RR020` | A rule body names a Realm that isn't declared |

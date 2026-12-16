@@ -175,9 +175,12 @@ func ensureRemoteBranch(ctx context.Context, repoDir, branch string) (string, er
 // context of 3, no colour or external drivers, only added, copied, modified
 // and renamed files, restricted to subDir minus the excludes. Pathspecs are
 // literal so that a project directory such as `svc[1]` is neither read as a
-// glob nor confused with a sibling `svc1`.
+// glob nor confused with a sibling `svc1`. The a/ and b/ prefixes are set
+// whatever diff.mnemonicPrefix or diff.noprefix say: the evaluator reads the
+// paths of the diff in that form, to tell which local source's directory it
+// touches (SPCFGSRC-005).
 func gitDiffArgs(subDir string, rangeArgs ...string) []string {
-	args := []string{"diff", "--no-color", "--no-ext-diff", "-U3", "--diff-filter=ACMR"}
+	args := []string{"diff", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", "-U3", "--diff-filter=ACMR"}
 	args = append(args, rangeArgs...)
 	if subDir == "" {
 		subDir = "."

@@ -109,6 +109,15 @@ requires a later `rule_set.timestamp` when the version rises; `lint` reports a t
 as `YYYY-MM-DDThh:mm:ssZ` as RL053 (RSTVRS-006). Changing an `applies_to` note once its rule has
 left Draft is RD036 (NTE-048).
 
+**Supersession.** `lint` reports, as errors, a `supersedes` that names a Draft or Abandoned rule of the
+entity (RL054, RUL-033), a rule that supersedes itself, directly or through others (RL055,
+RUL-034), and a Published rule that a Published, Implemented, Retired or Terminated rule supersedes
+(RL056, RULST-014): promoting the new rule leaves the old one Published.
+
+**Manifest notices.** `realm validate` reports, as Info that `--strict` keeps Info, two
+`realm.contributors` entries with the same `github_id` (RM036) and a `realm.json` without a `hash`
+(RM037, RLMMNFST-013), which `strspc realm rehash` adds.
+
 **Core realm.** The core realm defines the schemas, so it has nothing to pin. Pass `--core` to validate
 it against its own `_schema/`:
 

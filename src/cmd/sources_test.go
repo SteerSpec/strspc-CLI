@@ -695,7 +695,7 @@ func TestSourcesLocalWorkingDirectory(t *testing.T) {
 // only an evaluating run opens it; this one evaluates.
 func TestSourcesLocalCoversTheEvaluationCache(t *testing.T) {
 	dir := setupSourcesProject(t)
-	writeRawCheckConfig(t, dir, "rules:\n  - source: ./rules/\n    scope: local\nevaluator:\n  provider: claude\n  effort: low\nevaluate_on: [D, P, I]\n")
+	writeRawCheckConfig(t, dir, "rules:\n  - source: ./rules/\n    scope: global\nevaluator:\n  provider: claude\n  effort: low\nevaluate_on: [D, P, I]\n")
 	diff := filepath.Join(dir, "change.diff")
 	writeText(t, diff, checkDiff)
 	t.Setenv("ANTHROPIC_API_KEY", "test-key")
