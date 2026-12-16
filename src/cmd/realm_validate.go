@@ -40,11 +40,15 @@ var newRealmValidator = func(dir string, strict, recursive, core bool, schemaOpt
 // fetcher also gets schemaOpts, and deps fetches the realm's dependencies: doctor
 // passes ones that never reach the network.
 func buildRealmValidator(dir string, strict, recursive, core bool, schemaOpts []schema.Option, deps realmlint.DependencyFetcher) *realmValidatorSet {
+	// A target qualified with a Realm of the tree reads as the bare ID
+	// (RL016 to RL018), for the files linted one by one too.
+	realmIDs := treeRealmIDs(dir)
 	linters := func(opts []schema.Option, extra ...rulelint.Option) (*schema.Fetcher, *rulelint.Linter) {
 		fetcher := newSchemaFetcher(append(slices.Clone(opts), schemaOpts...)...)
 		return fetcher, rulelint.New(append([]rulelint.Option{
 			rulelint.WithSchemaFetcher(fetcher),
 			rulelint.WithStrict(strict),
+			rulelint.WithRealmIDs(realmIDs...),
 		}, extra...)...)
 	}
 	// A sub-realm that pins core under a parent that doesn't is checked only
