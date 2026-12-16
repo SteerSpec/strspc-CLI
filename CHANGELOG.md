@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.58.1](https://github.com/SteerSpec/strspc-CLI/compare/v1.58.0...v1.58.1) (2026-12-16)
+
+
+### Bug Fixes
+
+* **realm:** resolve sub-realms and local rule sources inside the repository ([#550](https://github.com/SteerSpec/strspc-CLI/issues/550)) ([9da3d6c](https://github.com/SteerSpec/strspc-CLI/commit/9da3d6cbba932d80d9b05e3f7890353651c88628))
+
 ## [1.58.0](https://github.com/SteerSpec/strspc-CLI/compare/v1.57.2...v1.58.0) (2026-12-16)
 
 
