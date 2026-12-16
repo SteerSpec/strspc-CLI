@@ -1413,7 +1413,10 @@ func TestFlagProviderNameMatchesFactory(t *testing.T) {
 	}
 }
 
-func TestCheckDiffFileExcludesRulesAndConfig(t *testing.T) {
+// The rule files and the Configuration are part of the project a global
+// source governs (SPCFGSRC-004), so they reach the evaluator; only the beads
+// tracker's export, which is tracker state, is left out.
+func TestCheckDiffFileExcludesOnlyTrackerExport(t *testing.T) {
 	dir, _ := setupCheckProject(t, "claude", []string{"I"})
 	mixed := checkDiff +
 		"diff --git a/.strspc/config.yaml b/.strspc/config.yaml\n--- a/.strspc/config.yaml\n+++ b/.strspc/config.yaml\n@@ -1 +1 @@\n-x\n+y\n" +
@@ -1431,8 +1434,9 @@ func TestCheckDiffFileExcludesRulesAndConfig(t *testing.T) {
 	_, err := runCheckCmd(t, dir, "--diff-file", diff, "--no-cache")
 	assertExit(t, err, exitOK)
 	seen := p.seenDiff()
-	if !strings.Contains(seen, "src/main.go") || strings.Contains(seen, ".strspc/") || strings.Contains(seen, "rules/TST.json") || strings.Contains(seen, ".beads/issues.jsonl\n") {
-		t.Errorf("provider saw an unfiltered diff:\n%s", seen)
+	if !strings.Contains(seen, "src/main.go") || !strings.Contains(seen, ".strspc/config.yaml") || !strings.Contains(seen, "rules/TST.json") ||
+		strings.Contains(seen, ".beads/issues.jsonl\n") {
+		t.Errorf("provider saw the wrong diff:\n%s", seen)
 	}
 	// Only the tracker's export is excluded: its hooks are code, and a file
 	// that merely starts with the export's name is not the export.

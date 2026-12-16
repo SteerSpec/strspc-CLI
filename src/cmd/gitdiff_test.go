@@ -46,18 +46,43 @@ func TestResolveDiffSourcePrecedence(t *testing.T) {
 
 func TestGitDiffArgs(t *testing.T) {
 	got := strings.Join(gitDiffArgs(".", "HEAD"), " ")
-	want := "diff --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ -U3 --diff-filter=ACMR HEAD -- . :(exclude,literal).strspc :(exclude,literal)rules :(exclude,literal).beads/issues.jsonl"
+	want := "diff --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ -U3 --diff-filter=ACMR HEAD -- . :(exclude,literal).beads/issues.jsonl"
 	if got != want {
 		t.Errorf("root args:\n got %s\nwant %s", got, want)
 	}
 	got = strings.Join(gitDiffArgs("svc/api", "--cached"), " ")
-	want = "diff --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ -U3 --diff-filter=ACMR --cached -- :(literal)svc/api :(exclude,literal)svc/api/.strspc :(exclude,literal)svc/api/rules :(exclude,literal)svc/api/.beads/issues.jsonl"
+	want = "diff --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ -U3 --diff-filter=ACMR --cached -- :(literal)svc/api :(exclude,literal)svc/api/.beads/issues.jsonl"
 	if got != want {
 		t.Errorf("subdir args:\n got %s\nwant %s", got, want)
 	}
 }
 
+// withExcludes sets diffExcludes for the test. The exclusion mechanics are
+// tested with more paths than the one excluded by default, the tracker's
+// export, so that each form of path is covered.
+func withExcludes(t *testing.T, excludes ...string) {
+	t.Helper()
+	orig := diffExcludes
+	t.Cleanup(func() { diffExcludes = orig })
+	diffExcludes = excludes
+}
+
+// mechanicsExcludes are the paths the exclusion mechanics tests exclude.
+var mechanicsExcludes = []string{".strspc", "rules", ".beads/issues.jsonl"}
+
+// The rule files and the Configuration are in the diff; the tracker's export
+// is not (SPCFGSRC-004).
+func TestCollectDiffKeepsRulesAndConfig(t *testing.T) {
+	dir := newDiffRepo(t)
+	diff, err := collectDiff(context.Background(), dir, ".", diffSource{Kind: diffFromHead})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertFiles(t, diff, ".strspc/config.yaml", "b.go", "c.go", "rules/R.json")
+}
+
 func TestCollectDiffLiteralProjectName(t *testing.T) {
+	withExcludes(t, mechanicsExcludes...)
 	dir := newDiffRepo(t)
 	writeFile(t, dir, "svc[1]/x.go", "package svc\n")
 	writeFile(t, dir, "svc[1]/.strspc/config.yaml", "rules: []\n")
@@ -158,6 +183,7 @@ func assertFiles(t *testing.T, diff string, want ...string) {
 }
 
 func TestCollectDiffHead(t *testing.T) {
+	withExcludes(t, mechanicsExcludes...)
 	dir := newDiffRepo(t)
 	diff, err := collectDiff(context.Background(), dir, ".", diffSource{Kind: diffFromHead})
 	if err != nil {
@@ -201,6 +227,7 @@ func TestCollectDiffStaged(t *testing.T) {
 }
 
 func TestCollectDiffBaseUsesMergeBase(t *testing.T) {
+	withExcludes(t, mechanicsExcludes...)
 	dir := newDiffRepo(t)
 	diff, err := collectDiff(context.Background(), dir, ".", diffSource{Kind: diffFromBase, Ref: "main"})
 	if err != nil {
@@ -220,6 +247,7 @@ func TestCollectDiffBaseInvalidRef(t *testing.T) {
 }
 
 func TestCollectDiffPRUsesStubbedBase(t *testing.T) {
+	withExcludes(t, mechanicsExcludes...)
 	dir := newDiffRepo(t)
 	orig := resolvePRBase
 	t.Cleanup(func() { resolvePRBase = orig })
@@ -282,6 +310,7 @@ func TestCollectDiffFile(t *testing.T) {
 }
 
 func TestCollectDiffSubdirRestrictsAndExcludes(t *testing.T) {
+	withExcludes(t, mechanicsExcludes...)
 	dir := newDiffRepo(t)
 	writeFile(t, dir, "svc/x.go", "package svc\n")
 	writeFile(t, dir, "svc/rules/R.json", "{}\n")
@@ -318,6 +347,7 @@ func TestRepoRelative(t *testing.T) {
 }
 
 func TestFilterDiff(t *testing.T) {
+	withExcludes(t, mechanicsExcludes...)
 	section := func(p string) string {
 		return "diff --git a/" + p + " b/" + p + "\n--- a/" + p + "\n+++ b/" + p + "\n@@ -1 +1 @@\n-a\n+b\n"
 	}
@@ -528,6 +558,7 @@ func TestCollectDiffPRErrors(t *testing.T) {
 }
 
 func TestCollectDiffGitHubBaseRef(t *testing.T) {
+	withExcludes(t, mechanicsExcludes...)
 	dir := newDiffRepo(t)
 	// origin/main already tracked: no fetch is needed, and there is no origin.
 	gitRun(t, dir, "update-ref", "refs/remotes/origin/main", "main")
@@ -551,6 +582,7 @@ func TestCollectDiffOutsideARepository(t *testing.T) {
 }
 
 func TestGitDiffArgsEmptySubDir(t *testing.T) {
+	withExcludes(t, mechanicsExcludes...)
 	got := strings.Join(gitDiffArgs("", "HEAD"), " ")
 	if !strings.Contains(got, "HEAD -- . :(exclude,literal).strspc :(exclude,literal)rules") {
 		t.Errorf("gitDiffArgs(\"\") = %s, want the repository root", got)

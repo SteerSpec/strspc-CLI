@@ -92,13 +92,15 @@ func resolveDiffSource(f diffFlags, getenv func(string) string) diffSource {
 // tests can stub the gh CLI.
 var resolvePRBase = prBaseSHA
 
-// diffExcludes are paths that are never evaluated: the Configuration itself,
-// the project's own rule files (lint and diff cover those) and the beads
-// issue tracker's export, which is task state, not code, and can be stale
-// (an open issue read as evidence that a rule isn't met). Only the export is
-// excluded: the rest of .beads/, such as the git hooks it installs, is code
-// and stays evaluated. A directory pathspec matches everything beneath it.
-var diffExcludes = []string{".strspc", "rules", ".beads/issues.jsonl"}
+// diffExcludes are paths that are never evaluated. A source of scope global
+// governs every file of the project (SPCFGSRC-004), its rule files under
+// rules/ and .strspc/config.yaml included, so those are evaluated; an edited
+// rule also goes with the diff as context (ruleeval.WithRuleFiles). Only the
+// beads issue tracker's export is excluded: it is tracker state, not project
+// content, and can be stale (an open issue read as evidence that a rule isn't
+// met). The rest of .beads/, such as the git hooks it installs, is code and
+// stays evaluated. A directory pathspec matches everything beneath it.
+var diffExcludes = []string{".beads/issues.jsonl"}
 
 // collectDiff produces the unified diff for src. Git commands run from
 // repoDir so that paths in the diff are repository-relative; subDir (also

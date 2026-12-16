@@ -125,11 +125,11 @@ func TestCollectTreeFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(pathsOf(all), ","); got != "docs/notes.md,src/main.go" || len(skipped) != 0 {
-		t.Fatalf("files = %s, skipped %v; want docs and src only (untracked, .strspc/, rules/ and .beads/ are not read)", got, skipped)
+	if got := strings.Join(pathsOf(all), ","); got != ".strspc/config.yaml,docs/notes.md,rules/TST.json,src/main.go" || len(skipped) != 0 {
+		t.Fatalf("files = %s, skipped %v; want the tracked files but the tracker's export (untracked and .beads/issues.jsonl are not read)", got, skipped)
 	}
-	if all[1].Content != "package main\n\nfunc main() {}\n" {
-		t.Errorf("content = %q", all[1].Content)
+	if all[3].Content != "package main\n\nfunc main() {}\n" {
+		t.Errorf("content = %q", all[3].Content)
 	}
 
 	// Uncommitted edits to tracked files are read.
@@ -188,7 +188,7 @@ func TestCollectTreeFilesSkips(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(pathsOf(files), ","); got != "docs/notes.md,src/main.go" {
+	if got := strings.Join(pathsOf(files), ","); got != ".strspc/config.yaml,docs/notes.md,rules/TST.json,src/main.go" {
 		t.Errorf("files = %s", got)
 	}
 	got := make([]string, len(skipped))
@@ -422,15 +422,15 @@ func TestRuleVerifyReportsEachVerdict(t *testing.T) {
 	if len(vo.FilesHash) != 64 || vo.AuditPrompt != "test/audit" {
 		t.Errorf("files hash %q, audit prompt %q", vo.FilesHash, vo.AuditPrompt)
 	}
-	if vo.Estimate.Files != 2 {
-		t.Errorf("files = %d, want 2 (untracked, .strspc/, rules/ and .beads/ are not read)", vo.Estimate.Files)
+	if vo.Estimate.Files != 4 {
+		t.Errorf("files = %d, want 4 (untracked and .beads/issues.jsonl are not read)", vo.Estimate.Files)
 	}
 	for _, d := range vo.Diagnostics {
 		if d.Code == ruleeval.CodeViolated {
 			t.Errorf("RE001 duplicates the per-rule report: %+v", d)
 		}
 	}
-	if seen := strings.Join(stub.seenFiles(), ","); seen != "docs/notes.md,src/main.go" || stub.seenDiff() != "" {
+	if seen := strings.Join(stub.seenFiles(), ","); seen != ".strspc/config.yaml,docs/notes.md,rules/TST.json,src/main.go" || stub.seenDiff() != "" {
 		t.Errorf("provider audited %q (diff %q), want the tracked files and no diff", seen, stub.seenDiff())
 	}
 }
@@ -454,7 +454,7 @@ func TestRuleVerifySubdirSourceLabel(t *testing.T) {
 	if len(sources) != 1 || sources[0] != "svc/rules/" {
 		t.Errorf("sources = %q, want [svc/rules/]", sources)
 	}
-	if seen := stub.seenFiles(); len(seen) != 1 || seen[0] != "svc/main.go" {
+	if seen := stub.seenFiles(); len(seen) != 3 || seen[1] != "svc/main.go" {
 		t.Errorf("file paths should be repository-relative: %q", seen)
 	}
 }
@@ -529,13 +529,13 @@ func TestRuleVerifyDryRunSendsNothing(t *testing.T) {
 	out, err := runVerifyCmd(t, "TST-001", "--project", dir, "--dry-run", "--format", "json")
 	assertExit(t, err, exitOK)
 	vo := decodeVerify(t, out)
-	if !vo.DryRun || !vo.OK || vo.Provider != "" || vo.Estimate.Files != 2 || vo.Estimate.EstRequests != 2 || len(vo.Rules) != 0 {
+	if !vo.DryRun || !vo.OK || vo.Provider != "" || vo.Estimate.Files != 4 || vo.Estimate.EstRequests != 2 || len(vo.Rules) != 0 {
 		t.Errorf("dry run report = %+v", vo)
 	}
 
 	human, err := runVerifyCmd(t, "TST-001", "--project", dir, "--dry-run")
 	assertExit(t, err, exitOK)
-	for _, want := range []string{"Scope: all tracked files: 2 file(s)", "src", "Dry run: nothing was sent"} {
+	for _, want := range []string{"Scope: all tracked files: 4 file(s)", "src", "Dry run: nothing was sent"} {
 		if !strings.Contains(human, want) {
 			t.Errorf("dry run output missing %q:\n%s", want, human)
 		}
@@ -917,8 +917,8 @@ func TestRuleVerifyExclude(t *testing.T) {
 	out, err := runVerifyCmd(t, "TST-001", "--project", dir, "--dry-run", "--format", "json", "--exclude", "**/*_test.go", "--exclude", "docs")
 	assertExit(t, err, exitOK)
 	vo := decodeVerify(t, out)
-	if vo.Estimate.Files != 1 || vo.Scope != "all tracked files excluding **/*_test.go, docs" {
-		t.Errorf("files = %d, scope = %q; want only src/main.go", vo.Estimate.Files, vo.Scope)
+	if vo.Estimate.Files != 3 || vo.Scope != "all tracked files excluding **/*_test.go, docs" {
+		t.Errorf("files = %d, scope = %q; want src/main.go, rules/TST.json and .strspc/config.yaml", vo.Estimate.Files, vo.Scope)
 	}
 
 	_, err = runVerifyCmd(t, "TST-001", "--project", dir, "--dry-run", "--exclude", "/abs")
@@ -1014,7 +1014,7 @@ func TestRuleVerifyReportsSkippedFiles(t *testing.T) {
 	out, err := runVerifyCmd(t, "TST-001", "--project", dir, "--dry-run", "--format", "json")
 	assertExit(t, err, exitOK)
 	vo := decodeVerify(t, out)
-	if len(vo.Skipped) != 1 || vo.Skipped[0] != (skippedFile{Path: "logo.png", Reason: skipBinary}) || vo.Estimate.Files != 2 {
+	if len(vo.Skipped) != 1 || vo.Skipped[0] != (skippedFile{Path: "logo.png", Reason: skipBinary}) || vo.Estimate.Files != 4 {
 		t.Errorf("skipped = %+v, files = %d", vo.Skipped, vo.Estimate.Files)
 	}
 	human, err := runVerifyCmd(t, "TST-001", "--project", dir, "--dry-run")

@@ -124,7 +124,7 @@ func TestRuleVerifyDryRunOpenAINoEstimate(t *testing.T) {
 	assertExit(t, err, exitOK)
 	vo := decodeVerify(t, out)
 	est := vo.Estimate
-	if est.Files != 2 || est.EstRequests != 0 || est.EstParts != 0 || !strings.Contains(est.NoEstimate, "openai") {
+	if est.Files != 4 || est.EstRequests != 0 || est.EstParts != 0 || !strings.Contains(est.NoEstimate, "openai") {
 		t.Errorf("estimate = %+v", est)
 	}
 	human, err := runVerifyCmd(t, "TST-001", "--project", dir, "--dry-run")

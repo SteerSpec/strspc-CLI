@@ -45,7 +45,8 @@ func TestRuleVerifyLocalSourceOutOfScope(t *testing.T) {
 	}}}
 	stubEvalProvider(t, stub, nil)
 
-	out, err := runVerifyCmd(t, "TST-001", "TST-002", "--project", dir, "--format", "json")
+	// --path src leaves rules/, the local source's directory, out of the file set.
+	out, err := runVerifyCmd(t, "TST-001", "TST-002", "--project", dir, "--path", "src", "--format", "json")
 	assertExit(t, err, exitOK)
 	vo := decodeVerify(t, out)
 	for id, v := range verdictsOf(&vo) {

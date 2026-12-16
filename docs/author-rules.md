@@ -151,11 +151,10 @@ every rule is then judged on all of it, so a rule spanning files is judged on th
 each file holds is kept in `.strspc/cache.db` (`--no-cache` skips it), so a rerun reads only the
 files that changed. An audit that fits one request isn't cached.
 
-As with `strspc check`, files under `.strspc/` and `rules/`, and `.beads/issues.jsonl`, are never read, even when `--path` matches
-them: the configuration and the project's own rule files are covered by `lint` and `diff`, and the beads
-tracker's export is task state that can be out of date, not code. The rest of `.beads/`, such as its git
-hooks, is read. A rule
-about those files can't be verified this way. Untracked, deleted, symlinked and binary files aren't
+As with `strspc check`, the rule files under `rules/` and `.strspc/config.yaml` are read like any
+other file (SPCFGSRC-004), so a rule about rule files can be verified. Only `.beads/issues.jsonl` is
+never read, even when `--path` matches it: the beads tracker's export is tracker state that can be out
+of date, not project content. The rest of `.beads/`, such as its git hooks, is read. Untracked, deleted, symlinked and binary files aren't
 read either; the report lists those it skipped. Tracked in
 [#291](https://github.com/SteerSpec/strspc-CLI/issues/291).
 

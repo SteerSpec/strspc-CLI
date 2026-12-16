@@ -32,8 +32,13 @@ strspc check --format github                 # ::error/::warning annotations + $
 | `--verbose` | Print resolution, diff, cache and token-usage details to stderr |
 
 Diff selection precedence: `--diff-file` > `--staged` > `--pr` > `--base` > `$GITHUB_BASE_REF`
-(`origin/<ref>`, fetched when missing) > working tree vs HEAD. Files under `.strspc/` and `rules/`, and `.beads/issues.jsonl`, are
-never evaluated. The check only writes inside `.strspc/` (`cache/`, `cache.db`).
+(`origin/<ref>`, fetched when missing) > working tree vs HEAD. A source of scope `global` governs
+every file of the project (SPCFGSRC-004), so the rule files under `rules/` and `.strspc/config.yaml`
+are evaluated like any other file. A rule the diff edits, its body or one of its Notes, goes with the
+diff as context, with its body and every Note as the diff leaves them, and is not judged itself; for
+`--staged` that is the staged content, otherwise the working tree. Only `.beads/issues.jsonl`, the
+beads tracker's export, is never evaluated: it is tracker state, not project content. The check only
+writes inside `.strspc/` (`cache/`, `cache.db`).
 
 | Exit code | Meaning |
 | --------- | ------- |
