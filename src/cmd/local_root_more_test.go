@@ -251,7 +251,7 @@ func TestRealPathTargetDotDot(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Logf("target stored for %s: %q", name, stored)
-			if runtime.GOOS == "windows" && !strings.Contains(stored, "..") {
+			if runtime.GOOS == "windows" && !slices.Contains(splitPath(stored), "..") {
 				// Windows stores an absolute target already normalized,
 				// its .. collapsed as written (<repo>\x for abs-link), and
 				// that is the path it opens, so it is inside. A relative
