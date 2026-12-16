@@ -36,7 +36,7 @@ func checkValidatedRealm(dir string) (*entity.RealmFile, error) {
 // (RR013 to RR025). A dependency it can't reach is a warning; with strict,
 // the resolver's warnings are errors, as the linters' are.
 func resolveValidatedRealm(ctx context.Context, dir string, rf *entity.RealmFile, strict bool) *result.Result {
-	var opts []realmresolve.Option
+	opts := managerSourceRoot(dir, "")
 	// Without a user cache, a remote dependency can't be fetched: RR012,
 	// a warning below, rather than a failed validation of a local realm.
 	if cacheDir, err := os.UserCacheDir(); err == nil {

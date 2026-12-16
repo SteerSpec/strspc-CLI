@@ -554,7 +554,7 @@ func contentLines(content string) []string {
 // runVerifyEvaluation audits the files and reports one verdict per rule.
 func (r *verifyRun) runVerifyEvaluation(est *verifyEstimate) error {
 	rec := newVerdictRecorder()
-	obs := &checkObserver{}
+	obs := &checkObserver{rec: rec}
 	ctx, cancel := context.WithCancel(r.ctx)
 	defer cancel()
 	obs.cancel = cancel
@@ -593,6 +593,9 @@ func (r *verifyRun) runVerifyEvaluation(est *verifyEstimate) error {
 	usage := evaluator.Usage()
 	r.verbosef("usage: %d request(s), %d input / %d output tokens, cache read %d / write %d",
 		usage.Requests, usage.InputTokens, usage.OutputTokens, usage.CacheReadTokens, usage.CacheWriteTokens)
+	if n := obs.outOfScopeCount(); n > 0 {
+		r.verbosef("%d rule(s) not applicable by scope, decided without the provider: their local source's directory holds none of the files", n)
+	}
 
 	if unavailable := obs.unavailableErr(); unavailable != nil {
 		return r.verifyFail(exitUnavailable, fmt.Errorf("provider %q unavailable: %w", r.providerName, unavailable))
@@ -942,6 +945,14 @@ func (v *verdictRecorder) record(entityID, ruleID string, resp *ruleeval.EvalRes
 	if resp != nil && verdictRank(resp.Verdict) > 0 {
 		v.judged[k] = true
 	}
+}
+
+// recordDecided records resp, a verdict the evaluator decided itself without
+// the provider (EventOutOfScope), as the provider's verdicts are recorded:
+// the rule counts as judged, with that verdict.
+func (v *verdictRecorder) recordDecided(entityID, ruleID string, resp *ruleeval.EvalResponse) {
+	v.put(ruleID, resp)
+	v.record(entityID, ruleID, resp)
 }
 
 // wasJudged reports whether the rule of entity was sent and judged, and

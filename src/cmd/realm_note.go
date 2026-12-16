@@ -75,44 +75,21 @@ func checkNoExclusionNames(rf *entity.RealmFile, id, verb string) error {
 		verb, id, len(ids), coverageCell(strings.Join(ids, ", ")))
 }
 
-// exclusionStandardRealm reads the Standard Realm that the Standard Reference
-// named by ref, an exclusion's <id>:<clause>, links, so that AddRealmNote
-// refuses a clause outside its clause list (STDREF-031). The link is resolved
-// the same way realm validate resolves it when run on dir (RM035). It returns
-// nil, and no error, when there is nothing to read: a ref AddRealmNote refuses
-// itself (NTE-034), or a link no Realm of the tree declares (RM026). An error
-// says the Standard Realm was there to read but couldn't be.
-func exclusionStandardRealm(ctx context.Context, dir string, rf *entity.RealmFile, ref string) (*entity.StandardRealm, error) {
-	if entity.CheckExclusionRef(ref, rf.Realm.Standards) != nil {
-		return nil, nil
-	}
-	id, _, _ := strings.Cut(ref, ":")
-	realmID := entity.FindStandard(rf.Realm.Standards, id).Realm
-	for _, r := range linkScope(dir) {
-		for _, dep := range r.rf.Dependencies {
-			if dep.RealmID != realmID {
-				continue
-			}
-			sr, err := loadLinkedStandardRealm(ctx, r, dep)
-			if err != nil {
-				return nil, fmt.Errorf("standard realm %s: %w", printableRealmID(realmID), err)
-			}
-			return sr, nil
+// standardRealmLoader returns the loader entityops.AddRealmNoteAt asks for the
+// Standard Realm that the pin it resolved, as RM035 does, holds, so that a
+// clause outside its clause list is refused (STDREF-031). A Standard Realm
+// that can't be read gives no clause list: warn says so, naming ref, and the
+// clause is left to realm validate (RM035).
+func standardRealmLoader(ctx context.Context, ref string, warn func(format string, args ...any)) entityops.StandardRealmLoader {
+	return func(r entity.TreeRealm, dep entity.RealmDep) *entity.StandardRealm {
+		sr, err := loadLinkedStandardRealm(ctx, treeRealm{r.Dir, r.Manifest}, dep)
+		if err != nil {
+			warn("standard realm %s: %v: the clause of %s is not checked against its clause list; realm validate checks it (RM035)",
+				printableRealmID(dep.RealmID), err, coverageCell(ref))
+			return nil
 		}
+		return sr
 	}
-	return nil, nil
-}
-
-// linkScope returns the Realms of standardScope(dir) in the order a link's
-// dependency is looked up: a sub-realm's parent first, since realm-resolve
-// keeps the parent's pin over a sub-realm's repeat of it (RLM-014, RLM-027),
-// then the Realm at dir, then its sub-realms.
-func linkScope(dir string) []treeRealm {
-	scope := standardScope(dir)
-	if len(scope) > 1 && parentOf(dir, scope[0].rf) != nil {
-		scope[0], scope[1] = scope[1], scope[0]
-	}
-	return scope
 }
 
 // errNotStandardRealm is the error of a linked dependency that isn't a
@@ -223,16 +200,8 @@ Examples:
 
 			change := realmNoteChange{Path: realmPath, Type: noteType, Ref: ref, AddedBy: addedBy}
 			err = loadModifyWriteRealm(cmd.Context(), realmPath, func(rf *entity.RealmFile) error {
-				var linked []*entity.StandardRealm
-				if noteType == entity.NoteTypeExclusion {
-					sr, err := exclusionStandardRealm(cmd.Context(), dir, rf, ref)
-					if err != nil {
-						writeWarning(cmd.ErrOrStderr(), "%v: the clause of %s is not checked against its clause list; realm validate checks it (RM035)", err, coverageCell(ref))
-					} else if sr != nil {
-						linked = append(linked, sr)
-					}
-				}
-				id, err := entityops.AddRealmNote(rf, noteType, body, ref, addedBy, list, linked...)
+				warn := func(format string, args ...any) { writeWarning(cmd.ErrOrStderr(), format, args...) }
+				id, err := entityops.AddRealmNoteAt(dir, rf, noteType, body, ref, addedBy, list, standardRealmLoader(cmd.Context(), ref, warn))
 				if err != nil {
 					return err
 				}

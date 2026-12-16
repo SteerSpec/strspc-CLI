@@ -155,7 +155,7 @@ func (r *checkRun) walkDependencies(queue []depRealm, visit func(d depRealm, wal
 		// All at once: each Resolve walks the whole realm.
 		only := *d.realm.Realm
 		only.Dependencies, only.SubRealms = needed, nil
-		out, res := r.realmResolver(cacheDir, d.origin).Resolve(r.ctx, &only, d.realm.Dir)
+		out, res := r.realmResolver(cacheDir, d.realm.Dir, d.origin).Resolve(r.ctx, &only, d.realm.Dir)
 		if err := r.ctx.Err(); err != nil {
 			return fmt.Errorf("resolving further dependencies: %w", err)
 		}
@@ -201,7 +201,7 @@ func (r *checkRun) checkResolutionCurrent() error {
 		cached := *r.fetcher
 		cached.TTL, cached.Force, cached.Client = math.MaxInt64, false, offlineHTTPClient()
 		// The diagnostics were reported by the first resolution.
-		rr := r.realmResolver(cacheDir, dependencyOrigin(nil, source), realmresolve.WithRemoteFetcher(&cached))
+		rr := r.realmResolver(cacheDir, t.dir, dependencyOrigin(nil, source), realmresolve.WithRemoteFetcher(&cached))
 		now, _ := rr.Resolve(r.ctx, t.manifest, t.dir)
 		if err := r.ctx.Err(); err != nil {
 			return fmt.Errorf("resolving %s again: %w", source, err)

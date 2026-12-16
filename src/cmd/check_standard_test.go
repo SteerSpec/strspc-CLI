@@ -57,7 +57,7 @@ func addStandardSource(t *testing.T, dir, more string) {
 	writeFile(t, dir, "std/realm.json", `{"$schema": "./_schema/realm.v1.schema.json",`+
 		` "realm": {"id": "dev.std", "title": "t", "version": "1.0.0", "kind": "standard"}}`)
 	writeFile(t, dir, "std/STD.json", fmt.Sprintf(standardEntityJSON, more))
-	writeRawCheckConfig(t, dir, "rules:\n  - source: ./rules/\n    scope: local\n  - source: ./std/\n    scope: local\n"+
+	writeRawCheckConfig(t, dir, "rules:\n  - source: ./rules/\n    scope: global\n  - source: ./std/\n    scope: global\n"+
 		"evaluator:\n  provider: claude\n  effort: low\ncache:\n  ttl: 24h\nfail_on: [I]\n")
 }
 

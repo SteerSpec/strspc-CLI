@@ -586,19 +586,25 @@ func (r *checkRun) validateRuleSchemas() error {
 }
 
 // realmResolver returns a resolver that fetches through the run's cache, for
-// a realm fetched from origin, or a local one when origin is nil. The extra
-// options come last, so they win.
-func (r *checkRun) realmResolver(cacheDir string, origin *remote.Ref, extra ...realmresolve.Option) *realmresolve.RealmResolver {
+// the realm in dir fetched from origin, or a local one when origin is nil.
+// A local realm gets the per-realm source root (managerSourceRoot), with the
+// run's directory as the project directory. The extra options come last, so
+// they win.
+func (r *checkRun) realmResolver(cacheDir, dir string, origin *remote.Ref, extra ...realmresolve.Option) *realmresolve.RealmResolver {
+	var opts []realmresolve.Option
+	if origin == nil {
+		opts = managerSourceRoot(dir, r.cwd)
+	}
 	if r.offline {
 		// No cache directory and no fetcher: a github:// dependency fails
 		// to resolve (RR012) without a request.
-		return realmresolve.New()
+		return realmresolve.New(opts...)
 	}
-	opts := []realmresolve.Option{
+	opts = append(opts,
 		realmresolve.WithCacheDir(cacheDir),
 		realmresolve.WithRemoteFetcher(r.fetcher),
 		realmresolve.WithCacheTTL(r.ttl),
-	}
+	)
 	if origin != nil {
 		// The cache holds only the fetched subtree; the origin lets
 		// realmresolve rebase relative dependencies (`../core/`, also those of
@@ -651,7 +657,7 @@ func (r *checkRun) resolveRealmDeps(cacheDir string) []result.Diagnostic {
 				origin = &ref
 			}
 		}
-		rr := r.realmResolver(cacheDir, origin)
+		rr := r.realmResolver(cacheDir, dir, origin)
 		out, res := rr.Resolve(r.ctx, rf, dir)
 		diags = append(diags, res.Diagnostics...)
 		r.realmTrees[e.Source] = &realmTree{dir: dir, manifest: rf, resolved: out}
@@ -964,6 +970,7 @@ func (r *checkRun) evaluate() error {
 	// judged (SPCFGFAIL-003). A static run builds no provider.
 	rec := newVerdictRecorder()
 	rec.dropPartial = true
+	obs.rec = rec
 	provider := r.provider
 	if provider != nil {
 		provider = wrapRecording(provider, rec)
@@ -1001,8 +1008,8 @@ func (r *checkRun) evaluate() error {
 
 	hits, misses, calls, skipped := obs.counts()
 	if !r.static {
-		r.verbosef("rules: %d loaded, %d skipped by evaluate_on, cache hits %d, misses %d, provider calls %d",
-			len(r.inputs), skipped, hits, misses, calls)
+		r.verbosef("rules: %d loaded, %d skipped by evaluate_on, %d not applicable by scope, cache hits %d, misses %d, provider calls %d",
+			len(r.inputs), skipped, obs.outOfScopeCount(), hits, misses, calls)
 		r.verbosef("usage: %d request(s), %d input / %d output tokens, cache read %d / write %d",
 			usage.Requests, usage.InputTokens, usage.OutputTokens, usage.CacheReadTokens, usage.CacheWriteTokens)
 	}
@@ -1282,9 +1289,14 @@ type checkObserver struct {
 	failed      int   // provider calls that returned an error (cancellation excluded)
 	firstErr    error // the first such error, for the exit message
 	skipped     int
+	outOfScope  int            // rules not_applicable by scope, decided without the provider
 	hitRules    map[string]int // cache hits, by rule ID
 	unavailable error
 	cancel      context.CancelFunc
+	// rec, when set, records the verdict of a rule decided out of scope
+	// (EventOutOfScope) as the provider's verdicts are recorded: it was
+	// judged, though never sent.
+	rec *verdictRecorder
 }
 
 func (o *checkObserver) Observe(ev ruleeval.Event) { //nolint:gocritic // signature fixed by ruleeval.Observer
@@ -1301,6 +1313,13 @@ func (o *checkObserver) Observe(ev ruleeval.Event) { //nolint:gocritic // signat
 		o.misses++
 	case ruleeval.EventSkipped:
 		o.skipped++
+	case ruleeval.EventOutOfScope:
+		// A rule of a local source the subject touches nowhere under its
+		// directory: not_applicable, with no request (SPCFGSRC-005).
+		o.outOfScope++
+		if o.rec != nil {
+			o.rec.recordDecided(ev.EntityID, ev.RuleID, ev.Response)
+		}
 	case ruleeval.EventProviderCall:
 		o.calls++
 		// Only a cancellation is excluded: the observer itself cancels the
@@ -1377,6 +1396,13 @@ func (o *checkObserver) counts() (hits, misses, calls, skipped int) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	return o.hits, o.misses, o.calls, o.skipped
+}
+
+// outOfScopeCount returns how many rules were not_applicable by scope.
+func (o *checkObserver) outOfScopeCount() int {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.outOfScope
 }
 
 // stateNameToCode maps the long lifecycle state names to their single-letter

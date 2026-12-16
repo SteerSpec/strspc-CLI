@@ -107,7 +107,9 @@ func TestRealmValidateReportsOverrideChain(t *testing.T) {
 func TestRealmValidateStrictPromotesResolverWarnings(t *testing.T) {
 	rules, lib := setupValidateInherit(t)
 	writeInheritEntity(t, lib, "ACCT", "", inheritRule{id: "ACCT-001", state: "D"}, inheritRule{id: "ACCT-002", state: "I"})
-	writeInheritEntity(t, rules, "SAVACCT", "dev.lib:ACCT", inheritRule{id: "SAVACCT-001", state: "P", overrides: "dev.lib:ACCT-001"})
+	// A Draft override of a Draft rule: RR016, a warning. A Published one
+	// would be RR028, an error.
+	writeInheritEntity(t, rules, "SAVACCT", "dev.lib:ACCT", inheritRule{id: "SAVACCT-001", state: "D", overrides: "dev.lib:ACCT-001"})
 
 	codes, err := validateCodes(t, rules)
 	if err != nil || codes["RR016"] != result.Warning {
