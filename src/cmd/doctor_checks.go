@@ -323,7 +323,7 @@ func doctorProviderCheck(env *doctorEnv, cfg *strspcConfig, project *doctorProje
 	case err == nil:
 		project.ai = lookupEvalProvider(name)
 		return doctorOutcome(g, "provider", "", doctorPass, name, "")
-	case errors.Is(err, providers.ErrProviderNotImplemented):
+	case errors.Is(err, errProviderNotOffered):
 		return doctorOutcome(g, "provider", "", doctorFail, fmt.Sprintf("provider %q is not implemented yet", name), remedy)
 	case errors.Is(err, providers.ErrUnknownProvider):
 		return doctorOutcome(g, "provider", "", doctorFail, fmt.Sprintf("provider %q is not a known provider", name), remedy)

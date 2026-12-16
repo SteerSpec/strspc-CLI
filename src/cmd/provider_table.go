@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
@@ -106,14 +107,19 @@ func lookupEvalProvider(name string) *evalProvider {
 	return nil
 }
 
+// errProviderNotOffered refuses a provider the CLI doesn't offer yet. It
+// replaces providers.ErrProviderNotImplemented, which strspc-manager no
+// longer returns since it implements every provider it recognises.
+var errProviderNotOffered = errors.New("provider not implemented in strspc yet")
+
 // buildEvalProvider is providers.New, except that a provider the CLI doesn't
 // offer yet (a row of evalProviders not available) is refused as not
-// implemented, even when strspc-manager can build it: the CLI enables a
-// provider only once its key, defaults, doctor and ci init support are in
-// place.
+// implemented (errProviderNotOffered), even when strspc-manager can build it:
+// the CLI enables a provider only once its key, defaults, doctor and ci init
+// support are in place.
 func buildEvalProvider(name string, opts providers.Options) (ruleeval.Provider, error) { //nolint:gocritic // providers.New signature
 	if p := lookupEvalProvider(strings.TrimSpace(name)); p != nil && !p.available {
-		return nil, fmt.Errorf("provider %q: %w", strings.TrimSpace(name), providers.ErrProviderNotImplemented)
+		return nil, fmt.Errorf("provider %q: %w", strings.TrimSpace(name), errProviderNotOffered)
 	}
 	return providers.New(name, opts)
 }

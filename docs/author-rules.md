@@ -187,7 +187,10 @@ strspc-manager's `CompareDir` does, when the entity file sits in the Standard Re
 note can be revised but never removed. `changelog`, `supersedes`, `extends` and `related` notes can't change
 once added. A rule has at most one `applies_to` note (NTE-047, RL052), and it is frozen once the rule
 leaves Draft (NTE-048): `diff` reports a change to it as RD036. `note add` and `note update` refuse
-a second `applies_to` note, and any add, edit or retype of one once the rule has left Draft.
+a second `applies_to` note, and any add, edit or retype of one once the rule has left Draft. A note
+or Realm Note of a type other than `structured` must hold no more than 800 Unicode code points after a
+change that adds it or changes its content or type (NTE-050): `diff` reports a longer one as RD038, an
+error.
 
 A `standard` note maps its rule to one clause of a declared standard (`<standard-id>:<clause>`). It can be
 added, revised, or retyped to `reference` and back in any rule state, without changing the rule's revision

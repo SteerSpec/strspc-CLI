@@ -107,7 +107,9 @@ highest version head declares for a realm ID when it is lower than the highest t
 `added_by` changed from a contributor identifier to one of another contributor is RD037 (CTRB-011). RD007 and RD009 also check each changed contained entity (a sub-entity), and RD009
 requires a later `rule_set.timestamp` when the version rises; `lint` reports a timestamp not written
 as `YYYY-MM-DDThh:mm:ssZ` as RL053 (RSTVRS-006). Changing an `applies_to` note once its rule has
-left Draft is RD036 (NTE-048).
+left Draft is RD036 (NTE-048). A note or Realm Note, other than a `structured` one, that a change adds,
+or whose content or type it changes, and leaves over 800 Unicode code points is RD038, an error
+(NTE-050); a long note the change leaves as it is, moves or reattributes is not reported.
 
 **Supersession.** `lint` reports, as errors, a `supersedes` that names a Draft or Abandoned rule of the
 entity (RL054, RUL-033), a rule that supersedes itself, directly or through others (RL055,

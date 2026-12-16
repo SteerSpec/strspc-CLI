@@ -407,7 +407,7 @@ func (r *checkRun) buildProvider() (int, error) {
 		return exitOK, nil
 	case errors.Is(err, ruleeval.ErrUnavailable):
 		return exitUnavailable, fmt.Errorf("provider %q unavailable: %w (run with --static-only to skip AI evaluation)", r.providerName, err)
-	case errors.Is(err, providers.ErrProviderNotImplemented), errors.Is(err, providers.ErrUnknownProvider):
+	case errors.Is(err, errProviderNotOffered), errors.Is(err, providers.ErrUnknownProvider):
 		return exitConfig, providerNameError(r.providerName, err)
 	default:
 		return exitConfig, fmt.Errorf("configuring evaluator %q: %w", r.providerName, err)
@@ -418,7 +418,7 @@ func (r *checkRun) buildProvider() (int, error) {
 // implemented yet, or unknown, which carries SPCFG-014's advice for static
 // and "null".
 func providerNameError(name string, err error) error {
-	if errors.Is(err, providers.ErrProviderNotImplemented) {
+	if errors.Is(err, errProviderNotOffered) {
 		return fmt.Errorf("evaluator.provider %q is not implemented yet; use %s, or static-only (or a bare null) for static checks: %w", name, aiProviderChoices(), err)
 	}
 	return fmt.Errorf("evaluator.provider %q is not a known provider (%s): %w", name, providerChoices(), err)
@@ -431,7 +431,7 @@ func providerNameError(name string, err error) error {
 // as rule verify --dry-run.
 func checkProviderName(name string) error {
 	_, err := buildEvalProvider(name, providers.Options{})
-	if errors.Is(err, providers.ErrProviderNotImplemented) || errors.Is(err, providers.ErrUnknownProvider) {
+	if errors.Is(err, errProviderNotOffered) || errors.Is(err, providers.ErrUnknownProvider) {
 		return providerNameError(strings.TrimSpace(name), err)
 	}
 	return nil

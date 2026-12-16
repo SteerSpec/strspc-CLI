@@ -222,8 +222,8 @@ func TestBuildEvalProviderRefusesProvidersNotOffered(t *testing.T) {
 		t.Setenv("OPENROUTER_API_KEY", key)
 		for _, name := range []string{"openrouter", " OpenRouter "} {
 			_, err := buildEvalProvider(name, providers.Options{})
-			if !errors.Is(err, providers.ErrProviderNotImplemented) {
-				t.Errorf("%q, key %q: got %v, want ErrProviderNotImplemented", name, key, err)
+			if !errors.Is(err, errProviderNotOffered) {
+				t.Errorf("%q, key %q: got %v, want errProviderNotOffered", name, key, err)
 			}
 		}
 	}

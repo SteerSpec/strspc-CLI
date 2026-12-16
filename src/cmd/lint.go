@@ -85,12 +85,17 @@ func newLintCmd() *cobra.Command {
 			}
 			// The Realm's kind turns off the body checks a Standard Realm's
 			// wording is exempt from (RL021, RL026).
+			// The IDs of the Realm tree: an `inherits` or `overrides` target
+			// qualified with one names the same entity or rule as the bare ID
+			// (RL016 to RL018).
+			realmIDs := treeRealmIDs(realmDir)
 			newLinter := func(schemaOpts []schema.Option, kind string) *rulelint.Linter {
 				return rulelint.New(
 					rulelint.WithSchemaFetcher(newSchemaFetcher(append(slices.Clip(schemaOpts), coreOverride...)...)),
 					rulelint.WithStrict(strict),
 					rulelint.WithSchemaVersion(schemaVersion),
 					rulelint.WithRealmKind(kind),
+					rulelint.WithRealmIDs(realmIDs...),
 				)
 			}
 			rootOpts := realmSchemaOptions(realmDir, core)
@@ -365,6 +370,21 @@ func realmKindIn(dir string) string {
 		return ""
 	}
 	return rf.Realm.Kind
+}
+
+// treeRealmIDs returns the IDs of the Realm tree holding the manifest in
+// dir, for rulelint.WithRealmIDs: that of its top-level Realm, its parent
+// for a sub-realm, and of each sub-realm it lists. It returns none when dir
+// holds no manifest that can be loaded.
+func treeRealmIDs(dir string) []string {
+	rf, err := entity.LoadRealm(filepath.Join(dir, "realm.json"))
+	if err != nil {
+		return nil
+	}
+	if parent := entity.ParentRealm(dir, rf.Realm.ID); parent != nil {
+		rf = parent
+	}
+	return rulelint.TreeRealmIDs(rf)
 }
 
 // corePinKey identifies the core pin of the manifest in dir, which selects
