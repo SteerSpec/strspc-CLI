@@ -89,8 +89,13 @@ func TestCheckRefusesOmittedTargetLiveInAnotherCopy(t *testing.T) {
 			writeTarget(t, other, "")
 		}, nil},
 		"live in both": {func(*testing.T, string, string, string, string) {}, nil},
-		"Retired here, which is live": {func(t *testing.T, _, lib, _, _ string) {
+		// Retired isn't live (RUL-032), as realmresolve judges it.
+		"retired here": {func(t *testing.T, _, lib, _, _ string) {
 			writeTarget(t, lib, "R")
+		}, errDifferingCopies},
+		// A superseder supersedes once it leaves Draft.
+		"draft superseder here": {func(t *testing.T, _, lib, _, _ string) {
+			writeInheritFile(t, lib, "NEWER", supersederJSON("NEWER", "D", "ACCT-002"))
 		}, nil},
 		"differing, but named by no note": {func(t *testing.T, rules, lib, _, _ string) {
 			writeExtender(t, rules, "APP", "dev.lib:ACCT-001")

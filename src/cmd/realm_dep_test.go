@@ -315,11 +315,11 @@ func TestRealmDepRemoveBasic(t *testing.T) {
 	setupValidRealm(t, dir)
 
 	// Add then remove.
-	if _, addErr := testutil.ExecuteCommand(NewRootCmd(), "realm", "dep", "add", "dev.steerspec.core@0.1.0", "--dir", dir); addErr != nil {
+	if _, addErr := testutil.ExecuteCommand(NewRootCmd(), "realm", "dep", "add", "dev.lib@0.1.0", "--dir", dir); addErr != nil {
 		t.Fatalf("unexpected error on add: %v", addErr)
 	}
 
-	output, err := testutil.ExecuteCommand(NewRootCmd(), "realm", "dep", "remove", "dev.steerspec.core", "--dir", dir)
+	output, err := testutil.ExecuteCommand(NewRootCmd(), "realm", "dep", "remove", "dev.lib", "--dir", dir)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

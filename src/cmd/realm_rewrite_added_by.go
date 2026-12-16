@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -194,6 +195,21 @@ func rewriteRealmNotes(v *schemaValidator, dir string, m map[string]string, gith
 			}
 			noteMap = githubHandleMapFor(addedBy, m)
 		}
+		// CTRB-011, as for rules and notes: the list is the Realm's before
+		// the rewrite, which never changes it.
+		contributors, err := entity.RealmContributors(filepath.Dir(path))
+		if err != nil {
+			return nil, fmt.Errorf("reading the contributors of the realm in %s: %w", filepath.Dir(path), err)
+		}
+		for i := range rf.Notes {
+			from := rf.Notes[i].AddedBy
+			if to, ok := noteMap[from]; ok && to != from && entity.IsContributorID(from) && !entity.SameContributor(contributors, from, to) {
+				return nil, fmt.Errorf("%s: cannot rewrite the added_by of Realm Note %s from %q to %q: "+
+					"they aren't identifiers of the same contributor in the Realm's contributors (CTRB-011); "+
+					"to follow a rename, list the new login with the old one's github_id first",
+					path, rf.Notes[i].ID, from, to)
+			}
+		}
 		n := 0
 		for i := range rf.Notes {
 			if to, ok := noteMap[rf.Notes[i].AddedBy]; ok && to != rf.Notes[i].AddedBy {
@@ -222,7 +238,7 @@ func rewriteRealmNotes(v *schemaValidator, dir string, m map[string]string, gith
 }
 
 // newRealmRewriteAddedByCmd returns `strspc realm rewrite-added-by`, which
-// migrates added_by values with entityops.RewriteAddedBy (#248).
+// migrates added_by values with entityops.RewriteAddedByReportWith (#248).
 func newRealmRewriteAddedByCmd() *cobra.Command {
 	var (
 		pairs         []string
@@ -251,7 +267,23 @@ changes once added (NTE-044): its added_by stays, and the command lists it as
 kept; a file whose only matches are such notes is not touched. A file that is a symbolic link is listed
 and never followed, as is a sub-realm directory that is one: rewrite its target
 where it lives. Use --dry-run to see
-what would change without writing.
+what would change without writing. Every file is checked before any is
+written, so a refused change anywhere in the tree writes nothing.
+
+A value that is not a contributor identifier, such as an @handle or an email,
+maps to any identifier. A contributor identifier maps only to another one of the
+same contributor (CTRB-011): the same GitHub login in another case, or one that
+an entry of the Realm's contributors with the same github_id names. To follow a
+GitHub rename, first list the new login with the old one's github_id, then
+rewrite:
+
+  strspc realm contributor add github:alice-gh --github-id <old github_id>
+  strspc realm rewrite-added-by --map github:alice=github:alice-gh
+
+These are two changes: merge the first before making the second. strspc diff
+checks a renamed added_by against the contributors of the base (RD037), so
+the rewrite is refused there while the new entry isn't merged yet. The
+command warns when the contributors differ from the committed ones.
 
 Examples:
   strspc realm rewrite-added-by --github-handles --dry-run
@@ -269,8 +301,26 @@ Examples:
 				return err
 			}
 
+			// strspc diff checks a renamed identifier against the base's
+			// contributors (RD037): a list changed here and not yet merged
+			// lets the rewrite through locally, and the gate refuses it.
+			if renamesIdentifier(m) {
+				if manifest, changed := uncommittedContributors(dir); changed {
+					writeWarning(cmd.ErrOrStderr(), "the contributors in %s differ from the committed ones: "+
+						"strspc diff checks a renamed added_by against the contributors of the base (RD037), "+
+						"so merge the change that lists the new login before this rewrite", manifest)
+				}
+			}
 			res := addedByResult{DryRun: dryRun}
 			validator := newSchemaValidator(cmd.Context())
+			// Every rewrite, and every refusal, is worked out before anything
+			// is written: a refusal anywhere in the tree leaves it all as it
+			// was. pending holds the entity files to write, in walk order.
+			type pendingFile struct {
+				path string
+				ef   *entity.File
+			}
+			var pending []pendingFile
 			err = entity.WalkEntityFiles(dir, func(path string, data []byte, ef *entity.File, parseErr error) error {
 				// The walk has already read through a link; writing back
 				// through it could change a file outside --dir.
@@ -295,8 +345,16 @@ Examples:
 				if githubHandles {
 					fileMap = githubHandleMap(ef, m)
 				}
+				// CTRB-011: a change from one contributor identifier to another
+				// must stay with one contributor, as the Realm's list shows it
+				// before the rewrite, the list rule-diff reads (RD037). The
+				// rewrite never changes realm.json's contributors.
+				contributors, err := realmContributorsOf(path, dir)
+				if err != nil {
+					return err
+				}
 				oldVersion := ef.RuleSet.Version
-				rw, err := entityops.RewriteAddedByReport(ef, fileMap)
+				rw, err := entityops.RewriteAddedByReportWith(ef, fileMap, entityops.RewriteAddedByOptions{Contributors: contributors})
 				if err != nil {
 					return fmt.Errorf("rewriting %s: %w", path, err)
 				}
@@ -308,14 +366,7 @@ Examples:
 					res.Unchanged++
 					return nil
 				}
-				if !dryRun {
-					if err := validator.ctx.Err(); err != nil {
-						return fmt.Errorf("interrupted before writing %s: %w", path, err)
-					}
-					if err := replaceEntityFileBelow(dir, path, ef); err != nil {
-						return err
-					}
-				}
+				pending = append(pending, pendingFile{path: path, ef: ef})
 				res.Updated = append(res.Updated, addedByChange{
 					Entity: ef.Entity.ID, Path: path, Replaced: n,
 					OldVersion: oldVersion, Version: ef.RuleSet.Version,
@@ -324,6 +375,22 @@ Examples:
 			})
 			if err != nil {
 				return err
+			}
+			if !dryRun {
+				// The Realm Notes are checked too before any file is
+				// written; this pass writes nothing and its result is
+				// dropped, as the writing pass below records it.
+				if err := rewriteRealmNotes(validator, dir, m, githubHandles, true, &addedByResult{}); err != nil {
+					return err
+				}
+				for _, p := range pending {
+					if err := validator.ctx.Err(); err != nil {
+						return fmt.Errorf("interrupted before writing %s: %w", p.path, err)
+					}
+					if err := replaceEntityFileBelow(dir, p.path, p.ef); err != nil {
+						return err
+					}
+				}
 			}
 			if err := rewriteRealmNotes(validator, dir, m, githubHandles, dryRun, &res); err != nil {
 				return err

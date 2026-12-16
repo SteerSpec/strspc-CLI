@@ -451,3 +451,87 @@ func TestCheckSharedIDJudgedInOneRealmOnly(t *testing.T) {
 	assertExit(t, err, exitViolations)
 	testutil.AssertContains(t, out, "rule ACCT-002 of entity SAVACCT, in state I, got no result from the provider")
 }
+
+// countCodes counts the diagnostics of diags by code.
+func countCodes(diags []result.Diagnostic) map[string]int {
+	n := map[string]int{}
+	for _, d := range diags {
+		n[d.Code]++
+	}
+	return n
+}
+
+// strspc-manager's own RE002 or RE008 for a rule in fail_on stands for it:
+// failUnjudged adds no second RE002. The diagnostics come from a real
+// evaluator, so the messages matched are the manager's.
+func TestFailUnjudgedKeepsManagerDiagnostic(t *testing.T) {
+	inputs := []ruleeval.RuleInput{{EntityID: "A", Rule: entity.Rule{ID: "A-001", State: "I", Body: "MUST a."}}}
+	evaluate := func(t *testing.T, ctx context.Context, failOn []string) []result.Diagnostic {
+		t.Helper()
+		var opts []ruleeval.Option
+		if failOn != nil {
+			opts = append(opts, ruleeval.WithFailOn(failOn))
+		}
+		ev, err := ruleeval.New(&stubProvider{errFor: map[string]error{"A-001": errors.New("timeout")}}, opts...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ev.Evaluate(ctx, inputs, "diff --git a/x b/x\n+x\n").Diagnostics
+	}
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	tests := []struct {
+		name     string
+		ctx      context.Context
+		failOn   []string
+		code     string
+		marked   bool // failUnjudged made the manager's warning an error
+		wantRE02 int
+	}{
+		{"RE002 error", context.Background(), []string{"I"}, ruleeval.CodeProviderError, false, 1},
+		{"RE008 error", cancelled, []string{"I"}, ruleeval.CodeRunStopped, false, 0},
+		{"RE002 warning", context.Background(), nil, ruleeval.CodeProviderError, true, 1},
+		{"RE008 warning", cancelled, nil, ruleeval.CodeRunStopped, true, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			diags := evaluate(t, tt.ctx, tt.failOn)
+			if n := countCodes(diags); n[tt.code] != 1 {
+				t.Fatalf("manager diagnostics = %+v, want one %s", diags, tt.code)
+			}
+			diags = failUnjudged(diags, inputs, inputs)
+			n := countCodes(diags)
+			if n[ruleeval.CodeProviderError] != tt.wantRE02 || n[tt.code] != 1 || len(diags) != 1 {
+				t.Fatalf("diagnostics = %+v, want the manager's %s alone", diags, tt.code)
+			}
+			d := diags[0]
+			if d.Severity != result.Error || strings.HasSuffix(d.Message, unjudgedMark) != tt.marked {
+				t.Errorf("diagnostic = %+v, want an error, marked %v", d, tt.marked)
+			}
+		})
+	}
+
+	// A rule left unjudged that no diagnostic names still gets the CLI's RE002.
+	diags := failUnjudged(nil, inputs, inputs)
+	if len(diags) != 1 || diags[0].Code != ruleeval.CodeProviderError || diags[0].Severity != result.Error ||
+		!strings.Contains(diags[0].Message, "rule A-001 of entity A, in state I, got no result from the provider") {
+		t.Errorf("diagnostics = %+v, want the CLI's RE002", diags)
+	}
+}
+
+// End to end: a provider error on a rule in fail_on gives exactly one RE002,
+// the manager's.
+func TestCheckProviderErrorOneRE002(t *testing.T) {
+	dir, diff := setupCheckProject(t, "claude", []string{"I"})
+	stubEvalProvider(t, &stubProvider{errFor: map[string]error{"TST-001": errors.New("timeout")}}, nil)
+	out, err := runCheckCmd(t, dir, "--diff-file", diff, "--no-cache")
+	assertExit(t, err, exitViolations)
+	if n := strings.Count(out, "] RE002: "); n != 1 {
+		t.Errorf("%d RE002 in the output, want 1:\n%s", n, out)
+	}
+	testutil.AssertContains(t, out, "[error] RE002: evaluation failed for rule TST-001: timeout")
+	if strings.Contains(out, "got no result from the provider") {
+		t.Errorf("the CLI added its own RE002:\n%s", out)
+	}
+}

@@ -89,7 +89,9 @@ The flow follows
    judged, and raises the `RE002` of the rule and of its entity. A request the provider reports as
    partly failed (the diff or a hunk too large to send whole, a part of it left unanswered) may have
    judged its rules on part of the diff, so only its `violated` verdicts count: its other rules in a
-   `fail_on` state fail the check, and none of its verdicts is cached.
+   `fail_on` state fail the check, and none of its verdicts is cached. A rule the run never judged
+   because it was cancelled or timed out is `RE008`, an error in a `fail_on` state and a warning
+   otherwise.
 
 Claude and OpenAI (experimental) are implemented. With provider `claude` or `openai` and no key
 (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`) the check exits 3 rather than falling back, so pass
@@ -112,7 +114,7 @@ exit 2, also with `--static-only`:
 | ---- | ------- |
 | `RR013` | An `inherits` target can't be resolved |
 | `RR014` | An inheritance chain is cyclic or over 3 hops |
-| `RR015` | An `overrides` target isn't inherited |
+| `RR015` | An `overrides` target isn't a rule of an inherited entity |
 | `RR017` | A `supersedes`, `extends` or `related` note of a live rule names a Realm that isn't declared |
 | `RR018` | Such a note names a known Realm that holds no such rule |
 
@@ -121,7 +123,8 @@ These are warnings:
 | Code | Warning |
 | ---- | ------- |
 | `RR016` | An overridden rule isn't Published or Implemented, so the override has no effect |
-| `RR019` | A note or a rule body names a rule that isn't live |
+| `RR027` | A Published or Implemented override targets a rule an entity in between already overrides, so it replaces nothing (RUL-040) |
+| `RR019` | A note or a rule body names a rule that isn't live: Abandoned, Retired, Terminated or superseded (RUL-032) |
 | `RR020` | A rule body names a Realm that isn't declared |
 | `RR021` | A rule body names a rule its Realm doesn't hold |
 | `CHK003` | An entity declares `inherits` in a source without a `realm.json`, so its inherited rules aren't evaluated |
@@ -173,7 +176,7 @@ what it reads against the entity and realm schemas. That covers four things:
 The rules evaluated must then be the ones validated, source by source and realm by realm: if a file
 changes during the run, the check exits 2 and asks you to run it again. To notice what a change left out as
 well, the check resolves each source realm again, from the cache only: a change to what is inherited, or to whether a rule
-named by an `extends` note is live (not Abandoned, Terminated or superseded), counts. It also exits 2 when one
+named by an `extends` note is live (not Abandoned, Retired, Terminated or superseded), counts. It also exits 2 when one
 source reaches two versions of a realm that differ in an entity it inherits or extends (or of which one
 lacks it), or in whether a rule named by an `extends` note is live, in either direction: live in the version
 the note's realm declares and not in the other, or the reverse. It can't then tell which was evaluated, so

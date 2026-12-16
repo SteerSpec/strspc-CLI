@@ -13,7 +13,8 @@ import (
 )
 
 // setupNotesRealmTree writes a realm at dir with a Realm Note by github:alice,
-// and a sub-realm auth with one too, both manifests hashed.
+// and a sub-realm auth with one too, both manifests hashed. The realm lists
+// github:alice and github:alice-gh with one github_id, a rename.
 func setupNotesRealmTree(t *testing.T, dir string) {
 	t.Helper()
 	setupNoteRealm(t, dir)
@@ -30,6 +31,22 @@ func setupNotesRealmTree(t *testing.T, dir string) {
 		rf.Notes = append(rf.Notes,
 			entity.RealmNote{ID: "REALM/001", Type: "rationale", Content: "Sub.", AddedBy: "github:alice", AddedAt: "2026-11-01"},
 			entity.RealmNote{ID: "REALM/002", Type: "rationale", Content: "Bob.", AddedBy: "github:bob", AddedAt: "2026-11-01"})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// github:alice was renamed github:alice-gh: listing the new login with
+	// the old one's github_id lets the rewrite follow it (CTRB-011).
+	if err := loadModifyWriteRealm(context.Background(), filepath.Join(dir, "realm.json"), func(rf *entity.RealmFile) error {
+		alice := entity.FindContributor(rf.Realm.Contributors, "github:alice")
+		if alice == nil {
+			rf.Realm.Contributors = append(rf.Realm.Contributors, entity.Contributor{ID: "github:alice"})
+			alice = &rf.Realm.Contributors[len(rf.Realm.Contributors)-1]
+		}
+		if alice.GitHubID == 0 {
+			alice.GitHubID = 1234567
+		}
+		rf.Realm.Contributors = append(rf.Realm.Contributors, entity.Contributor{ID: "github:alice-gh", GitHubID: alice.GitHubID})
 		return nil
 	}); err != nil {
 		t.Fatal(err)

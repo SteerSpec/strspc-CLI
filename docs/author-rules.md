@@ -182,7 +182,8 @@ strspc-manager's `CompareDir` does, when the entity file sits in the Standard Re
 `clarification`, `deprecation_notice`, `supersedes`, `extends`, `related`, `standard` and `structured`. A
 note can be revised but never removed. `changelog`, `supersedes`, `extends` and `related` notes can't change
 once added. A rule has at most one `applies_to` note (NTE-047, RL052), and it is frozen once the rule
-leaves Draft (NTE-048): `diff` reports a change to it as RD036.
+leaves Draft (NTE-048): `diff` reports a change to it as RD036. `note add` and `note update` refuse
+a second `applies_to` note, and any add, edit or retype of one once the rule has left Draft.
 
 A `standard` note maps its rule to one clause of a declared standard (`<standard-id>:<clause>`). It can be
 added, revised, or retyped to `reference` and back in any rule state, without changing the rule's revision
@@ -250,7 +251,27 @@ renaming a contributor updates them too; a changed manifest keeps its version an
 recomputed, if it has one. A sub-realm directory that is a symbolic link is listed and not followed.
 An `override_ack` note never changes once added, `added_by` included (NTE-044): the command leaves it
 as it is and lists it as kept (`kept` in `--json`), and a file whose only matches are such notes isn't
-touched. `strspc diff` reports any change to an existing `override_ack` note as `RD033`, an error. For example:
+touched. `strspc diff` reports any change to an existing `override_ack` note as `RD033`, an error.
+
+A value that isn't a contributor identifier, such as an `@handle` or an email address, migrates to any
+identifier. An identifier changes only to another identifier of the same contributor (CTRB-011): the
+same GitHub login in another case, or a login that an entry of the Realm's contributors with the same
+`github_id` names. The command checks this against the contributors listed before the rewrite, a
+sub-realm against its parent's, and refuses any other change before writing anything: a refusal
+anywhere in the tree leaves every file as it was. `strspc diff` reports one
+that got through as `RD037`, an error. To follow a GitHub rename, list the new login with the old
+one's `github_id`, then rewrite. These are two changes, and the first must merge before the second:
+`strspc diff` checks a renamed `added_by` against the contributors of the base, so the rewrite is
+refused while the new entry isn't merged yet. `rewrite-added-by` warns when the Realm's contributors
+differ from the committed ones.
+
+```bash
+strspc realm contributor add github:alice-gh --github-id 1234567   # the old login's github_id
+# merge that change, then:
+strspc realm rewrite-added-by --map github:alice=github:alice-gh
+```
+
+For example:
 
 ```bash
 strspc realm rewrite-added-by --github-handles --dry-run         # preview @alice → github:alice
@@ -308,6 +329,19 @@ strspc realm dep list
 strspc realm dep remove com.acme.shared
 strspc realm add-subrealm --parent-dir rules --dir rules/sync --id com.acme.app.sync --title "Sync"
 ```
+
+`realm dep remove dev.steerspec.core` is refused for a top-level realm, which `realm validate` would
+then fail with RM034. A sub-realm, and core itself, may drop it. To move a top-level realm to another
+core release, use `strspc realm dep upgrade dev.steerspec.core --to <version>`. `upgrade` only moves a
+`github://` source pinned to a release tag; for any other source, such as a local `../core`, replace
+the entry in one write:
+
+```bash
+strspc realm dep add dev.steerspec.core@<version>=../core --replace --dir rules
+```
+
+`realm dep add` refuses a dependency the realm already declares unless you pass `--replace`, and
+`--replace` needs one to replace.
 
 A sub-realm inherits its parent's dependencies unless you pass `--no-inherit-deps`. `add-subrealm`
 doesn't declare it in the parent: add the directory name to `sub_realms` in the parent's `realm.json`,

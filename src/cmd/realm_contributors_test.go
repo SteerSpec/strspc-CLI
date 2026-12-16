@@ -40,10 +40,10 @@ func TestRealmWritesKeepContributors(t *testing.T) {
 		}},
 		{"dep remove", func(t *testing.T) string {
 			dir := newRealm(t)
-			writeRealmDeps(t, dir, entity.RealmDep{RealmID: "dev.steerspec.core", Version: "0.1.0"})
+			writeRealmDeps(t, dir, entity.RealmDep{RealmID: "dev.steerspec.core", Version: "0.1.0"}, entity.RealmDep{RealmID: "dev.lib", Version: "0.1.0"})
 			return dir
 		}, func(dir string) []string {
-			return []string{"realm", "dep", "remove", "dev.steerspec.core", "--dir", dir}
+			return []string{"realm", "dep", "remove", "dev.lib", "--dir", dir}
 		}},
 		{"dep upgrade", func(t *testing.T) string {
 			return setupUpgradeTest(t, "v9.9.9", nil)

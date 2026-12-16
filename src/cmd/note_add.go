@@ -26,6 +26,9 @@ func newNoteAddCmd() *cobra.Command {
 <rule_id>/NN where NN is the next free number for that rule. The entity's rule_set version is patch-bumped
 and its timestamp and hash refreshed.
 
+An applies_to note can be added only to a Draft rule (RD036) that has none
+yet (RL052).
+
 Types: ` + strings.Join(entity.NoteTypes(), ", ") + `
 
 Examples:
@@ -66,6 +69,9 @@ Examples:
 
 			var noteID, oldVersion, version string
 			err = modifyEntity(cmd.Context(), target, func(f *entity.File) error {
+				if err := checkAppliesToChange(f, ruleID, nil, noteType); err != nil {
+					return err
+				}
 				oldVersion = f.RuleSet.Version
 				var addErr error
 				noteID, addErr = entityops.AddNote(f, ruleID, noteType, body, addedBy)

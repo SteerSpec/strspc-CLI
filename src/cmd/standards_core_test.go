@@ -130,7 +130,8 @@ func TestCheckCoreAcceptsStandards(t *testing.T) {
 }
 
 // The remedy names a command that can move the pin: realm dep upgrade only
-// moves a github:// source pinned to a release tag.
+// moves a github:// source pinned to a release tag; any other is re-pinned
+// with realm dep add --replace.
 func TestCoreAcceptsStandardsRemedy(t *testing.T) {
 	dir := t.TempDir()
 	setupValidRealm(t, dir)
@@ -142,8 +143,8 @@ func TestCoreAcceptsStandardsRemedy(t *testing.T) {
 		name, source, want string
 	}{
 		{"release tag", coreSource, upgrade},
-		{"no source", "", "`strspc realm dep add dev.steerspec.core@" + minCore + " --dir " + shellQuote(dir) + "`"},
-		{"local", "./core", "`strspc realm dep add dev.steerspec.core@" + minCore + "=./core --dir " + shellQuote(dir) + "`"},
+		{"no source", "", "`strspc realm dep add dev.steerspec.core@" + minCore + " --replace --dir " + shellQuote(dir) + "`"},
+		{"local", "./core", "`strspc realm dep add dev.steerspec.core@" + minCore + "=./core --replace --dir " + shellQuote(dir) + "`"},
 		{"latest", "github://SteerSpec/strspc-rules@latest/rules/core", "dev.steerspec.core@" + minCore + "=github://SteerSpec/strspc-rules@latest/rules/core"},
 		{"branch", "github://SteerSpec/strspc-rules@main/rules/core", "dev.steerspec.core@" + minCore + "=github://SteerSpec/strspc-rules@main/rules/core"},
 	} {
@@ -153,8 +154,13 @@ func TestCoreAcceptsStandardsRemedy(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("error = %v, want it to contain %s", err, tc.want)
 			}
-			if tc.source != coreSource && !strings.Contains(err.Error(), "`strspc realm dep remove dev.steerspec.core --dir "+shellQuote(dir)+"`") {
-				t.Errorf("error = %v, want the remove step first", err)
+			// One command, never remove then add: a top-level realm can't
+			// drop its core dependency (RM034).
+			if strings.Contains(err.Error(), "dep remove") {
+				t.Errorf("error = %v, want no remove step", err)
+			}
+			if tc.source != coreSource && !strings.Contains(err.Error(), " --replace --dir ") {
+				t.Errorf("error = %v, want realm dep add --replace", err)
 			}
 		})
 	}

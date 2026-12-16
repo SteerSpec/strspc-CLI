@@ -100,9 +100,11 @@ under `--strict`), each note, Realm Note or rule body the change left as it was 
 moved: a rule whose body changed, that a rule now supersedes, or that became Retired or Terminated,
 in the same Realm tree. Check that such text still reads right. Deleting a file that holds no entity isn't RD005. Adding,
 changing or removing `inherits` on an entity that declares no `visibility` is RD020, an Info, as its
-visibility follows the inherited entity. A change that sets a Realm manifest's `version` below the
-highest strict-semver version the base holds for the same realm ID is RD035, an error
-(RLMMNFST-019). RD007 and RD009 also check each changed contained entity (a sub-entity), and RD009
+visibility follows the inherited entity. A Realm manifest's `version` may not go down
+(RLMMNFST-019): RD035, an error, reports one lower than the base held at its path or, for a manifest
+moved or added, than the base manifests of its realm ID that head no longer holds, and reports the
+highest version head declares for a realm ID when it is lower than the highest the base declares. An
+`added_by` changed from a contributor identifier to one of another contributor is RD037 (CTRB-011). RD007 and RD009 also check each changed contained entity (a sub-entity), and RD009
 requires a later `rule_set.timestamp` when the version rises; `lint` reports a timestamp not written
 as `YYYY-MM-DDThh:mm:ssZ` as RL053 (RSTVRS-006). Changing an `applies_to` note once its rule has
 left Draft is RD036 (NTE-048).
