@@ -24,6 +24,11 @@ func newRealmDepAddCmd() *cobra.Command {
 			"When realm dep upgrade can't move the source (anything but a github:// source on a release\n" +
 			"tag, such as a local ../core), use --replace to re-pin a core dependency. --replace needs an\n" +
 			"existing dependency for <realm_id>.\n\n" +
+			"A local source is a path relative to the Realm, written with /. It must resolve inside the\n" +
+			"innermost git repository holding the Realm; outside any repository, inside the directory check\n" +
+			"runs in, or the Realm's own directory for the realm commands. A Realm in a submodule or\n" +
+			"another nested repository can't use a sibling in the outer one.\n" +
+			"Commands that read dependencies refuse one that doesn't.\n\n" +
 			"Examples:\n" +
 			"  strspc realm dep add com.acme.shared@1.0.0=../shared\n" +
 			"  strspc realm dep add " + coreRealmID + "@1.73.0=../core --replace --dir rules",
