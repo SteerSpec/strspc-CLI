@@ -150,3 +150,71 @@ func TestStandardsDeclarationsSkipsRefusedSubRealm(t *testing.T) {
 		}
 	}
 }
+
+// TestRealPathFollowsEveryLink judges a link by its target whether that
+// target exists or not, and through a chain of links: a link whose target
+// is missing is followed to where it would lead, so it is refused when that
+// is outside the repository and accepted when it is inside. A directory that
+// is simply missing is still accepted.
+func TestRealPathFollowsEveryLink(t *testing.T) {
+	if refuseProjectLinks {
+		t.Skip("links are refused here before they are followed")
+	}
+	root := setupSourceRepo(t)
+	repo := filepath.Join(root, "repo")
+	rules := filepath.Join(repo, "rules")
+	link := func(target, at string) {
+		t.Helper()
+		linkOrSkip(t, target, at)
+	}
+	link(filepath.Join(root, "outside", "future"), filepath.Join(rules, "dangling-out"))
+	link(filepath.Join(repo, "future"), filepath.Join(rules, "dangling-in"))
+	link("../../outside/future", filepath.Join(rules, "dangling-out-rel"))
+	link(filepath.Join(repo, "hop"), filepath.Join(rules, "chain-out"))
+	link(filepath.Join(root, "outside"), filepath.Join(repo, "hop"))
+	link(filepath.Join(repo, "hop2"), filepath.Join(rules, "chain-in"))
+	link("lib", filepath.Join(repo, "hop2"))
+	link("loop-b", filepath.Join(repo, "loop-a"))
+	link("loop-a", filepath.Join(repo, "loop-b"))
+
+	for name, refused := range map[string]bool{
+		"dangling-out": true, "dangling-out-rel": true, "chain-out": true,
+		"dangling-in": false, "chain-in": false, "missing": false,
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := subRealmDir(rules, name)
+			if refused != errors.Is(err, errSubRealmOutsideRepo) || (!refused && err != nil) {
+				t.Errorf("sub-realm: error = %v, want refused %v", err, refused)
+			}
+			if err != nil && strings.Contains(err.Error(), "future") {
+				t.Errorf("the error shows the target: %v", err)
+			}
+			_, err = localRuleSourceDir(repo, "./rules/"+name+"/")
+			if refused != errors.Is(err, errRuleSourceOutsideRepo) || (!refused && err != nil) {
+				t.Errorf("rule source: error = %v, want refused %v", err, refused)
+			}
+			err = checkDependencySources(filepath.Join(repo, "lib"), appRealm("../rules/"+name+"/"), &dirSet{})
+			if refused != errors.Is(err, errSourceOutsideRepo) || (!refused && err != nil) {
+				t.Errorf("dependency source: error = %v, want refused %v", err, refused)
+			}
+		})
+	}
+	if _, err := realPath(filepath.Join(repo, "loop-a", "x")); !errors.Is(err, errLinkHops) {
+		t.Errorf("a loop of links: error = %v", err)
+	}
+}
+
+// TestRealPathDanglingLink checks realPath itself, on every system where
+// links can be made: a link whose target is missing resolves to that target.
+func TestRealPathDanglingLink(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "elsewhere", "future")
+	linkOrSkip(t, target, filepath.Join(root, "link"))
+	got, err := realPath(filepath.Join(root, "link", "sub"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(mustRealPath(t, root), "elsewhere", "future", "sub"); got != want {
+		t.Errorf("realPath = %s, want %s", got, want)
+	}
+}
