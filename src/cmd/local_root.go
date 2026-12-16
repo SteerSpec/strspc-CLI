@@ -145,9 +145,14 @@ var errLinkHops = errors.New("too many links")
 // realPath returns p made absolute and cleaned, with every link on it
 // followed: each component is looked at in turn, and one that is a link is
 // replaced by its target, whether that target exists or not, which is then
-// looked at the same way. Only a component with no entry at all, and what
-// follows it, is joined on as written, since nothing there can be opened yet.
-// The part that exists is spelled as the system spells it (EvalSymlinks).
+// looked at the same way. A target is walked as written, never cleaned, so
+// each .. in it is taken after the component before it, a link perhaps, was
+// looked at. Only a component with no entry at all, and what follows it, is
+// joined on as written, since nothing there can be opened yet. The part that
+// exists is spelled as the system spells it (EvalSymlinks).
+//
+// p itself is cleaned first: callers open the cleaned path (projectPath and
+// filepath.Join clean what they return), so that is the path judged.
 func realPath(p string) (string, error) {
 	abs, err := filepath.Abs(p)
 	if err != nil {
@@ -187,22 +192,39 @@ func realPath(p string) (string, error) {
 			return "", fmt.Errorf("resolving %s: %w", p, errLinkHops)
 		}
 		// resolveLinkTarget refuses a target that depends on more than the
-		// link, as strspc sources does.
-		named, err := resolveLinkTarget(next, raw, runtime.GOOS == "windows")
-		if err != nil {
+		// link, as strspc sources does. Its result is cleaned, so only its
+		// refusal is used: the target is walked as written, each .. after
+		// the component before it was looked at, as the system takes it.
+		if _, err := resolveLinkTarget(next, raw, runtime.GOOS == "windows"); err != nil {
 			return "", fmt.Errorf("resolving %s: the link %s: %w", p, next, err)
 		}
-		if filepath.Join(filepath.Dir(next), raw) == named {
-			// Relative to the link's directory, cur: its .. are taken from
-			// there as the system takes them, not lexically.
-			queue = append(splitPath(raw), queue...)
+		if vol, rest, abs := absLinkTarget(raw); abs {
+			cur = vol + string(filepath.Separator)
+			queue = append(splitPath(rest), queue...)
 			continue
 		}
-		nvol := filepath.VolumeName(named)
-		cur = nvol + string(filepath.Separator)
-		queue = append(splitPath(named[len(nvol):]), queue...)
+		// Relative to the link's directory, which is cur.
+		queue = append(splitPath(raw), queue...)
 	}
 	return systemSpelling(cur), nil
+}
+
+// absLinkTarget splits raw, a link target resolveLinkTarget accepts, into its
+// volume and the rest, as written, when it is absolute: from / elsewhere, and
+// on Windows a drive-absolute path, after the \??\ prefix a junction stores.
+func absLinkTarget(raw string) (vol, rest string, abs bool) {
+	if runtime.GOOS != "windows" {
+		if strings.HasPrefix(raw, "/") {
+			return "", raw, true
+		}
+		return "", "", false
+	}
+	raw = strings.TrimPrefix(raw, `\??\`)
+	if !isDriveAbsolute(raw) {
+		return "", "", false
+	}
+	vol = filepath.VolumeName(raw)
+	return vol, raw[len(vol):], true
 }
 
 // splitPath splits p at its separators, both / and the system's.

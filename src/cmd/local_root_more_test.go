@@ -218,3 +218,47 @@ func TestRealPathDanglingLink(t *testing.T) {
 		t.Errorf("realPath = %s, want %s", got, want)
 	}
 }
+
+// TestRealPathTargetDotDot walks a link target as written: in <repo>/lnk/../x
+// the .. is taken after lnk, a link elsewhere, was followed, so the target is
+// outside the repository, absolute or relative. The same shape through a
+// plain directory stays inside.
+func TestRealPathTargetDotDot(t *testing.T) {
+	root := setupSourceRepo(t)
+	repo := filepath.Join(root, "repo")
+	rules := filepath.Join(repo, "rules")
+	for _, d := range []string{filepath.Join(root, "outside", "deep"), filepath.Join(repo, "plain")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	linkOrSkip(t, filepath.Join(root, "outside", "deep"), filepath.Join(repo, "lnk"))
+	sep := string(filepath.Separator)
+	for name, target := range map[string]string{
+		"abs-link":  repo + sep + "lnk" + sep + ".." + sep + "x",
+		"rel-link":  ".." + sep + "lnk" + sep + ".." + sep + "x",
+		"abs-plain": repo + sep + "plain" + sep + ".." + sep + "x",
+		"rel-plain": ".." + sep + "plain" + sep + ".." + sep + "x",
+	} {
+		linkOrSkip(t, target, filepath.Join(rules, name))
+	}
+	realRepo := mustRealPath(t, repo)
+	for name, inside := range map[string]bool{"abs-link": false, "rel-link": false, "abs-plain": true, "rel-plain": true} {
+		t.Run(name, func(t *testing.T) {
+			got, err := realPath(filepath.Join(rules, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if pathWithin(realRepo, got) != inside {
+				t.Errorf("realPath = %s, want inside the repository %v", got, inside)
+			}
+			if refuseProjectLinks {
+				return // the links themselves are refused first here
+			}
+			_, err = subRealmDir(rules, name)
+			if inside != (err == nil) || (!inside && !errors.Is(err, errSubRealmOutsideRepo)) {
+				t.Errorf("sub-realm: error = %v, want inside %v", err, inside)
+			}
+		})
+	}
+}
