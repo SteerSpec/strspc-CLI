@@ -424,7 +424,10 @@ func refsSubRealmDirs(realm *realmresolve.ResolvedRealm) []refsSubRealmDir {
 		if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) || !filepath.IsLocal(name) {
 			continue
 		}
-		dir := filepath.Join(realm.Dir, name)
+		dir, err := subRealmDir(realm.Dir, name)
+		if err != nil {
+			continue // never read
+		}
 		rf, err := entity.LoadRealm(filepath.Join(dir, "realm.json"))
 		if err != nil || rf.Realm.ID != realm.Realm.Realm.ID+"."+name || len(rf.SubRealms) > 0 {
 			continue

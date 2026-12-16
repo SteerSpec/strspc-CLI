@@ -409,7 +409,11 @@ func (v *schemaValidator) validateRealmTreeAt(dir string, depth int) error {
 		if !isSubRealmName(name) {
 			return fmt.Errorf("%s lists sub-realm %q, which is not the name of a directory next to it", manifest, name)
 		}
-		if err := v.validateRealmTreeAt(filepath.Join(dir, name), depth+1); err != nil {
+		subDir, err := subRealmDir(dir, name)
+		if err != nil {
+			return fmt.Errorf("%s lists %w", manifest, err)
+		}
+		if err := v.validateRealmTreeAt(subDir, depth+1); err != nil {
 			return fmt.Errorf("validating a sub-realm tree: %w", err)
 		}
 	}

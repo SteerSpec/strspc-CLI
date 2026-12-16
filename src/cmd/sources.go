@@ -852,7 +852,10 @@ func (l *sourceLister) addSubRealms(dir string, rf *entity.RealmFile, origin str
 		if !isSubRealmName(name) {
 			return fmt.Errorf("%s lists sub-realm %q, which is not the name of a directory next to it", printableText(origin), printableText(name))
 		}
-		subDir := filepath.Join(dir, name)
+		subDir, err := subRealmDir(dir, name)
+		if err != nil {
+			return fmt.Errorf("%s lists %w", printableText(origin), err)
+		}
 		if err := l.add(subDir, sourceKindSubRealm, origin, true); err != nil {
 			return err
 		}

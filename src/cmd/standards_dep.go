@@ -18,14 +18,18 @@ type treeRealm struct {
 
 // subRealmsOf returns the sub-realms rf, the Realm at dir, declares and that
 // can be read, skipping a name realm validate rejects (RM008) or a manifest
-// it can't load (RM009), as validate does.
+// it can't load (RM009), as validate does, and one whose directory
+// subRealmDir refuses, which is never read.
 func subRealmsOf(dir string, rf *entity.RealmFile) []treeRealm {
 	var subs []treeRealm
 	for _, name := range rf.SubRealms {
 		if !isSubRealmName(name) {
 			continue // RM008
 		}
-		subDir := filepath.Join(dir, name)
+		subDir, err := subRealmDir(dir, name)
+		if err != nil {
+			continue
+		}
 		if sub, err := entity.LoadRealm(filepath.Join(subDir, "realm.json")); err == nil {
 			subs = append(subs, treeRealm{subDir, sub})
 		}
