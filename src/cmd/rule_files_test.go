@@ -2,6 +2,8 @@ package cmd
 
 import (
 	"context"
+	"errors"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -30,6 +32,8 @@ func (s *editedSpy) EvaluateBatch(ctx context.Context, req ruleeval.BatchRequest
 // (SPCFGSRC-004), with the rule as the diff leaves it as context: the
 // recording wrapper passes Edited through.
 func TestCheckSendsEditedRuleAsContext(t *testing.T) {
+	// The working tree against HEAD, whatever a CI run's environment says.
+	t.Setenv("GITHUB_BASE_REF", "")
 	dir, _ := setupCheckProject(t, "claude", []string{"I"})
 	gitRun(t, dir, "init", "-q", "-b", "main")
 	gitRun(t, dir, "add", ".")
@@ -84,5 +88,49 @@ func TestCheckRuleFilesStagedFromIndex(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("edited = %+v, want TST-002 as staged", spy.edited)
+	}
+}
+
+// A diff file can come from any pair of commits: its edited rules go without
+// context, since the head side isn't known.
+func TestCheckDiffFileSendsNoRuleContext(t *testing.T) {
+	dir, _ := setupCheckProject(t, "claude", []string{"I"})
+	diff := filepath.Join(dir, "rules.diff")
+	writeText(t, diff, "diff --git a/rules/TST.json b/rules/TST.json\n--- a/rules/TST.json\n+++ b/rules/TST.json\n"+
+		"@@ -184 +184 @@\n-      \"body\": \"Errors must be wrapped.\",\n+      \"body\": \"Errors must be wrapped with context.\",\n")
+
+	spy := &editedSpy{batchStubProvider: &batchStubProvider{}}
+	stubEvalProvider(t, spy, nil)
+	out, err := runCheckCmd(t, dir, "--diff-file", diff, "--no-cache", "--verbose")
+	assertExit(t, err, exitOK)
+	spy.mu.Lock()
+	defer spy.mu.Unlock()
+	if len(spy.edited) != 0 || strings.Contains(out, "go with it as context") {
+		t.Errorf("a diff file got rule context: %+v\n%s", spy.edited, out)
+	}
+	if len(spy.diffs) == 0 || !strings.Contains(spy.diffs[0], "rules/TST.json") {
+		t.Errorf("the rule file is not in the diff: %q", spy.diffs)
+	}
+}
+
+// rule verify leaves out the file of the rules it verifies, whose text quotes
+// what they forbid, and reads the other rule files.
+func TestRuleVerifyLeavesOutVerifiedRuleFile(t *testing.T) {
+	dir := setupVerifyRepo(t, "claude")
+	other := strings.ReplaceAll(strings.ReplaceAll(checkEntityJSON, `"TST`, `"OTH`), `"id": "TST"`, `"id": "OTH"`)
+	writeFile(t, dir, "rules/OTH.json", other)
+	gitRun(t, dir, "add", "rules/OTH.json")
+	stubEvalProvider(t, nil, errors.New("dry run"))
+
+	out, err := runVerifyCmd(t, "TST-001", "--project", dir, "--dry-run", "--format", "json", "--verbose")
+	assertExit(t, err, exitOK)
+	testutil.AssertContains(t, out, "rules/TST.json left out: it holds a rule being verified")
+	start := strings.Index(out, "{")
+	if start < 0 {
+		t.Fatalf("no JSON report:\n%s", out)
+	}
+	vo := decodeVerify(t, out[start:])
+	if vo.Estimate.Files != 4 {
+		t.Errorf("files = %d, want 4: rules/OTH.json read, rules/TST.json left out", vo.Estimate.Files)
 	}
 }

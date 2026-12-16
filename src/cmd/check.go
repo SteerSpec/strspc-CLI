@@ -101,8 +101,9 @@ func newCheckCmd() *cobra.Command {
 			"$GITHUB_BASE_REF (origin/<ref>, fetched when missing), then the working tree vs HEAD.\n" +
 			"--pr and --base diff from the merge base with HEAD. The rule files under rules/ and\n" +
 			".strspc/config.yaml are evaluated like any other file (SPCFGSRC-004), and a rule the diff edits\n" +
-			"goes with it as context, not judged itself; .beads/issues.jsonl, the beads tracker's export, is\n" +
-			"never evaluated.\n\n" +
+			"goes with it as context, not judged itself; with --diff-file, whose head side isn't known, it\n" +
+			"goes without. Never evaluated: the rest of .strspc/ (such as the records of earlier verdicts\n" +
+			"under .strspc/verified/) and .beads/issues.jsonl, the beads tracker's export.\n\n" +
 			coreVersionHelp +
 			"Exit codes: 0 compliant, 1 violations in fail_on states, 2 configuration or rule\n" +
 			"resolution error, 3 AI provider unavailable (no API key, rejected credentials),\n" +
@@ -903,10 +904,11 @@ func (r *checkRun) sourceLabel(rf *ruleresolve.ResolvedFile, base string) string
 // ruleFiles returns the entity files of the loaded local rule sources, for
 // ruleeval.WithRuleFiles: a rule the diff edits goes with it as context and
 // is not judged itself. Each path is the one the diff names, relative to the
-// repository root (the run's directory outside one) with forward slashes, and
-// each content is the diff's head side: the index for --staged, else the
-// working tree, which every other diff ends at. A file that can't be read is
-// left out: its edits are judged as any other file's.
+// repository root (the run's directory outside one) with forward slashes,
+// and each content is the diff's head side: the index for --staged, else the
+// working tree, which every diff collected from git ends at. A diff file
+// gets none (evaluate). A file that can't be read is left out: its edits are
+// judged as any other file's.
 func (r *checkRun) ruleFiles() []ruleeval.RuleFile {
 	base := r.repoDir
 	if base == "" {
@@ -918,11 +920,10 @@ func (r *checkRun) ruleFiles() []ruleeval.RuleFile {
 		if !isLocalSource(rf.Origin.Source) {
 			continue
 		}
-		rel, err := repoRelative(base, rf.Path)
-		if err != nil || rel == "." {
+		rel, err := repoRelativeFile(base, rf.Path)
+		if err != nil {
 			continue
 		}
-		rel = filepath.ToSlash(rel)
 		if seen[rel] {
 			continue
 		}
@@ -1006,7 +1007,10 @@ func (r *checkRun) evaluate() error {
 	if r.evaluateOn != nil {
 		evalOpts = append(evalOpts, ruleeval.WithEvaluateStates(r.evaluateOn))
 	}
-	if !r.static && strings.TrimSpace(r.diff) != "" {
+	// A diff file can come from any pair of commits, whose head side isn't
+	// known here: its edited rules go without context rather than with a
+	// version of the rule that may not be the one the diff leaves.
+	if !r.static && strings.TrimSpace(r.diff) != "" && r.diffSource.Kind != diffFromFile {
 		files := r.ruleFiles()
 		evalOpts = append(evalOpts, ruleeval.WithRuleFiles(files))
 		if edited := ruleeval.EditedRules(r.diff, files); len(edited) > 0 {

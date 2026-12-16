@@ -17,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	"github.com/SteerSpec/strspc-manager/src/entity"
 	"github.com/SteerSpec/strspc-manager/src/result"
 	"github.com/SteerSpec/strspc-manager/src/ruleeval"
 	"github.com/SteerSpec/strspc-manager/src/ruleeval/claude"
@@ -52,9 +53,10 @@ func newRuleVerifyCmd() *cobra.Command {
 			"(or of --path, minus --exclude) is sent to the configured AI provider with numbered lines, and\n" +
 			"each rule gets a verdict, compliant, violated, not_applicable or unknown, with an explanation\n" +
 			"and the lines it rests on. Something a rule requires that no file has is a violation. The rule\n" +
-			"files under rules/ and .strspc/config.yaml are read like any other file (SPCFGSRC-004). As with\n" +
-			"check, .beads/issues.jsonl, the beads tracker's export, is never read, even when --path matches\n" +
-			"it; nor are untracked, deleted, symlinked or binary files.\n\n" +
+			"files under rules/ and .strspc/config.yaml are read like any other file (SPCFGSRC-004), but for\n" +
+			"the files holding the rules being verified, whose text quotes what they forbid. As with check,\n" +
+			"the rest of .strspc/ and .beads/issues.jsonl are never read, even when --path matches them; nor\n" +
+			"are untracked, deleted, symlinked or binary files.\n\n" +
 			"This is the check rule promote runs before taking a rule from Published to Implemented.\n\n" +
 			"The files read stand for the whole code: --path and --exclude narrow what counts as existing,\n" +
 			"so excluding tests makes a rule such as \"every command has a test\" fail. A tree too large\n" +
@@ -277,6 +279,7 @@ func (r *verifyRun) run(ids []string, o *verifyOptions) error {
 		return r.verifyFail(exitConfig, err)
 	}
 	r.inputs = oneVerifyGroup(selected)
+	r.dropVerifiedRuleFiles()
 	est := estimateVerify(r.files, evaluableInputs(r.inputs), maxRulesPerRequest(r.provider))
 	if !r.static {
 		est.addTriage(r.cfg.Evaluator.Triage)
@@ -291,6 +294,60 @@ func (r *verifyRun) run(ids []string, o *verifyOptions) error {
 		return r.writeVerify(&vo, nil)
 	}
 	return r.runVerifyEvaluation(&est)
+}
+
+// dropVerifiedRuleFiles leaves out of r.files the entity files that hold the
+// rules being verified: those of their entities and, for an inherited rule,
+// of its owner. A rule's body and Notes quote what the rule forbids, and an
+// audit reads a file as code, with no Edited context to tell the two apart,
+// so the rule's own file could count as a violation of it. The other rule
+// files are read, so a rule about rule files is still verified on them.
+func (r *verifyRun) dropVerifiedRuleFiles() {
+	ids := map[string]bool{}
+	for i := range r.inputs {
+		ids[r.inputs[i].EntityID] = true
+		if o := r.inputs[i].Owner; o != "" {
+			ids[o] = true
+		}
+	}
+	drop := map[string]bool{}
+	for _, rf := range r.resolved {
+		if !isLocalSource(rf.Origin.Source) || !entityTreeHolds(rf.File, ids) {
+			continue
+		}
+		if rel, err := repoRelativeFile(r.repoDir, rf.Path); err == nil {
+			drop[rel] = true
+		}
+	}
+	if len(drop) == 0 {
+		return
+	}
+	kept := r.files[:0]
+	for _, f := range r.files {
+		if drop[f.Path] {
+			r.verbosef("tree: %s left out: it holds a rule being verified", f.Path)
+			continue
+		}
+		kept = append(kept, f)
+	}
+	r.files = kept
+}
+
+// entityTreeHolds reports whether f, or one of its sub-entities, is one of
+// the entities ids names.
+func entityTreeHolds(f *entity.File, ids map[string]bool) bool {
+	if f == nil {
+		return false
+	}
+	if ids[f.Entity.ID] {
+		return true
+	}
+	for i := range f.SubEntities {
+		if entityTreeHolds(&f.SubEntities[i], ids) {
+			return true
+		}
+	}
+	return false
 }
 
 // collectVerifyTree reads the tracked files of the project into r.files.

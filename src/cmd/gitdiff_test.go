@@ -62,23 +62,74 @@ func TestGitDiffArgs(t *testing.T) {
 // export, so that each form of path is covered.
 func withExcludes(t *testing.T, excludes ...string) {
 	t.Helper()
-	orig := diffExcludes
-	t.Cleanup(func() { diffExcludes = orig })
-	diffExcludes = excludes
+	orig, origIncludes := diffExcludes, diffIncludes
+	t.Cleanup(func() { diffExcludes, diffIncludes = orig, origIncludes })
+	diffExcludes, diffIncludes = excludes, nil
 }
 
 // mechanicsExcludes are the paths the exclusion mechanics tests exclude.
 var mechanicsExcludes = []string{".strspc", "rules", ".beads/issues.jsonl"}
 
 // The rule files and the Configuration are in the diff; the tracker's export
-// is not (SPCFGSRC-004).
+// is not, nor is anything else under .strspc/, such as the records of earlier
+// verdicts (SPCFGSRC-004). The same holds for the tracked files rule verify
+// reads.
 func TestCollectDiffKeepsRulesAndConfig(t *testing.T) {
 	dir := newDiffRepo(t)
+	writeFile(t, dir, ".strspc/verified/SEC-001.json", "{}\n")
+	writeFile(t, dir, ".strspc/.gitignore", "cache/\n")
+	writeFile(t, dir, ".beads/issues.jsonl", "{}\n")
+	gitRun(t, dir, "add", ".strspc/verified/SEC-001.json", ".strspc/.gitignore", ".beads/issues.jsonl")
+	gitRun(t, dir, "commit", "-q", "-m", "tool state", "--", ".strspc/verified/SEC-001.json", ".strspc/.gitignore", ".beads/issues.jsonl")
+	writeFile(t, dir, ".strspc/verified/SEC-001.json", "{\"verdict\": \"compliant\"}\n")
+	writeFile(t, dir, ".strspc/.gitignore", "cache/\ncache.db\n")
+	writeFile(t, dir, ".beads/issues.jsonl", "{\"status\": \"open\"}\n")
+
 	diff, err := collectDiff(context.Background(), dir, ".", diffSource{Kind: diffFromHead})
 	if err != nil {
 		t.Fatal(err)
 	}
 	assertFiles(t, diff, ".strspc/config.yaml", "b.go", "c.go", "rules/R.json")
+
+	files, _, err := collectTreeFiles(context.Background(), dir, ".", []string{"."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(pathsOf(files), ",")
+	if !strings.Contains(got, ".strspc/config.yaml") || !strings.Contains(got, "rules/R.json") ||
+		strings.Contains(got, ".strspc/verified") || strings.Contains(got, ".strspc/.gitignore") || strings.Contains(got, ".beads/issues.jsonl") {
+		t.Errorf("tree files = %s, want the Configuration and the rule files, and no other tool state", got)
+	}
+}
+
+// A sub-project's Configuration is evaluated, the rest of its .strspc/ is not.
+func TestFilterDiffKeepsSubProjectConfig(t *testing.T) {
+	section := func(p string) string {
+		return "diff --git a/" + p + " b/" + p + "\n--- a/" + p + "\n+++ b/" + p + "\n@@ -1 +1 @@\n-a\n+b\n"
+	}
+	in := section("svc/.strspc/config.yaml") + section("svc/.strspc/verified/X.json") + section("svc/a.go")
+	if got, want := filterDiff(in, "svc"), section("svc/.strspc/config.yaml")+section("svc/a.go"); got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// A rule file reached through a link is named by its own path, as the diff
+// names it, not by its target's.
+func TestRepoRelativeFileKeepsLinkName(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "real/TST.json", "{}\n")
+	if err := os.MkdirAll(filepath.Join(dir, "rules"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "real", "TST.json"), filepath.Join(dir, "rules", "TST.json")); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	if got, err := repoRelativeFile(dir, filepath.Join(dir, "rules", "TST.json")); err != nil || got != "rules/TST.json" {
+		t.Errorf("repoRelativeFile = %q, %v; want rules/TST.json", got, err)
+	}
+	if _, err := repoRelativeFile(dir, filepath.Join(t.TempDir(), "x.json")); err == nil {
+		t.Error("a file outside the repository was accepted")
+	}
 }
 
 func TestCollectDiffLiteralProjectName(t *testing.T) {

@@ -9,9 +9,18 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
+
+// subDirOrRoot returns subDir, or "." for the repository root when empty.
+func subDirOrRoot(subDir string) string {
+	if subDir == "" {
+		return "."
+	}
+	return filepath.ToSlash(subDir)
+}
 
 // diffSourceKind names where `strspc check` takes its diff from.
 type diffSourceKind string
@@ -94,13 +103,19 @@ var resolvePRBase = prBaseSHA
 
 // diffExcludes are paths that are never evaluated. A source of scope global
 // governs every file of the project (SPCFGSRC-004), its rule files under
-// rules/ and .strspc/config.yaml included, so those are evaluated; an edited
-// rule also goes with the diff as context (ruleeval.WithRuleFiles). Only the
-// beads issue tracker's export is excluded: it is tracker state, not project
-// content, and can be stale (an open issue read as evidence that a rule isn't
-// met). The rest of .beads/, such as the git hooks it installs, is code and
-// stays evaluated. A directory pathspec matches everything beneath it.
-var diffExcludes = []string{".beads/issues.jsonl"}
+// rules/ and the Configuration included, so those are evaluated; an edited
+// rule also goes with the diff as context (ruleeval.WithRuleFiles). What is
+// excluded is tool state, not project content, and can be stale evidence:
+// .strspc/, but for the Configuration (diffIncludes), holds the records of
+// earlier verdicts (.strspc/verified/) and the cache; .beads/issues.jsonl is
+// the beads tracker's export (an open issue read as evidence that a rule
+// isn't met). The rest of .beads/, such as the git hooks it installs, is code
+// and stays evaluated. A directory matches everything beneath it.
+var diffExcludes = []string{".strspc", ".beads/issues.jsonl"}
+
+// diffIncludes are paths under an exclude that are evaluated all the same:
+// the Configuration, .strspc/config.yaml.
+var diffIncludes = []string{".strspc/config.yaml"}
 
 // collectDiff produces the unified diff for src. Git commands run from
 // repoDir so that paths in the diff are repository-relative; subDir (also
@@ -196,10 +211,15 @@ func gitDiffArgs(subDir string, rangeArgs ...string) []string {
 }
 
 // diffExcludeSpecs returns the exclude pathspecs for diffExcludes, rooted
-// at subDir ("." for the repository root).
+// at subDir ("." for the repository root). An exclude that holds a path of
+// diffIncludes gets none: a pathspec can't take a path back once excluded, so
+// such an exclude is applied to git's output instead (underAnyExclude).
 func diffExcludeSpecs(subDir string) []string {
 	specs := make([]string, 0, len(diffExcludes))
 	for _, ex := range diffExcludes {
+		if slices.ContainsFunc(diffIncludes, func(in string) bool { return matchesExclude(in, ex) }) {
+			continue
+		}
 		p := ex
 		if subDir != "." && subDir != "" {
 			p = path.Join(filepath.ToSlash(subDir), ex)
@@ -473,8 +493,14 @@ func excludedFromDiff(p, subDir string) bool {
 }
 
 // underAnyExclude reports whether p is one of diffExcludes, or lies under
-// one, rooted at subDir (or at the repository root when subDir is ".").
+// one, rooted at subDir (or at the repository root when subDir is "."), and
+// is not one of diffIncludes.
 func underAnyExclude(p, subDir string) bool {
+	for _, in := range diffIncludes {
+		if (subDir != "." && p == path.Join(subDir, in)) || p == in {
+			return false
+		}
+	}
 	for _, ex := range diffExcludes {
 		if subDir != "." && matchesExclude(p, path.Join(subDir, ex)) {
 			return true
@@ -492,12 +518,14 @@ func matchesExclude(p, ex string) bool {
 	return p == ex || strings.HasPrefix(p, ex+"/")
 }
 
+// runGitDiff runs git diff and drops what the pathspecs couldn't: an exclude
+// that holds an include (diffExcludeSpecs) is applied to the output.
 func runGitDiff(ctx context.Context, repoDir, subDir string, rangeArgs ...string) (string, error) {
 	out, err := git(ctx, repoDir, gitDiffArgs(subDir, rangeArgs...)...)
 	if err != nil {
 		return "", fmt.Errorf("collecting diff: %w", err)
 	}
-	return out, nil
+	return filterDiff(out, subDirOrRoot(subDir)), nil
 }
 
 // git runs a git command in repoDir and returns its stdout. Failures carry
@@ -515,6 +543,30 @@ func git(ctx context.Context, repoDir string, args ...string) (string, error) {
 		return "", fmt.Errorf("git %s: %w", args[0], err)
 	}
 	return string(out), nil
+}
+
+// repoRelativeFile returns the file at p relative to repoDir with forward
+// slashes, as git names it: links are resolved on repoDir and on p's parent
+// directory, so that they compare, but not on the file itself, which a diff
+// names by its own path even when it is a link. It fails when p is not inside
+// repoDir.
+func repoRelativeFile(repoDir, p string) (string, error) {
+	realRepo, err := filepath.EvalSymlinks(repoDir)
+	if err != nil {
+		realRepo = repoDir
+	}
+	realFile, err := realAbs(p)
+	if err != nil {
+		return "", fmt.Errorf("resolving %s: %w", p, err)
+	}
+	rel, err := filepath.Rel(realRepo, realFile)
+	if err != nil {
+		return "", fmt.Errorf("resolving %s: %w", p, err)
+	}
+	if rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("%s is not a file inside %s", p, repoDir)
+	}
+	return filepath.ToSlash(rel), nil
 }
 
 // repoRelative returns dir relative to repoDir with forward slashes ("."

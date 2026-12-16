@@ -36,8 +36,11 @@ Diff selection precedence: `--diff-file` > `--staged` > `--pr` > `--base` > `$GI
 every file of the project (SPCFGSRC-004), so the rule files under `rules/` and `.strspc/config.yaml`
 are evaluated like any other file. A rule the diff edits, its body or one of its Notes, goes with the
 diff as context, with its body and every Note as the diff leaves them, and is not judged itself; for
-`--staged` that is the staged content, otherwise the working tree. Only `.beads/issues.jsonl`, the
-beads tracker's export, is never evaluated: it is tracker state, not project content. The check only
+`--staged` that is the staged content, otherwise the working tree. A `--diff-file` can come from any
+pair of commits, whose head side isn't known, so its edited rules go without context. Never
+evaluated: everything else under `.strspc/`, such as the records of earlier verdicts under
+`.strspc/verified/`, and `.beads/issues.jsonl`, the beads tracker's export. Those are tool state, not
+project content, and can be stale. The check only
 writes inside `.strspc/` (`cache/`, `cache.db`).
 
 | Exit code | Meaning |
