@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -119,7 +120,7 @@ func TestRulePromoteTerminateSupersededRefusals(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if string(before) != string(after) {
+			if !bytes.Equal(before, after) {
 				t.Errorf("the entity file changed on refusal")
 			}
 		})
