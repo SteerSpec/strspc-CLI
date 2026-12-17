@@ -194,8 +194,8 @@ func ensureRemoteBranch(ctx context.Context, repoDir, branch string) (string, er
 // paths of the diff in that form, to tell which local source's directory it
 // touches (SPCFGSRC-005). --text diffs every file as text, whatever its
 // `diff` attribute says, and --no-textconv diffs a file's own text, never
-// what a textconv driver makes of it; runGitDiff reports a binary file as
-// such.
+// what a textconv driver makes of it; runGitDiff reports a section holding a
+// NUL byte as binary.
 func gitDiffArgs(subDir string, rangeArgs ...string) []string {
 	args := []string{"diff", "--no-color", "--no-ext-diff", "--text", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "-U3", "--diff-filter=ACMR"}
 	args = append(args, rangeArgs...)
@@ -515,9 +515,11 @@ func matchesExclude(p, ex string) bool {
 // evaluator. gitDiffArgs passes --text, which overrides those for the output,
 // and --no-textconv; the repository's attributes still drive the working
 // tree's conversions (`text`, `eol`, `filter`), so a checked-out file
-// compares with its blob as git normally compares it. --text also prints a
-// binary file's bytes, so a section holding a NUL byte is reported as
-// binary here (binarySectionsAsBinary), as git's own detection would.
+// compares with its blob as git normally compares it. A section holding a
+// NUL byte, the test git itself uses to call a file binary, is reported as
+// "Binary files differ" (binarySectionsAsBinary). Attributes such as
+// `binary` or `-diff` don't change what is sent: a file with no NUL byte is
+// diffed as text, as git does when no attribute applies.
 func runGitDiff(ctx context.Context, repoDir, subDir string, rangeArgs ...string) (string, error) {
 	out, err := git(ctx, repoDir, gitDiffArgs(subDir, rangeArgs...)...)
 	if err != nil {
@@ -527,9 +529,9 @@ func runGitDiff(ctx context.Context, repoDir, subDir string, rangeArgs ...string
 }
 
 // binarySectionsAsBinary replaces each section of diff holding a NUL byte,
-// a binary file git diffed as text (--text), by its header lines and the
-// line git writes for a binary file, so its bytes never reach the
-// evaluator.
+// the test git itself uses to call a file binary, by its header lines and
+// "Binary files differ", the line git writes for one. A section with no NUL
+// byte is left as text, whatever the file's attributes say.
 func binarySectionsAsBinary(diff string) string {
 	if !strings.Contains(diff, "\x00") {
 		return diff
