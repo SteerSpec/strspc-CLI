@@ -101,7 +101,7 @@ The flow follows
    judged its rules on part of the diff, so only its `violated` verdicts count: its other rules in a
    `fail_on` state fail the check, and none of its verdicts is cached. A rule the run never judged
    because it was cancelled or timed out is `RE008`, an error in a `fail_on` state and a warning
-   otherwise.
+   otherwise (SPCFGFAIL-005).
 
 Claude and OpenAI (experimental) are implemented. With provider `claude` or `openai` and no key
 (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`) the check exits 3 rather than falling back, so pass
@@ -128,7 +128,7 @@ exit 2, also with `--static-only`:
 | `RR017` | A `supersedes`, `extends` or `related` note of a live rule names a Realm that isn't declared |
 | `RR018` | Such a note names a known Realm that holds no such rule |
 | `RR028` | A Published or Implemented rule overrides a rule that is Draft in an inherited entity (RUL-028) |
-| `RR029` | A rule overrides a rule of an inherited entity that itself declares `overrides` (RUL-026) |
+| `RR029` | A rule overrides a rule of an inherited entity that itself declares `overrides` (RUL-026); `lint` reports the same within the scanned files as RL057 |
 | `RR030` | A local dependency `source` names a directory outside its root: the innermost git repository holding the declaring realm, or, outside any repository, the project directory |
 
 These are warnings:

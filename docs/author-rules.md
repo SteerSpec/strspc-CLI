@@ -93,6 +93,18 @@ Error: diff found 4 error(s)
 
 `rule supersede` is the way to change it, as above.
 
+**Terminating the superseded rule.** A Published rule that a Published, Implemented, Retired or
+Terminated rule supersedes is an error for `lint` (RL056, RULST-014). Promote the successor with
+`--terminate-superseded`, D → P or P → I, and the Published rule it supersedes moves to Terminated in
+the same change (RULST-012); the output and the `--json` report name it under `terminated`. The flag
+is off by default. It is refused, with nothing changed and before any verification, when the rule
+supersedes no rule, the rule it supersedes isn't Published, or the `supersedes` chain loops
+(RUL-034). The verify record of a promotion to Implemented is the successor's alone.
+
+```bash
+strspc rule promote CFG-004 --terminate-superseded   # CFG-004 D → P, CFG-001 P → T
+```
+
 **Revising in a branch.** Each `rule update` and `note update` adds one to the revision, but `diff`
 wants a rule or note the base doesn't hold at revision 0 (RD004, RD015), and one the base holds one
 revision past it (RD013). Pass the base `diff` compares with, and the revision is set against it, so

@@ -82,6 +82,19 @@ func TestRulePromoteStandardFixTerminates(t *testing.T) {
 	}
 	testutil.AssertContains(t, out, "Terminated V01-001, which it supersedes (STDRLM-013)")
 
+	// With --terminate-superseded the fix terminates it under STDRLM-013 too.
+	dir = t.TempDir()
+	setupStandardRealm(t, dir)
+	setupEntityFile(t, dir, "V01", standardRule("V01-001", entity.StatePublished), fixRule("V01-002", "V01-001"))
+	out, err = runRule(t, "promote", "V01-002", "--dir", dir, "--terminate-superseded")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	testutil.AssertContains(t, out, "Terminated V01-001, which it supersedes (STDRLM-013)")
+	if f := loadEntityFile(t, dir, "V01"); f.Rules[0].State != entity.StateTerminated {
+		t.Errorf("V01-001 = %s, want T", f.Rules[0].State)
+	}
+
 	// A fix of a rule that isn't Published is refused, and nothing changes.
 	dir = t.TempDir()
 	setupStandardRealm(t, dir)
