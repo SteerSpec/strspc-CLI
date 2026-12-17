@@ -46,14 +46,14 @@ func TestResolveDiffSourcePrecedence(t *testing.T) {
 
 func TestGitDiffArgs(t *testing.T) {
 	got := strings.Join(gitDiffArgs(".", "HEAD"), " ")
-	want := "diff --no-color --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/ -U3 --diff-filter=ACMR HEAD -- . " +
+	want := "diff --no-color --no-ext-diff --text --no-textconv --src-prefix=a/ --dst-prefix=b/ -U3 --diff-filter=ACMR HEAD -- . " +
 		":(exclude,literal).strspc/verified :(exclude,literal).strspc/cache :(exclude,literal).strspc/cache.db " +
 		":(exclude,literal).strspc/cache.db.recover.lock :(exclude,literal).strspc/cache.db.recover.tmp :(exclude,literal).beads/issues.jsonl"
 	if got != want {
 		t.Errorf("root args:\n got %s\nwant %s", got, want)
 	}
 	got = strings.Join(gitDiffArgs("svc/api", "--cached"), " ")
-	want = "diff --no-color --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/ -U3 --diff-filter=ACMR --cached -- :(literal)svc/api " +
+	want = "diff --no-color --no-ext-diff --text --no-textconv --src-prefix=a/ --dst-prefix=b/ -U3 --diff-filter=ACMR --cached -- :(literal)svc/api " +
 		":(exclude,literal)svc/api/.strspc/verified :(exclude,literal)svc/api/.strspc/cache :(exclude,literal)svc/api/.strspc/cache.db " +
 		":(exclude,literal)svc/api/.strspc/cache.db.recover.lock :(exclude,literal)svc/api/.strspc/cache.db.recover.tmp :(exclude,literal)svc/api/.beads/issues.jsonl"
 	if got != want {

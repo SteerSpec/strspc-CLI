@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 )
 
 // diffSourceKind names where `strspc check` takes its diff from.
@@ -193,11 +192,12 @@ func ensureRemoteBranch(ctx context.Context, repoDir, branch string) (string, er
 // glob nor confused with a sibling `svc1`. The a/ and b/ prefixes are set
 // whatever diff.mnemonicPrefix or diff.noprefix say: the evaluator reads the
 // paths of the diff in that form, to tell which local source's directory it
-// touches (SPCFGSRC-005). --no-textconv diffs a file's text, never what a
-// textconv driver makes of it; runGitDiff makes the repository's attributes
-// not apply.
+// touches (SPCFGSRC-005). --text diffs every file as text, whatever its
+// `diff` attribute says, and --no-textconv diffs a file's own text, never
+// what a textconv driver makes of it; runGitDiff reports a binary file as
+// such.
 func gitDiffArgs(subDir string, rangeArgs ...string) []string {
-	args := []string{"diff", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "-U3", "--diff-filter=ACMR"}
+	args := []string{"diff", "--no-color", "--no-ext-diff", "--text", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "-U3", "--diff-filter=ACMR"}
 	args = append(args, rangeArgs...)
 	if subDir == "" {
 		subDir = "."
@@ -509,59 +509,21 @@ func matchesExclude(p, ex string) bool {
 	return p == ex || strings.HasPrefix(p, ex+"/")
 }
 
-// emptyTreeID is the ID of git's empty tree, which every repository knows.
-const emptyTreeID = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
-
-// gitAttrSourceSupported reports whether git takes --attr-source (2.40 and
-// later). Package-level so tests can take the other path.
-var gitAttrSourceSupported = sync.OnceValue(func() bool {
-	out, err := exec.Command("git", "version").Output()
-	return err == nil && gitVersionAtLeast(string(out), 2, 40)
-})
-
-// gitVersionAtLeast reports whether `git version` output names a release at
-// least major.minor.
-func gitVersionAtLeast(out string, major, minor int) bool {
-	f := strings.Fields(out)
-	if len(f) < 3 {
-		return false
-	}
-	parts := strings.SplitN(f[2], ".", 3)
-	if len(parts) < 2 {
-		return false
-	}
-	ma, err1 := strconv.Atoi(parts[0])
-	mi, err2 := strconv.Atoi(parts[1])
-	if err1 != nil || err2 != nil {
-		return false
-	}
-	return ma > major || (ma == major && mi >= minor)
-}
-
 // runGitDiff diffs every text file as text, whatever .gitattributes says:
 // an attribute such as `-diff`, `binary` or `diff=<driver>` would otherwise
 // make a source file's change "Binary files … differ", with no line for the
-// evaluator. The attributes are read from the empty tree (--attr-source), so
-// none of the repository's applies, and git's own detection still reports a
-// file holding a NUL byte as binary. A git older than 2.40 has no
-// --attr-source: --text diffs every file as text, and a section holding a
-// NUL byte is reported as binary here instead (binarySectionsAsBinary).
+// evaluator. gitDiffArgs passes --text, which overrides those for the output,
+// and --no-textconv; the repository's attributes still drive the working
+// tree's conversions (`text`, `eol`, `filter`), so a checked-out file
+// compares with its blob as git normally compares it. --text also prints a
+// binary file's bytes, so a section holding a NUL byte is reported as
+// binary here (binarySectionsAsBinary), as git's own detection would.
 func runGitDiff(ctx context.Context, repoDir, subDir string, rangeArgs ...string) (string, error) {
-	args := gitDiffArgs(subDir, rangeArgs...)
-	attrSource := gitAttrSourceSupported()
-	if attrSource {
-		args = append([]string{"--attr-source=" + emptyTreeID}, args...)
-	} else {
-		args = append([]string{args[0], "--text"}, args[1:]...)
-	}
-	out, err := git(ctx, repoDir, args...)
+	out, err := git(ctx, repoDir, gitDiffArgs(subDir, rangeArgs...)...)
 	if err != nil {
 		return "", fmt.Errorf("collecting diff: %w", err)
 	}
-	if !attrSource {
-		out = binarySectionsAsBinary(out)
-	}
-	return out, nil
+	return binarySectionsAsBinary(out), nil
 }
 
 // binarySectionsAsBinary replaces each section of diff holding a NUL byte,
@@ -598,18 +560,10 @@ func git(ctx context.Context, repoDir string, args ...string) (string, error) {
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		// Named by its subcommand, after any global option.
-		sub := args[0]
-		for _, a := range args {
-			if !strings.HasPrefix(a, "-") {
-				sub = a
-				break
-			}
-		}
 		if msg := strings.TrimSpace(stderr.String()); msg != "" {
-			return "", fmt.Errorf("git %s: %s", sub, msg)
+			return "", fmt.Errorf("git %s: %s", args[0], msg)
 		}
-		return "", fmt.Errorf("git %s: %w", sub, err)
+		return "", fmt.Errorf("git %s: %w", args[0], err)
 	}
 	return string(out), nil
 }
