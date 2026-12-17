@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.59.0](https://github.com/SteerSpec/strspc-CLI/compare/v1.58.1...v1.59.0) (2026-12-16)
+
+
+### Features
+
+* **check:** evaluate rule files, with edited rules as context ([#557](https://github.com/SteerSpec/strspc-CLI/issues/557)) ([32781cf](https://github.com/SteerSpec/strspc-CLI/commit/32781cf6688def3ab0383ad6a74904ca584cce43))
+
+
+### Bug Fixes
+
+* **deps:** strspc-manager v1.75.0 ([#555](https://github.com/SteerSpec/strspc-CLI/issues/555)) ([830f071](https://github.com/SteerSpec/strspc-CLI/commit/830f071402230f69fb08d0674fd44b6657dfb6c4))
+* **deps:** strspc-manager v1.76.0 ([#558](https://github.com/SteerSpec/strspc-CLI/issues/558)) ([5aa9d82](https://github.com/SteerSpec/strspc-CLI/commit/5aa9d827361628dfc90bad3dba8a913e8192c769))
+
 ## [1.58.1](https://github.com/SteerSpec/strspc-CLI/compare/v1.58.0...v1.58.1) (2026-12-16)
 
 
