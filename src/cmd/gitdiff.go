@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // diffSourceKind names where `strspc check` takes its diff from.
@@ -192,9 +193,11 @@ func ensureRemoteBranch(ctx context.Context, repoDir, branch string) (string, er
 // glob nor confused with a sibling `svc1`. The a/ and b/ prefixes are set
 // whatever diff.mnemonicPrefix or diff.noprefix say: the evaluator reads the
 // paths of the diff in that form, to tell which local source's directory it
-// touches (SPCFGSRC-005).
+// touches (SPCFGSRC-005). --no-textconv diffs a file's text, never what a
+// textconv driver makes of it; runGitDiff makes the repository's attributes
+// not apply.
 func gitDiffArgs(subDir string, rangeArgs ...string) []string {
-	args := []string{"diff", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", "-U3", "--diff-filter=ACMR"}
+	args := []string{"diff", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "-U3", "--diff-filter=ACMR"}
 	args = append(args, rangeArgs...)
 	if subDir == "" {
 		subDir = "."
@@ -506,12 +509,84 @@ func matchesExclude(p, ex string) bool {
 	return p == ex || strings.HasPrefix(p, ex+"/")
 }
 
+// emptyTreeID is the ID of git's empty tree, which every repository knows.
+const emptyTreeID = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+
+// gitAttrSourceSupported reports whether git takes --attr-source (2.40 and
+// later). Package-level so tests can take the other path.
+var gitAttrSourceSupported = sync.OnceValue(func() bool {
+	out, err := exec.Command("git", "version").Output()
+	return err == nil && gitVersionAtLeast(string(out), 2, 40)
+})
+
+// gitVersionAtLeast reports whether `git version` output names a release at
+// least major.minor.
+func gitVersionAtLeast(out string, major, minor int) bool {
+	f := strings.Fields(out)
+	if len(f) < 3 {
+		return false
+	}
+	parts := strings.SplitN(f[2], ".", 3)
+	if len(parts) < 2 {
+		return false
+	}
+	ma, err1 := strconv.Atoi(parts[0])
+	mi, err2 := strconv.Atoi(parts[1])
+	if err1 != nil || err2 != nil {
+		return false
+	}
+	return ma > major || (ma == major && mi >= minor)
+}
+
+// runGitDiff diffs every text file as text, whatever .gitattributes says:
+// an attribute such as `-diff`, `binary` or `diff=<driver>` would otherwise
+// make a source file's change "Binary files … differ", with no line for the
+// evaluator. The attributes are read from the empty tree (--attr-source), so
+// none of the repository's applies, and git's own detection still reports a
+// file holding a NUL byte as binary. A git older than 2.40 has no
+// --attr-source: --text diffs every file as text, and a section holding a
+// NUL byte is reported as binary here instead (binarySectionsAsBinary).
 func runGitDiff(ctx context.Context, repoDir, subDir string, rangeArgs ...string) (string, error) {
-	out, err := git(ctx, repoDir, gitDiffArgs(subDir, rangeArgs...)...)
+	args := gitDiffArgs(subDir, rangeArgs...)
+	attrSource := gitAttrSourceSupported()
+	if attrSource {
+		args = append([]string{"--attr-source=" + emptyTreeID}, args...)
+	} else {
+		args = append([]string{args[0], "--text"}, args[1:]...)
+	}
+	out, err := git(ctx, repoDir, args...)
 	if err != nil {
 		return "", fmt.Errorf("collecting diff: %w", err)
 	}
+	if !attrSource {
+		out = binarySectionsAsBinary(out)
+	}
 	return out, nil
+}
+
+// binarySectionsAsBinary replaces each section of diff holding a NUL byte,
+// a binary file git diffed as text (--text), by its header lines and the
+// line git writes for a binary file, so its bytes never reach the
+// evaluator.
+func binarySectionsAsBinary(diff string) string {
+	if !strings.Contains(diff, "\x00") {
+		return diff
+	}
+	var b strings.Builder
+	for _, sec := range splitDiffSections(diff) {
+		if !strings.Contains(sec, "\x00") {
+			b.WriteString(sec)
+			continue
+		}
+		for _, line := range strings.SplitAfter(sec, "\n") {
+			if strings.HasPrefix(line, "--- ") || strings.HasPrefix(line, "@@") {
+				break
+			}
+			b.WriteString(line)
+		}
+		b.WriteString("Binary files differ\n")
+	}
+	return b.String()
 }
 
 // git runs a git command in repoDir and returns its stdout. Failures carry
@@ -523,10 +598,18 @@ func git(ctx context.Context, repoDir string, args ...string) (string, error) {
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		if msg := strings.TrimSpace(stderr.String()); msg != "" {
-			return "", fmt.Errorf("git %s: %s", args[0], msg)
+		// Named by its subcommand, after any global option.
+		sub := args[0]
+		for _, a := range args {
+			if !strings.HasPrefix(a, "-") {
+				sub = a
+				break
+			}
 		}
-		return "", fmt.Errorf("git %s: %w", args[0], err)
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			return "", fmt.Errorf("git %s: %s", sub, msg)
+		}
+		return "", fmt.Errorf("git %s: %w", sub, err)
 	}
 	return string(out), nil
 }
