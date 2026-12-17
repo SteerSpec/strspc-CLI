@@ -235,8 +235,11 @@ func runRulePromote(ctx context.Context, out, errOut io.Writer, ruleID string, o
 	writeln(out, brandStyle.Render(fmt.Sprintf("Promoted rule %s: %s → %s", ruleID, stateLabel(res.OldState), stateLabel(res.NewState))))
 	writeln(out, descStyle.Render(fmt.Sprintf("  Entity version: %s → %s", res.OldVersion, res.Version)))
 	if res.Terminated != "" {
+		// In a Standard Realm the fix terminates the rule it supersedes
+		// under STDRLM-013 whether or not --terminate-superseded is given
+		// (entityops' supersededToTerminate takes that path first).
 		why := "RULST-012"
-		if standard && !o.terminateSuperseded {
+		if standard {
 			why = "STDRLM-013"
 		}
 		writeln(out, descStyle.Render(fmt.Sprintf("  Terminated %s, which it supersedes (%s)", res.Terminated, why)))
