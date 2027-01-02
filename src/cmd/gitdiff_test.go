@@ -328,7 +328,7 @@ func TestCollectDiffBaseUsesMergeBase(t *testing.T) {
 func TestCollectDiffBaseInvalidRef(t *testing.T) {
 	dir := newDiffRepo(t)
 	_, err := collectDiff(context.Background(), dir, ".", diffSource{Kind: diffFromBase, Ref: "nope"})
-	if err == nil || !strings.Contains(err.Error(), `invalid base ref "nope"`) {
+	if err == nil || !strings.Contains(err.Error(), `--base: "nope" is not a commit: `) {
 		t.Fatalf("expected invalid ref error, got %v", err)
 	}
 }
@@ -638,7 +638,7 @@ func TestDiffSourceString(t *testing.T) {
 func TestCollectDiffPRErrors(t *testing.T) {
 	dir := newDiffRepo(t)
 	if _, err := collectDiff(context.Background(), dir, ".", diffSource{Kind: diffFromPR, Ref: "x"}); err == nil ||
-		!strings.Contains(err.Error(), `invalid PR number "x"`) {
+		!strings.Contains(err.Error(), `--pr: "x" is not a number`) {
 		t.Errorf("non-numeric PR: got %v", err)
 	}
 
@@ -646,7 +646,7 @@ func TestCollectDiffPRErrors(t *testing.T) {
 	t.Cleanup(func() { resolvePRBase = orig })
 	resolvePRBase = func(int, string) (string, error) { return "", errors.New("gh is missing") }
 	if _, err := collectDiff(context.Background(), dir, ".", diffSource{Kind: diffFromPR, Ref: "7"}); err == nil ||
-		!strings.Contains(err.Error(), "gh is missing") {
+		!strings.Contains(err.Error(), "--pr: gh is missing") {
 		t.Errorf("failing gh: got %v", err)
 	}
 }
@@ -663,14 +663,14 @@ func TestCollectDiffGitHubBaseRef(t *testing.T) {
 	assertFiles(t, diff, "a.go", "b.go", "c.go")
 
 	_, err = collectDiff(context.Background(), dir, ".", diffSource{Kind: diffFromGitHubBase, Ref: "nope"})
-	if err == nil || !strings.Contains(err.Error(), `fetching GITHUB_BASE_REF "nope" from origin`) {
+	if err == nil || !strings.Contains(err.Error(), `GITHUB_BASE_REF: fetching "nope" from origin: `) {
 		t.Errorf("missing branch without origin: got %v", err)
 	}
 }
 
 func TestCollectDiffOutsideARepository(t *testing.T) {
 	_, err := collectDiff(context.Background(), t.TempDir(), ".", diffSource{Kind: diffFromStaged})
-	if err == nil || !strings.Contains(err.Error(), "collecting diff: git diff:") {
+	if err == nil || !strings.Contains(err.Error(), "--staged: collecting diff: git diff:") {
 		t.Errorf("got %v, want git's own message", err)
 	}
 }

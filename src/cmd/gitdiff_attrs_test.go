@@ -92,12 +92,15 @@ func TestCollectDiffKeepsEOLConversion(t *testing.T) {
 }
 
 // A section of a --text diff whose hunks hold a NUL byte but are valid
-// UTF-8 stays text, with the NUL byte written as \0, without reading either
-// side; a diff with no NUL byte is left as it is.
+// UTF-8 stays text, its bytes as they are for visibleHunks to write, without
+// reading either side; a diff with no NUL byte is left as it is.
 func TestBinarySectionsAsBinary(t *testing.T) {
 	text := "diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1 +1 @@\n-a\n+b\n"
 	nul := "diff --git a/b.txt b/b.txt\nindex 1..2 100644\n--- a/b.txt\n+++ b/b.txt\n@@ -1 +1 @@\n-x\x00y\n+x\x00z\n"
-	got := binarySectionsAsBinary(text+nul, diffSides{})
+	if got := binarySectionsAsBinary(text+nul, diffSides{}); got != text+nul {
+		t.Errorf("got %q\nwant %q", got, text+nul)
+	}
+	got := visibleHunks(binarySectionsAsBinary(text+nul, diffSides{}))
 	want := text + strings.ReplaceAll(nul, "\x00", `\0`)
 	if got != want {
 		t.Errorf("got %q\nwant %q", got, want)

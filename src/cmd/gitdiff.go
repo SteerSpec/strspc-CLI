@@ -120,12 +120,43 @@ func toolStatePaths() []string {
 // repoDir so that paths in the diff are repository-relative; subDir (also
 // repository-relative, "." for the root) restricts the diff to the checked
 // project. The returned diff is empty (not an error) when nothing changed.
+// Its hunks show each NUL byte and each byte that isn't UTF-8 visibly
+// (visibleHunks), once the paths have been filtered and the binary test has
+// seen the original bytes.
 func collectDiff(ctx context.Context, repoDir, subDir string, src diffSource) (string, error) {
+	diff, err := rawDiff(ctx, repoDir, subDir, src)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", src.chosenBy(), err)
+	}
+	return visibleHunks(diff), nil
+}
+
+// chosenBy names what selected s, the flag or variable a user would look at
+// when its diff can't be had, for the start of an error message.
+func (s diffSource) chosenBy() string {
+	switch s.Kind {
+	case diffFromFile:
+		return "--diff-file"
+	case diffFromStaged:
+		return "--staged"
+	case diffFromPR:
+		return "--pr"
+	case diffFromBase:
+		return "--base"
+	case diffFromGitHubBase:
+		return "GITHUB_BASE_REF"
+	default:
+		return "diff against HEAD"
+	}
+}
+
+// rawDiff is collectDiff before visibleHunks.
+func rawDiff(ctx context.Context, repoDir, subDir string, src diffSource) (string, error) {
 	switch src.Kind {
 	case diffFromFile:
 		data, err := os.ReadFile(src.Ref)
 		if err != nil {
-			return "", fmt.Errorf("reading diff file: %w", err)
+			return "", fmt.Errorf("reading the file: %w", err)
 		}
 		return filterDiff(string(data), subDir), nil
 
@@ -135,7 +166,7 @@ func collectDiff(ctx context.Context, repoDir, subDir string, src diffSource) (s
 	case diffFromPR:
 		pr, err := strconv.Atoi(src.Ref)
 		if err != nil {
-			return "", fmt.Errorf("invalid PR number %q", src.Ref)
+			return "", fmt.Errorf("%q is not a number", src.Ref)
 		}
 		sha, err := resolvePRBase(pr, repoDir)
 		if err != nil {
@@ -164,7 +195,7 @@ func collectDiff(ctx context.Context, repoDir, subDir string, src diffSource) (s
 // unrelated histories) base itself is used.
 func diffAgainstBase(ctx context.Context, repoDir, subDir, base string) (string, error) {
 	if _, err := git(ctx, repoDir, "rev-parse", "--verify", "--quiet", base+"^{commit}"); err != nil {
-		return "", fmt.Errorf("invalid base ref %q: %w", base, err)
+		return "", fmt.Errorf("%q is not a commit: %w", base, err)
 	}
 	from := base
 	if mb, err := git(ctx, repoDir, "merge-base", base, "HEAD"); err == nil && strings.TrimSpace(mb) != "" {
@@ -182,7 +213,7 @@ func ensureRemoteBranch(ctx context.Context, repoDir, branch string) (string, er
 	}
 	refspec := "+refs/heads/" + branch + ":refs/remotes/origin/" + branch
 	if _, err := git(ctx, repoDir, "fetch", "--no-tags", "origin", refspec); err != nil {
-		return "", fmt.Errorf("fetching GITHUB_BASE_REF %q from origin: %w", branch, err)
+		return "", fmt.Errorf("fetching %q from origin: %w", branch, err)
 	}
 	return ref, nil
 }
@@ -542,11 +573,11 @@ const gitBinaryProbe = 8000
 //     its post-image hold a NUL byte (diffSides.gitCallsBinary), and
 //   - a line of its hunks is not valid UTF-8.
 //
-// Any other section stays text, each NUL byte in it written as \0, so a
-// text file whose NUL byte git doesn't see, or one that is valid UTF-8,
-// keeps its changed lines. Nothing git shows as text without --text is
-// reported as binary. The sides are read only for a section that holds a
-// NUL byte and a line that isn't valid UTF-8.
+// Any other section stays text, so a text file whose NUL byte git doesn't
+// see, or one that is valid UTF-8, keeps its changed lines; collectDiff
+// then writes its NUL bytes as \0 (visibleHunks). Nothing git shows as
+// text without --text is reported as binary. The sides are read only for a
+// section that holds a NUL byte and a line that isn't valid UTF-8.
 func binarySectionsAsBinary(diff string, sides diffSides) string {
 	if !strings.Contains(diff, "\x00") {
 		return diff
@@ -557,7 +588,7 @@ func binarySectionsAsBinary(diff string, sides diffSides) string {
 		case !strings.Contains(sec, "\x00"):
 			b.WriteString(sec)
 		case !reportedBinary(hunksAreUTF8(sec), func() bool { return sides.gitCallsBinary(sec) }):
-			b.WriteString(visibleNUL(sec))
+			b.WriteString(sec)
 		default:
 			for _, line := range strings.SplitAfter(sec, "\n") {
 				if strings.HasPrefix(line, "--- ") || strings.HasPrefix(line, "@@") {
@@ -640,9 +671,60 @@ func gitCallsContentBinary(content []byte) bool {
 	return bytes.IndexByte(content[:min(len(content), gitBinaryProbe)], 0) >= 0
 }
 
-// visibleNUL writes each NUL byte of s as \0.
-func visibleNUL(s string) string {
-	return strings.ReplaceAll(s, "\x00", `\0`)
+// visibleText is text as check and rule verify send it to a provider: each
+// NUL byte written as \0, and each byte that isn't UTF-8 as \xNN, where a
+// JSON request would turn it into U+FFFD without a trace. The model can
+// then quote a line as it was sent, and its quote be found. No newline
+// changes, so lines keep their numbers. Valid UTF-8 with no NUL byte is
+// returned unchanged, so its hashes and cache keys stay the same.
+func visibleText(s string) string {
+	if utf8.ValidString(s) {
+		if !strings.Contains(s, "\x00") {
+			return s
+		}
+		return strings.ReplaceAll(s, "\x00", `\0`)
+	}
+	var b strings.Builder
+	for s != "" {
+		r, size := utf8.DecodeRuneInString(s)
+		switch {
+		case r == utf8.RuneError && size == 1:
+			fmt.Fprintf(&b, `\x%02x`, s[0])
+		case r == 0:
+			b.WriteString(`\0`)
+		default:
+			b.WriteString(s[:size])
+		}
+		s = s[size:]
+	}
+	return b.String()
+}
+
+// visibleHunks applies visibleText to the lines of diff's hunks, the `@@`
+// lines included, whose function heading git may cut within a character,
+// and to any text before the first `diff --git` header. The header lines of
+// a section, which name its paths, are left as they are, so the paths the
+// evaluator matches against a source's directory and those CHK004 names are
+// the diff's own. A diff that is valid UTF-8 with no NUL byte is returned
+// unchanged.
+func visibleHunks(diff string) string {
+	if utf8.ValidString(diff) && !strings.Contains(diff, "\x00") {
+		return diff
+	}
+	var b strings.Builder
+	for _, sec := range splitDiffSections(diff) {
+		inHunks := !strings.HasPrefix(sec, "diff --git ")
+		for _, line := range strings.SplitAfter(sec, "\n") {
+			if strings.HasPrefix(line, "@@") {
+				inHunks = true
+			}
+			if inHunks {
+				line = visibleText(line)
+			}
+			b.WriteString(line)
+		}
+	}
+	return b.String()
 }
 
 // sectionObjectIDs reads the pre-image and post-image object IDs of the
