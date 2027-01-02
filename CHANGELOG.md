@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.60.0](https://github.com/SteerSpec/strspc-CLI/compare/v1.59.0...v1.60.0) (2027-01-02)
+
+
+### Features
+
+* **rule:** promote can terminate the rule it supersedes (RULST-012, RULST-014) ([#568](https://github.com/SteerSpec/strspc-CLI/issues/568)) ([8860789](https://github.com/SteerSpec/strspc-CLI/commit/886078960e03896caa453cc4418fda1549b9f29d))
+
+
+### Bug Fixes
+
+* **check:** diff every text file as text ([#563](https://github.com/SteerSpec/strspc-CLI/issues/563)) ([81ee67d](https://github.com/SteerSpec/strspc-CLI/commit/81ee67d8526189b145fc78d622bd33c6f847b680))
+* **check:** keep text files with NUL bytes in the diff ([#573](https://github.com/SteerSpec/strspc-CLI/issues/573)) ([de6d42c](https://github.com/SteerSpec/strspc-CLI/commit/de6d42cd1b310019514b2e7e447db52a5918e6af))
+* **deps:** lipgloss v1.1.1, x/sys v0.51.0, blake3 v1.5.3 ([#572](https://github.com/SteerSpec/strspc-CLI/issues/572)) ([a315d45](https://github.com/SteerSpec/strspc-CLI/commit/a315d459fc5abbbddbeadf8d9362a4be30f6d0f1))
+* **deps:** strspc-manager v1.77.0 ([#567](https://github.com/SteerSpec/strspc-CLI/issues/567)) ([86935d2](https://github.com/SteerSpec/strspc-CLI/commit/86935d2ed800f7b271df62893a3160a26c42c086))
+
 ## [1.59.0](https://github.com/SteerSpec/strspc-CLI/compare/v1.58.1...v1.59.0) (2026-12-16)
 
 
