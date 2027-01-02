@@ -192,9 +192,12 @@ func ensureRemoteBranch(ctx context.Context, repoDir, branch string) (string, er
 // glob nor confused with a sibling `svc1`. The a/ and b/ prefixes are set
 // whatever diff.mnemonicPrefix or diff.noprefix say: the evaluator reads the
 // paths of the diff in that form, to tell which local source's directory it
-// touches (SPCFGSRC-005).
+// touches (SPCFGSRC-005). --text diffs every file as text, whatever its
+// `diff` attribute says, and --no-textconv diffs a file's own text, never
+// what a textconv driver makes of it; runGitDiff reports a section holding a
+// NUL byte as binary.
 func gitDiffArgs(subDir string, rangeArgs ...string) []string {
-	args := []string{"diff", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", "-U3", "--diff-filter=ACMR"}
+	args := []string{"diff", "--no-color", "--no-ext-diff", "--text", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "-U3", "--diff-filter=ACMR"}
 	args = append(args, rangeArgs...)
 	if subDir == "" {
 		subDir = "."
@@ -506,12 +509,48 @@ func matchesExclude(p, ex string) bool {
 	return p == ex || strings.HasPrefix(p, ex+"/")
 }
 
+// runGitDiff diffs every text file as text, whatever .gitattributes says:
+// an attribute such as `-diff`, `binary` or `diff=<driver>` would otherwise
+// make a source file's change "Binary files … differ", with no line for the
+// evaluator. gitDiffArgs passes --text, which overrides those for the output,
+// and --no-textconv; the repository's attributes still drive the working
+// tree's conversions (`text`, `eol`, `filter`), so a checked-out file
+// compares with its blob as git normally compares it. A section holding a
+// NUL byte, the test git itself uses to call a file binary, is reported as
+// "Binary files differ" (binarySectionsAsBinary). Attributes such as
+// `binary` or `-diff` don't change what is sent: a file with no NUL byte is
+// diffed as text, as git does when no attribute applies.
 func runGitDiff(ctx context.Context, repoDir, subDir string, rangeArgs ...string) (string, error) {
 	out, err := git(ctx, repoDir, gitDiffArgs(subDir, rangeArgs...)...)
 	if err != nil {
 		return "", fmt.Errorf("collecting diff: %w", err)
 	}
-	return out, nil
+	return binarySectionsAsBinary(out), nil
+}
+
+// binarySectionsAsBinary replaces each section of diff holding a NUL byte,
+// the test git itself uses to call a file binary, by its header lines and
+// "Binary files differ", the line git writes for one. A section with no NUL
+// byte is left as text, whatever the file's attributes say.
+func binarySectionsAsBinary(diff string) string {
+	if !strings.Contains(diff, "\x00") {
+		return diff
+	}
+	var b strings.Builder
+	for _, sec := range splitDiffSections(diff) {
+		if !strings.Contains(sec, "\x00") {
+			b.WriteString(sec)
+			continue
+		}
+		for _, line := range strings.SplitAfter(sec, "\n") {
+			if strings.HasPrefix(line, "--- ") || strings.HasPrefix(line, "@@") {
+				break
+			}
+			b.WriteString(line)
+		}
+		b.WriteString("Binary files differ\n")
+	}
+	return b.String()
 }
 
 // git runs a git command in repoDir and returns its stdout. Failures carry

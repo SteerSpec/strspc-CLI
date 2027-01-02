@@ -15,7 +15,7 @@ import (
 
 // defaultCoreSource is the global rule source written by `strspc init`.
 // Bumped on every strspc-rules release so fresh projects pin the current core realm.
-const defaultCoreSource = "github://SteerSpec/strspc-rules@v1.34.0/rules/core"
+const defaultCoreSource = "github://SteerSpec/strspc-rules@v1.36.0/rules/core"
 
 // readmeURL is the README link the CLI prints; like every URL it prints, the
 // link check fetches it (CFG-003).
