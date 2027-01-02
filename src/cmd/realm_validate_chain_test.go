@@ -91,8 +91,10 @@ func TestRealmValidateReportsOverrideChain(t *testing.T) {
 					t.Errorf("validate passed; codes %v", codes)
 				}
 				for _, code := range c.want {
-					if codes[code] != result.Error {
-						t.Errorf("%s: severity %q, want error (codes %v)", code, codes[code], codes)
+					// result.Error is Severity's zero value: check the
+					// code is there, not only its severity.
+					if sev, found := codes[code]; !found || sev != result.Error {
+						t.Errorf("%s: reported %v, severity %q, want error (codes %v)", code, found, sev, codes)
 					}
 				}
 				for _, code := range c.absent {
