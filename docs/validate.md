@@ -116,6 +116,10 @@ entity (RL054, RUL-033), a rule that supersedes itself, directly or through othe
 RUL-034), and a Published rule that a Published, Implemented, Retired or Terminated rule supersedes
 (RL056, RULST-014): promoting the new rule leaves the old one Published.
 
+**Overrides.** `lint` reports, as an error, a rule that isn't Abandoned, Retired or Terminated and
+overrides a rule of the scanned files that itself declares `overrides` (RL057, RUL-026). A target in a
+dependency is left to resolution, which reports it as RR029.
+
 **Manifest notices.** `realm validate` reports, as Info that `--strict` keeps Info, two
 `realm.contributors` entries with the same `github_id` (RM036) and a `realm.json` without a `hash`
 (RM037, RLMMNFST-013), which `strspc realm rehash` adds.
