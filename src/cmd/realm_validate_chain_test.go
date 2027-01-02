@@ -69,6 +69,8 @@ func TestRealmValidateReportsOverrideChain(t *testing.T) {
 		"unknown target":              {rule: inheritRule{id: "SAVACCT-001", state: "P", overrides: "dev.lib:ACCT-009"}, want: []string{"RR015"}},
 		"protected entity's rule":     {protected: true, rule: inheritRule{id: "SAVACCT-001", state: "P", overrides: "dev.lib:ACCT-001"}, want: []string{"RR023"}, absent: []string{"RR024"}},
 		"wider than what it inherits": {protected: true, visibility: "public", rule: inheritRule{id: "SAVACCT-001", state: "P"}, want: []string{"RR024"}},
+		// A bare target outside the Realm tree must name its realm (RUL-043).
+		"bare target outside the tree": {rule: inheritRule{id: "SAVACCT-001", state: "P", overrides: "ACCT-001"}, want: []string{"RR031"}, absent: []string{"RR015"}},
 	} {
 		for _, mode := range [][]string{nil, {"--recursive"}, {"--recursive", "--strict"}} {
 			t.Run(name+" "+strings.Join(mode, " "), func(t *testing.T) {
