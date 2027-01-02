@@ -4,14 +4,14 @@ go 1.26.12
 
 require (
 	github.com/Masterminds/semver/v3 v3.5.0
-	github.com/SteerSpec/strspc-manager v1.76.0
-	github.com/charmbracelet/lipgloss v1.1.0
+	github.com/SteerSpec/strspc-manager v1.77.0
+	github.com/charmbracelet/lipgloss v1.1.1
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/pflag v1.1.0
-	golang.org/x/sys v0.45.0
+	golang.org/x/sys v0.51.0
 	gopkg.in/yaml.v3 v3.0.1
-	lukechampine.com/blake3 v1.4.1
+	lukechampine.com/blake3 v1.5.3
 )
 
 require (

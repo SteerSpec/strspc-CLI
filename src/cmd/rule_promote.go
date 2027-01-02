@@ -25,7 +25,10 @@ type promoteOptions struct {
 	jsonOut       bool
 	skipVerify    bool
 	minConfidence float64
-	verify        verifyOptions
+	// terminateSuperseded also moves the rule the promoted rule supersedes
+	// from Published to Terminated, in the same change (RULST-012).
+	terminateSuperseded bool
+	verify              verifyOptions
 }
 
 // promoteOutput is the JSON report of rule promote. NewState and Version
@@ -45,8 +48,10 @@ type promoteOutput struct {
 	// Record is the verify record written for a promotion to Implemented,
 	// relative to --project, to be committed with the change to rules/.
 	Record string `json:"record,omitempty"`
-	// Terminated is the rule a Standard Realm's fix supersedes, which enters
-	// Terminated as the fix enters Published (STDRLM-013).
+	// Terminated is the rule the promoted rule supersedes, which enters
+	// Terminated in the same change: a Standard Realm's fix entering
+	// Published (STDRLM-013), or any rule with --terminate-superseded
+	// (RULST-012).
 	Terminated string `json:"terminated,omitempty"`
 	Error      string `json:"error,omitempty"`
 
@@ -76,6 +81,11 @@ func newRulePromoteCmd() *cobra.Command {
 			"a fix of a rule in any other state is refused (STDRLM-017). The Realm is the one whose\n" +
 			"realm.json is nearest above the entity file, so an entity in a sub-realm follows that\n" +
 			"sub-realm's own manifest.\n\n" +
+			"--terminate-superseded also moves the Published rule the promoted rule supersedes to\n" +
+			"Terminated in the same change (RULST-012), so that no superseded rule is left Published\n" +
+			"(RULST-014, which lint reports as RL056). It is off by default. It is refused, before any\n" +
+			"verification and with nothing changed, when the rule supersedes no rule, the rule it\n" +
+			"supersedes isn't Published, or its supersedes chain loops (RUL-034).\n\n" +
 			"A promotion to Implemented writes .strspc/verified/<rule_id>.json in --project: the rule\n" +
 			"text's hash, the files read and their hash, the provider, model and effort, and the\n" +
 			"verdict with its explanation, confidence and evidence (or that verification was\n" +
@@ -87,7 +97,8 @@ func newRulePromoteCmd() *cobra.Command {
 			"either (CMD-008).",
 		Example: "  strspc rule promote MYE-001\n" +
 			"  strspc rule promote MYE-002 --path src --exclude '**/*_test.go' --effort high\n" +
-			"  strspc rule promote MYE-002 --skip-verify --json",
+			"  strspc rule promote MYE-002 --skip-verify --json\n" +
+			"  strspc rule promote MYE-005 --terminate-superseded",
 		Args:          cobra.ExactArgs(1),
 		SilenceUsage:  true,
 		SilenceErrors: true,
@@ -102,6 +113,8 @@ func newRulePromoteCmd() *cobra.Command {
 	f.BoolVar(&o.skipVerify, "skip-verify", false, "promote Published → Implemented without verifying the code")
 	f.Float64Var(&o.minConfidence, "min-confidence", defaultMinConfidence,
 		"confidence from 0 to 1 a compliant verdict needs for Published → Implemented")
+	f.BoolVar(&o.terminateSuperseded, "terminate-superseded", false,
+		"also move the Published rule it supersedes to Terminated, in the same change (RULST-012)")
 	addVerifyFlags(f, &o.verify)
 
 	return cmd
@@ -139,6 +152,15 @@ func runRulePromote(ctx context.Context, out, errOut io.Writer, ruleID string, o
 	if rule != nil {
 		res.OldState = rule.State
 	}
+	popts := entityops.PromoteOptions{Realm: realm, TerminateSuperseded: o.terminateSuperseded}
+	// A promotion --terminate-superseded can't make, such as one whose
+	// supersedes chain loops, is refused before the verify gate spends a
+	// request on it: it is tried on a copy read from disk, not written.
+	if o.terminateSuperseded && rule != nil {
+		if tryErr := tryPromotion(ctx, target, ruleID, popts); tryErr != nil {
+			return reportRefusal(out, &res, o.jsonOut, tryErr)
+		}
+	}
 	// A Standard Realm's rule never enters Implemented (STDRLM-010), so it
 	// isn't verified: PromoteRuleWith refuses it below.
 	if res.OldState == stateCodePublished && !standard {
@@ -166,7 +188,7 @@ func runRulePromote(ctx context.Context, out, errOut io.Writer, ruleID string, o
 		if old := findRule(f, supersedes); old != nil {
 			before = old.State
 		}
-		if promoteErr := entityops.PromoteRuleWith(f, ruleID, entityops.PromoteOptions{Realm: realm}); promoteErr != nil {
+		if promoteErr := entityops.PromoteRuleWith(f, ruleID, popts); promoteErr != nil {
 			return promoteErr
 		}
 		if old := findRule(f, supersedes); old != nil && before != entity.StateTerminated && old.State == entity.StateTerminated {
@@ -213,7 +235,14 @@ func runRulePromote(ctx context.Context, out, errOut io.Writer, ruleID string, o
 	writeln(out, brandStyle.Render(fmt.Sprintf("Promoted rule %s: %s → %s", ruleID, stateLabel(res.OldState), stateLabel(res.NewState))))
 	writeln(out, descStyle.Render(fmt.Sprintf("  Entity version: %s → %s", res.OldVersion, res.Version)))
 	if res.Terminated != "" {
-		writeln(out, descStyle.Render(fmt.Sprintf("  Terminated %s, which it supersedes (STDRLM-013)", res.Terminated)))
+		// In a Standard Realm the fix terminates the rule it supersedes
+		// under STDRLM-013 whether or not --terminate-superseded is given
+		// (entityops' supersededToTerminate takes that path first).
+		why := "RULST-012"
+		if standard {
+			why = "STDRLM-013"
+		}
+		writeln(out, descStyle.Render(fmt.Sprintf("  Terminated %s, which it supersedes (%s)", res.Terminated, why)))
 	}
 	if res.VerifySkipped {
 		writeln(out, descStyle.Render("  Not verified (--skip-verify)"))
@@ -248,6 +277,25 @@ func writePublishedNextSteps(out io.Writer, ruleID, dir string) {
 // stateCodePublished is the state code of a Published rule, the one state
 // whose promotion is gated.
 const stateCodePublished = "P"
+
+// tryPromotion promotes ruleID with opts on a copy of its entity read from
+// disk, which is not written, and returns why the promotion is refused, or
+// nil.
+func tryPromotion(ctx context.Context, t entityTarget, ruleID string, opts entityops.PromoteOptions) error {
+	f, err := loadValidatedEntity(ctx, t.path)
+	if err != nil {
+		return err
+	}
+	if t.subID != "" {
+		if f = findSubEntity(f, t.subID); f == nil {
+			return fmt.Errorf("sub-entity %q not found in %s", t.subID, t.path)
+		}
+	}
+	if err := entityops.PromoteRuleWith(f, ruleID, opts); err != nil {
+		return fmt.Errorf("refusing to promote %s with --terminate-superseded: %w", ruleID, err)
+	}
+	return nil
+}
 
 // ruleOf reads ruleID, nil when the entity has no such rule, and the version
 // of its entity, without changing the file.

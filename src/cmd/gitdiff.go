@@ -5,12 +5,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // diffSourceKind names where `strspc check` takes its diff from.
@@ -128,7 +130,7 @@ func collectDiff(ctx context.Context, repoDir, subDir string, src diffSource) (s
 		return filterDiff(string(data), subDir), nil
 
 	case diffFromStaged:
-		return runGitDiff(ctx, repoDir, subDir, "--cached")
+		return runGitDiff(ctx, repoDir, subDir, true, "--cached")
 
 	case diffFromPR:
 		pr, err := strconv.Atoi(src.Ref)
@@ -152,7 +154,7 @@ func collectDiff(ctx context.Context, repoDir, subDir string, src diffSource) (s
 		return diffAgainstBase(ctx, repoDir, subDir, ref)
 
 	default:
-		return runGitDiff(ctx, repoDir, subDir, "HEAD")
+		return runGitDiff(ctx, repoDir, subDir, false, "HEAD")
 	}
 }
 
@@ -168,7 +170,7 @@ func diffAgainstBase(ctx context.Context, repoDir, subDir, base string) (string,
 	if mb, err := git(ctx, repoDir, "merge-base", base, "HEAD"); err == nil && strings.TrimSpace(mb) != "" {
 		from = strings.TrimSpace(mb)
 	}
-	return runGitDiff(ctx, repoDir, subDir, from)
+	return runGitDiff(ctx, repoDir, subDir, false, from)
 }
 
 // ensureRemoteBranch returns origin/<branch>, fetching it first when the
@@ -194,8 +196,8 @@ func ensureRemoteBranch(ctx context.Context, repoDir, branch string) (string, er
 // paths of the diff in that form, to tell which local source's directory it
 // touches (SPCFGSRC-005). --text diffs every file as text, whatever its
 // `diff` attribute says, and --no-textconv diffs a file's own text, never
-// what a textconv driver makes of it; runGitDiff reports a section holding a
-// NUL byte as binary.
+// what a textconv driver makes of it; runGitDiff reports a section as binary
+// only where git itself would (binarySectionsAsBinary).
 func gitDiffArgs(subDir string, rangeArgs ...string) []string {
 	args := []string{"diff", "--no-color", "--no-ext-diff", "--text", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "-U3", "--diff-filter=ACMR"}
 	args = append(args, rangeArgs...)
@@ -515,42 +517,220 @@ func matchesExclude(p, ex string) bool {
 // evaluator. gitDiffArgs passes --text, which overrides those for the output,
 // and --no-textconv; the repository's attributes still drive the working
 // tree's conversions (`text`, `eol`, `filter`), so a checked-out file
-// compares with its blob as git normally compares it. A section holding a
-// NUL byte, the test git itself uses to call a file binary, is reported as
-// "Binary files differ" (binarySectionsAsBinary). Attributes such as
-// `binary` or `-diff` don't change what is sent: a file with no NUL byte is
-// diffed as text, as git does when no attribute applies.
-func runGitDiff(ctx context.Context, repoDir, subDir string, rangeArgs ...string) (string, error) {
+// compares with its blob as git normally compares it. staged says the diff
+// is index vs HEAD (--cached); otherwise its post-image is the working tree.
+// binarySectionsAsBinary reports as "Binary files differ" only a section
+// that git, attributes aside, would also call binary.
+func runGitDiff(ctx context.Context, repoDir, subDir string, staged bool, rangeArgs ...string) (string, error) {
 	out, err := git(ctx, repoDir, gitDiffArgs(subDir, rangeArgs...)...)
 	if err != nil {
 		return "", fmt.Errorf("collecting diff: %w", err)
 	}
-	return binarySectionsAsBinary(out), nil
+	return binarySectionsAsBinary(out, diffSides{ctx: ctx, repoDir: repoDir, staged: staged}), nil
 }
 
-// binarySectionsAsBinary replaces each section of diff holding a NUL byte,
-// the test git itself uses to call a file binary, by its header lines and
-// "Binary files differ", the line git writes for one. A section with no NUL
-// byte is left as text, whatever the file's attributes say.
-func binarySectionsAsBinary(diff string) string {
+// gitBinaryProbe is how many leading bytes of a file git searches for a NUL
+// byte before it calls the file binary (buffer_is_binary in git's
+// xdiff-interface.c).
+const gitBinaryProbe = 8000
+
+// binarySectionsAsBinary replaces a section of diff, a --text diff, by its
+// header lines and "Binary files differ", the line git writes for a binary
+// file, when both hold:
+//
+//   - git calls the file binary: the first 8000 bytes of its pre-image or of
+//     its post-image hold a NUL byte (diffSides.gitCallsBinary), and
+//   - a line of its hunks is not valid UTF-8.
+//
+// Any other section stays text, each NUL byte in it written as \0, so a
+// text file whose NUL byte git doesn't see, or one that is valid UTF-8,
+// keeps its changed lines. Nothing git shows as text without --text is
+// reported as binary. The sides are read only for a section that holds a
+// NUL byte and a line that isn't valid UTF-8.
+func binarySectionsAsBinary(diff string, sides diffSides) string {
 	if !strings.Contains(diff, "\x00") {
 		return diff
 	}
 	var b strings.Builder
 	for _, sec := range splitDiffSections(diff) {
-		if !strings.Contains(sec, "\x00") {
+		switch {
+		case !strings.Contains(sec, "\x00"):
 			b.WriteString(sec)
-			continue
-		}
-		for _, line := range strings.SplitAfter(sec, "\n") {
-			if strings.HasPrefix(line, "--- ") || strings.HasPrefix(line, "@@") {
-				break
+		case hunksAreUTF8(sec) || !sides.gitCallsBinary(sec):
+			b.WriteString(strings.ReplaceAll(sec, "\x00", `\0`))
+		default:
+			for _, line := range strings.SplitAfter(sec, "\n") {
+				if strings.HasPrefix(line, "--- ") || strings.HasPrefix(line, "@@") {
+					break
+				}
+				b.WriteString(line)
 			}
-			b.WriteString(line)
+			b.WriteString("Binary files differ\n")
 		}
-		b.WriteString("Binary files differ\n")
 	}
 	return b.String()
+}
+
+// hunksAreUTF8 reports whether every line of section's hunks is valid UTF-8
+// (a NUL byte is). The header lines and the `@@` lines, which hold paths and
+// a function heading git may cut short, are not looked at.
+func hunksAreUTF8(section string) bool {
+	inHunks := false
+	for _, line := range strings.Split(section, "\n") {
+		switch {
+		case strings.HasPrefix(line, "@@"):
+			inHunks = true
+		case inHunks && !utf8.ValidString(line):
+			return false
+		}
+	}
+	return true
+}
+
+// diffSides reads the two sides of a section of a generated diff, to apply
+// git's own binary test to them. The pre-image is always a blob; the
+// post-image is a blob of the index when staged, otherwise the working tree
+// file.
+type diffSides struct {
+	ctx     context.Context
+	repoDir string
+	staged  bool
+}
+
+// gitCallsBinary reports whether git would call the file of section binary:
+// a NUL byte in the first gitBinaryProbe bytes of its pre-image or of its
+// post-image. Each side is read by the object ID of the section's `index`
+// line, so a renamed file or a quoted path needs no path; an all-zero ID is
+// an absent side (an added file). When the post-image of a working-tree diff
+// is not in the object store, it is read from the working tree file, the
+// path of the `+++` line, inside repoDir and never through a symbolic link.
+// A side that can't be read counts as holding no NUL byte, so the section
+// stays text.
+func (s diffSides) gitCallsBinary(section string) bool {
+	oldID, newID, ok := sectionObjectIDs(section)
+	if !ok {
+		return false
+	}
+	if data, err := s.blobHead(oldID); err == nil && hasNUL(data) {
+		return true
+	}
+	data, err := s.blobHead(newID)
+	if err == nil || s.staged {
+		return err == nil && hasNUL(data)
+	}
+	p, ok := diffHeaderPath(section)
+	if !ok {
+		return false
+	}
+	data, err = worktreeHead(s.repoDir, p, gitBinaryProbe)
+	return err == nil && hasNUL(data)
+}
+
+func hasNUL(data []byte) bool { return bytes.IndexByte(data, 0) >= 0 }
+
+// sectionObjectIDs reads the pre-image and post-image object IDs of the
+// `index <old>..<new>[ <mode>]` line among section's header lines.
+func sectionObjectIDs(section string) (oldID, newID string, ok bool) {
+	for _, line := range strings.Split(section, "\n") {
+		if strings.HasPrefix(line, "--- ") || strings.HasPrefix(line, "@@") {
+			break
+		}
+		rest, found := strings.CutPrefix(line, "index ")
+		if !found {
+			continue
+		}
+		ids, _, _ := strings.Cut(rest, " ")
+		oldID, newID, found = strings.Cut(ids, "..")
+		if !found || !isHexID(oldID) || !isHexID(newID) {
+			return "", "", false
+		}
+		return oldID, newID, true
+	}
+	return "", "", false
+}
+
+// isHexID reports whether id is an object ID as a diff prints it: lowercase
+// hexadecimal, abbreviated or not.
+func isHexID(id string) bool {
+	if id == "" {
+		return false
+	}
+	for _, c := range id {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// blobHead returns the first gitBinaryProbe bytes of the blob id. An
+// all-zero id, an absent side, is empty.
+func (s diffSides) blobHead(id string) ([]byte, error) {
+	if strings.Trim(id, "0") == "" {
+		return nil, nil
+	}
+	return gitHead(s.ctx, s.repoDir, gitBinaryProbe, "cat-file", "blob", id)
+}
+
+// gitHead runs a git command in repoDir and returns the first n bytes of its
+// stdout, stopping it once they are read.
+func gitHead(ctx context.Context, repoDir string, n int, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Dir = repoDir
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, fmt.Errorf("git %s: %w", args[0], err)
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("git %s: %w", args[0], err)
+	}
+	buf := make([]byte, n)
+	k, readErr := io.ReadFull(out, buf)
+	if readErr == nil {
+		cancel() // the rest isn't needed
+		_ = cmd.Wait()
+		return buf, nil
+	}
+	if err := cmd.Wait(); err != nil {
+		return nil, fmt.Errorf("git %s: %w", args[0], err)
+	}
+	return buf[:k], nil
+}
+
+// worktreeHead returns the first n bytes of the working tree file at the
+// repository-relative slash path rel. It reads only inside repoDir and
+// refuses a path of which any element, the file included, is a symbolic link
+// or a junction, and a file that is not a regular one.
+func worktreeHead(repoDir, rel string, n int) ([]byte, error) {
+	root, err := os.OpenRoot(repoDir)
+	if err != nil {
+		return nil, fmt.Errorf("opening %s: %w", repoDir, err)
+	}
+	defer func() { _ = root.Close() }()
+	if err := checkNoLinkBelow(root, rel); err != nil {
+		return nil, fmt.Errorf("reading %s: %w", rel, err)
+	}
+	name := filepath.FromSlash(rel)
+	fi, err := root.Lstat(name)
+	if err != nil {
+		return nil, fmt.Errorf("reading %s: %w", rel, err)
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", rel)
+	}
+	f, err := root.Open(name)
+	if err != nil {
+		return nil, fmt.Errorf("reading %s: %w", rel, err)
+	}
+	defer func() { _ = f.Close() }()
+	buf := make([]byte, n)
+	k, err := io.ReadFull(f, buf)
+	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("reading %s: %w", rel, err)
+	}
+	return buf[:k], nil
 }
 
 // git runs a git command in repoDir and returns its stdout. Failures carry
