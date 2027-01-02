@@ -46,7 +46,9 @@ evaluated. A file moved out of an excluded path shows as added, with its content
 diffed as text, whatever `.gitattributes` says, unless it is binary: not valid UTF-8, with a NUL byte
 in its first 8000 bytes. A binary file reaches the evaluator as "Binary files differ", and warning
 `CHK004` names it; so does a file a `--diff-file` shows as binary. The warning doesn't change the exit
-code. A `--static-only` run reads no diff and gives none. The check only
+code. A `--static-only` run reads no diff and gives none. In the changed lines sent, a `--diff-file`'s
+included, each NUL byte shows as `\0` and each byte that isn't UTF-8 as `\xNN`; a diff with neither is
+sent as it is. The check only
 writes inside `.strspc/` (`cache/`, `cache.db`).
 
 | Exit code | Meaning |

@@ -83,7 +83,7 @@ func TestCollectTreeFilesTextUnchanged(t *testing.T) {
 // An excerpt quoting a line as the files sent hold it, a byte that isn't
 // UTF-8 written as \xNN, is found on its line.
 func TestRelocateEvidenceEscapedBytes(t *testing.T) {
-	files := []ruleeval.File{{Path: "l.c", Content: auditText([]byte("int a;\nchar *s = \"caf\xe9\";\nint b;\n"))}}
+	files := []ruleeval.File{{Path: "l.c", Content: visibleText("int a;\nchar *s = \"caf\xe9\";\nint b;\n")}}
 	rules := []verifyRule{{Evidence: []verifyEvidence{
 		{Location: ruleeval.Location{File: "l.c", Line: 9, Excerpt: `char *s = "caf\xe9";`}},
 	}}}
