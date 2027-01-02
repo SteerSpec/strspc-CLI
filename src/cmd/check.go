@@ -754,6 +754,7 @@ func (r *checkRun) collectDiff() error {
 	if err != nil {
 		return err
 	}
+	r.notices = append(r.notices, binaryFileNotices(r.diff)...)
 	r.verbosef("diff: %s (%d bytes, %d file(s))", r.diffSource, len(r.diff), strings.Count(r.diff, "\ndiff --git ")+boolInt(strings.HasPrefix(r.diff, "diff --git ")))
 	return nil
 }

@@ -42,7 +42,11 @@ evaluated: the tool state strspc writes under `.strspc/`, the records of earlier
 `.strspc/verified/` and the evaluation cache (`cache/`, `cache.db` and its `.recover.lock` and
 `.recover.tmp`), and `.beads/issues.jsonl`, the beads tracker's export. Those are tool state, not
 project content, and can be stale. Every other file under `.strspc/`, such as its `.gitignore`, is
-evaluated. A file moved out of an excluded path shows as added, with its content. The check only
+evaluated. A file moved out of an excluded path shows as added, with its content. A changed file is
+diffed as text, whatever `.gitattributes` says, unless it is binary: not valid UTF-8, with a NUL byte
+in its first 8000 bytes. A binary file reaches the evaluator as "Binary files differ", and warning
+`CHK004` names it; so does a file a `--diff-file` shows as binary. The warning doesn't change the exit
+code. A `--static-only` run reads no diff and gives none. The check only
 writes inside `.strspc/` (`cache/`, `cache.db`).
 
 | Exit code | Meaning |
