@@ -95,8 +95,8 @@ then the empty folders there. Other files and symbolic links are kept.
 
 Every code the manager emits (`RL`, `RD`, `RM`, `RR`, `RSV`, `RE`, `EC`, `RF`) is listed in
 [SPEC §6.3](https://github.com/SteerSpec/strspc-manager/blob/v1.47.1/docs/SPEC.md#63-diagnostic-codes).
-The CLI adds two codes of its own, error `CHK002` (the config doesn't match `config.v1`) and warning
-`CHK003`, described under [check](check.md#safety-and-configuration-checks). `strspc explain` covers all of them.
+The CLI adds three codes of its own, error `CHK002` (the config doesn't match `config.v1`) and warnings
+`CHK003` and `CHK004`, described under [check](check.md). `strspc explain` covers all of them.
 
 ## Published files
 

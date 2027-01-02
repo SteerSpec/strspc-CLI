@@ -37,6 +37,14 @@ var cliCodes = map[string]result.CodeInfo{
 		Summary:  "An entity declares `inherits` in a source with no `realm.json`, so its inherited rules are not evaluated.",
 		Fix:      "Add a `realm.json` to the rule source so that the `inherits` target resolves, or remove `inherits`.",
 	},
+	"CHK004": {
+		Code:     "CHK004",
+		Module:   "strspc",
+		Severity: "Warning",
+		Title:    "Binary file not evaluated",
+		Summary:  "A changed file is reported as binary in the diff, so no rule was checked against its contents. A file is binary when it isn't valid UTF-8 and has a NUL byte in its first 8000 bytes; in a `--diff-file`, a file the diff itself shows as binary counts too. The exit code doesn't change.",
+		Fix:      "Nothing to fix for a real binary file, but review its change yourself, since no rule looked at it. A text file reported here holds an early NUL byte and a byte that isn't UTF-8: saved as UTF-8, it is evaluated.",
+	},
 }
 
 // explanation is what --explain adds to a diagnostic. Description and Fix keep
