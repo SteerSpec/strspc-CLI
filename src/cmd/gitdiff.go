@@ -556,9 +556,9 @@ const gitBinaryProbe = 8000
 //
 // Any other section stays text, so a text file whose NUL byte git doesn't
 // see, or one that is valid UTF-8, keeps its changed lines; collectDiff
-// then writes its NUL bytes as \0 (visibleHunks). Nothing git shows as text without --text is
-// reported as binary. The sides are read only for a section that holds a
-// NUL byte and a line that isn't valid UTF-8.
+// then writes its NUL bytes as \0 (visibleHunks). Nothing git shows as
+// text without --text is reported as binary. The sides are read only for a
+// section that holds a NUL byte and a line that isn't valid UTF-8.
 func binarySectionsAsBinary(diff string, sides diffSides) string {
 	if !strings.Contains(diff, "\x00") {
 		return diff
