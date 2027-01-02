@@ -98,6 +98,7 @@ func TestCheckBinaryWarningKeepsViolationExit(t *testing.T) {
 // A generated diff warns about the file it reports as binary, and a path
 // with a control character is escaped in the text output.
 func TestCheckWarnsAboutGeneratedBinary(t *testing.T) {
+	t.Setenv("GITHUB_BASE_REF", "") // a CI pull request run sets it: diff against HEAD
 	dir := setupVerifyRepo(t, "claude")
 	name := "logo\x1b.bin"
 	if err := os.WriteFile(filepath.Join(dir, name), []byte("\xff\x00one\n"), 0o644); err != nil {
