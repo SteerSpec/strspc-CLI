@@ -48,7 +48,8 @@ in its first 8000 bytes. A binary file reaches the evaluator as "Binary files di
 `CHK004` names it; so does a file a `--diff-file` shows as binary. The warning doesn't change the exit
 code. A `--static-only` run reads no diff and gives none. Whatever the diff's source, each NUL byte
 in the lines sent shows as `\0` and each byte that isn't UTF-8 as `\xNN`; a diff with neither is sent
-unchanged. The check only
+unchanged. File names in the header lines are sent as git wrote them, and git quotes non-ASCII names
+unless `core.quotePath` is off. The check only
 writes inside `.strspc/` (`cache/`, `cache.db`).
 
 | Exit code | Meaning |

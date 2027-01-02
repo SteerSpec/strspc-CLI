@@ -126,9 +126,28 @@ func toolStatePaths() []string {
 func collectDiff(ctx context.Context, repoDir, subDir string, src diffSource) (string, error) {
 	diff, err := rawDiff(ctx, repoDir, subDir, src)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%s: %w", src.chosenBy(), err)
 	}
 	return visibleHunks(diff), nil
+}
+
+// chosenBy names what selected s, the flag or variable a user would look at
+// when its diff can't be had, for the start of an error message.
+func (s diffSource) chosenBy() string {
+	switch s.Kind {
+	case diffFromFile:
+		return "--diff-file"
+	case diffFromStaged:
+		return "--staged"
+	case diffFromPR:
+		return "--pr"
+	case diffFromBase:
+		return "--base"
+	case diffFromGitHubBase:
+		return "GITHUB_BASE_REF"
+	default:
+		return "diff against HEAD"
+	}
 }
 
 // rawDiff is collectDiff before visibleHunks.
@@ -137,7 +156,7 @@ func rawDiff(ctx context.Context, repoDir, subDir string, src diffSource) (strin
 	case diffFromFile:
 		data, err := os.ReadFile(src.Ref)
 		if err != nil {
-			return "", fmt.Errorf("reading diff file: %w", err)
+			return "", fmt.Errorf("reading the file: %w", err)
 		}
 		return filterDiff(string(data), subDir), nil
 
@@ -147,7 +166,7 @@ func rawDiff(ctx context.Context, repoDir, subDir string, src diffSource) (strin
 	case diffFromPR:
 		pr, err := strconv.Atoi(src.Ref)
 		if err != nil {
-			return "", fmt.Errorf("invalid PR number %q", src.Ref)
+			return "", fmt.Errorf("%q is not a number", src.Ref)
 		}
 		sha, err := resolvePRBase(pr, repoDir)
 		if err != nil {
@@ -176,7 +195,7 @@ func rawDiff(ctx context.Context, repoDir, subDir string, src diffSource) (strin
 // unrelated histories) base itself is used.
 func diffAgainstBase(ctx context.Context, repoDir, subDir, base string) (string, error) {
 	if _, err := git(ctx, repoDir, "rev-parse", "--verify", "--quiet", base+"^{commit}"); err != nil {
-		return "", fmt.Errorf("invalid base ref %q: %w", base, err)
+		return "", fmt.Errorf("%q is not a commit: %w", base, err)
 	}
 	from := base
 	if mb, err := git(ctx, repoDir, "merge-base", base, "HEAD"); err == nil && strings.TrimSpace(mb) != "" {
@@ -194,7 +213,7 @@ func ensureRemoteBranch(ctx context.Context, repoDir, branch string) (string, er
 	}
 	refspec := "+refs/heads/" + branch + ":refs/remotes/origin/" + branch
 	if _, err := git(ctx, repoDir, "fetch", "--no-tags", "origin", refspec); err != nil {
-		return "", fmt.Errorf("fetching GITHUB_BASE_REF %q from origin: %w", branch, err)
+		return "", fmt.Errorf("fetching %q from origin: %w", branch, err)
 	}
 	return ref, nil
 }
