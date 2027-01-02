@@ -81,7 +81,9 @@ above describes.
 
 **Inheritance.** `realm validate` also resolves the realm as `check` does, with or without
 `--recursive`, and reports what only resolving it finds: an `inherits` or `overrides` that names nothing
-(RR013, RR015), an override visibility forbids (RR023), an entity wider than the one it inherits
+(RR013, RR015), a bare `overrides` target that names no rule of the Realm tree but one of an inherited
+entity outside it, which must be written `<realm-id>:<EUID>-NNN` (RR031, RUL-043), an override
+visibility forbids (RR023), an entity wider than the one it inherits
 (RR024), a sub-entity wider than a container whose visibility comes through inheritance (RR026), and
 the other realm-resolve codes. An entity that declares no `visibility` takes the narrowest one declared
 by an entity it reaches through `parent` and `inherits`, and is `public` only when none declares one

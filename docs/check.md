@@ -134,6 +134,7 @@ exit 2, also with `--static-only`:
 | `RR028` | A Published or Implemented rule overrides a rule that is Draft in an inherited entity (RUL-028) |
 | `RR029` | A rule overrides a rule of an inherited entity that itself declares `overrides` (RUL-026); `lint` reports the same within the scanned files as RL057 |
 | `RR030` | A local dependency `source` names a directory outside its root: the innermost git repository holding the declaring realm, or, outside any repository, the project directory |
+| `RR031` | A bare `overrides` target names no rule of the Realm tree but one of an inherited entity outside it, so it must be qualified, `<realm-id>:<EUID>-NNN` (RUL-043); reported instead of `RR015` |
 
 These are warnings:
 

@@ -53,8 +53,9 @@ func builderURLs() []urlBuilder {
 	_, tag, _ := strings.Cut(defaultCoreSource, "@")
 	tag, _, _ = strings.Cut(tag, "/")
 	docs := urlBuilder{prefix: diagnosticsDocsURL}
-	for _, info := range allDiagnosticCodes() {
-		docs.urls = append(docs.urls, printedURL{newExplanation(&info).Docs, "explain and --explain docs URL"})
+	codes := allDiagnosticCodes()
+	for i := range codes {
+		docs.urls = append(docs.urls, printedURL{newExplanation(&codes[i]).Docs, "explain and --explain docs URL"})
 	}
 	schemas := urlBuilder{prefix: schemaBaseURL}
 	for _, sf := range schemaFiles {
