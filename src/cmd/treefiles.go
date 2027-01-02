@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -43,7 +42,9 @@ const skipReasons = "deleted, symlinked, binary, unreadable or not a regular fil
 // What git would not show as text is skipped and reported: a file deleted
 // from the working tree, a symlink or a file reached through one (git
 // tracks a link's target text, never what it points at), a submodule, and
-// a file that is not valid UTF-8 or holds a NUL byte.
+// a binary file: one that is not valid UTF-8 and that git calls binary, a
+// NUL byte in its first 8000 bytes (reportedBinary, as check applies it to a
+// diff). Any other file is read as auditText gives it.
 func collectTreeFiles(ctx context.Context, repoDir, subDir string, pathspecs []string) (files []ruleeval.File, skipped []skippedFile, err error) {
 	args := append([]string{"ls-files", "-z", "--cached", "--"}, pathspecs...)
 	args = append(args, diffExcludeSpecs(subDir)...)
@@ -66,13 +67,40 @@ func collectTreeFiles(ctx context.Context, repoDir, subDir string, pathspecs []s
 		if err != nil {
 			return nil, nil, fmt.Errorf("reading %s: %w", p, err)
 		}
-		if bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data) {
+		if reportedBinary(utf8.Valid(data), func() bool { return gitCallsContentBinary(data) }) {
 			skipped = append(skipped, skippedFile{Path: p, Reason: skipBinary})
 			continue
 		}
-		files = append(files, ruleeval.File{Path: p, Content: string(data)})
+		files = append(files, ruleeval.File{Path: p, Content: auditText(data)})
 	}
 	return files, skipped, nil
+}
+
+// auditText is a file's content as an audit sends it. Valid UTF-8 is sent as
+// it is, but for each NUL byte, written as \0 as check writes one in a diff.
+// Each byte that isn't UTF-8 is written as \xNN, where a JSON request would
+// turn it into U+FFFD without a trace; the model can then quote the line as
+// the files sent hold it, for relocateEvidence to find. No newline changes,
+// so the lines keep their numbers. A file with neither is sent unchanged,
+// so its hashes and cache keys stay the same.
+func auditText(data []byte) string {
+	if utf8.Valid(data) {
+		return visibleNUL(string(data))
+	}
+	var b strings.Builder
+	for len(data) > 0 {
+		r, size := utf8.DecodeRune(data)
+		switch {
+		case r == utf8.RuneError && size == 1:
+			fmt.Fprintf(&b, `\x%02x`, data[0])
+		case r == 0:
+			b.WriteString(`\0`)
+		default:
+			b.Write(data[:size])
+		}
+		data = data[size:]
+	}
+	return b.String()
 }
 
 // treeFileSkip returns why the tracked path p is not read, or "" to read it.

@@ -150,7 +150,7 @@ func TestCollectTreeFilesSkips(t *testing.T) {
 	writeFile(t, dir, "latin1.txt", "caf\xe9\n")
 	writeFile(t, dir, "gone.go", "package main\n")
 	writeFile(t, dir, "gonedir/x.go", "package x\n")
-	wantSkipped := []string{"gone.go=deleted", "gonedir/x.go=deleted", "img.png=binary", "latin1.txt=binary"}
+	wantSkipped := []string{"gone.go=deleted", "gonedir/x.go=deleted", "img.png=binary"}
 	outside := t.TempDir()
 	symlinks := runtime.GOOS != "windows"
 	if symlinks {
@@ -188,7 +188,7 @@ func TestCollectTreeFilesSkips(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(pathsOf(files), ","); got != ".strspc/config.yaml,docs/notes.md,rules/TST.json,src/main.go" {
+	if got := strings.Join(pathsOf(files), ","); got != ".strspc/config.yaml,docs/notes.md,latin1.txt,rules/TST.json,src/main.go" {
 		t.Errorf("files = %s", got)
 	}
 	got := make([]string, len(skipped))

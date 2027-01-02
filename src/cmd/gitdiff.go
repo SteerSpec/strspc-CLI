@@ -556,8 +556,8 @@ func binarySectionsAsBinary(diff string, sides diffSides) string {
 		switch {
 		case !strings.Contains(sec, "\x00"):
 			b.WriteString(sec)
-		case hunksAreUTF8(sec) || !sides.gitCallsBinary(sec):
-			b.WriteString(strings.ReplaceAll(sec, "\x00", `\0`))
+		case !reportedBinary(hunksAreUTF8(sec), func() bool { return sides.gitCallsBinary(sec) }):
+			b.WriteString(visibleNUL(sec))
 		default:
 			for _, line := range strings.SplitAfter(sec, "\n") {
 				if strings.HasPrefix(line, "--- ") || strings.HasPrefix(line, "@@") {
@@ -611,22 +611,39 @@ func (s diffSides) gitCallsBinary(section string) bool {
 	if !ok {
 		return false
 	}
-	if data, err := s.blobHead(oldID); err == nil && hasNUL(data) {
+	if data, err := s.blobHead(oldID); err == nil && gitCallsContentBinary(data) {
 		return true
 	}
 	data, err := s.blobHead(newID)
 	if err == nil || s.staged {
-		return err == nil && hasNUL(data)
+		return err == nil && gitCallsContentBinary(data)
 	}
 	p, ok := diffHeaderPath(section)
 	if !ok {
 		return false
 	}
 	data, err = worktreeHead(s.repoDir, p, gitBinaryProbe)
-	return err == nil && hasNUL(data)
+	return err == nil && gitCallsContentBinary(data)
 }
 
-func hasNUL(data []byte) bool { return bytes.IndexByte(data, 0) >= 0 }
+// reportedBinary is the rule check and rule verify share: a file, or a
+// section of a diff, is reported as binary, its content left out, only when
+// its text is not valid UTF-8 and git calls it binary. gitBinary is called
+// only for text that isn't valid UTF-8, since it may read the file's sides.
+func reportedBinary(validUTF8 bool, gitBinary func() bool) bool {
+	return !validUTF8 && gitBinary()
+}
+
+// gitCallsContentBinary reports whether git calls content binary: a NUL byte
+// in its first gitBinaryProbe bytes.
+func gitCallsContentBinary(content []byte) bool {
+	return bytes.IndexByte(content[:min(len(content), gitBinaryProbe)], 0) >= 0
+}
+
+// visibleNUL writes each NUL byte of s as \0.
+func visibleNUL(s string) string {
+	return strings.ReplaceAll(s, "\x00", `\0`)
+}
 
 // sectionObjectIDs reads the pre-image and post-image object IDs of the
 // `index <old>..<new>[ <mode>]` line among section's header lines.

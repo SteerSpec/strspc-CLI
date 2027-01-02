@@ -172,7 +172,9 @@ them: the tool state strspc writes under `.strspc/`, the records of earlier verd
 `.recover.tmp`), and `.beads/issues.jsonl`, the beads tracker's export. Those are tool state that can
 be out of date, not project content. Every other file under `.strspc/`, such as its `.gitignore`, and
 the rest of `.beads/`, such as its git hooks, is read. Untracked, deleted, symlinked and binary files aren't
-read either; the report lists those it skipped. Tracked in
+read either; the report lists those it skipped. A file counts as binary, as for `strspc check`, only when it
+isn't valid UTF-8 and has a NUL byte in its first 8000 bytes. Any other file is read, with each NUL byte shown
+as `\0` and each byte that isn't UTF-8 as `\xNN`, its lines numbered as in the file. Tracked in
 [#291](https://github.com/SteerSpec/strspc-CLI/issues/291).
 
 **Sub-entities.** Rule commands accept a sub-entity EUID anywhere a top-level EUID is accepted: the
